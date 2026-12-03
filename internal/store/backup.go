@@ -198,8 +198,8 @@ func validateBackupData(data *ExportData, fromArchive bool) error {
 	if data == nil {
 		return importValidation(ReasonImportFileInvalid, "missing export data", map[string]any{"rule": "missing_export_data"})
 	}
-	if data.Scope == "project" && (len(data.Projects) != 1 || strings.TrimSpace(data.Projects[0].Slug) == "") {
-		return importValidation(ReasonImportFileInvalid, "project-scoped backups must contain exactly one project with a slug", map[string]any{"rule": "invalid_project_scope"})
+	if data.Scope == "project" && len(data.Projects) != 1 {
+		return importValidation(ReasonImportFileInvalid, "project-scoped backups must contain exactly one project", map[string]any{"rule": "invalid_project_scope"})
 	}
 	if fromArchive {
 		if !version.IsSupportedArchiveVersion(data.Version) {
@@ -1448,6 +1448,11 @@ func (s *Store) rejectImportWorkLimit(data *ExportData) error {
 }
 
 func (s *Store) validateImportPreflight(ctx context.Context, data *ExportData, mode Mode, importMode string) error {
+	if importMode == "replace" {
+		if err := validateProjectReplaceScope(data); err != nil {
+			return err
+		}
+	}
 	if data == nil || len(data.Projects) == 0 {
 		return nil // Empty import is allowed
 	}
@@ -1997,13 +2002,19 @@ func (s *Store) importIntoBoard(ctx context.Context, data *ExportData, mode Mode
 
 // importReplaceAll implements Replace All mode (nuke & restore) using staging approach
 func (s *Store) importReplaceAll(ctx context.Context, data *ExportData, mode Mode, plan *ImportAssetPlan) (*ImportResult, error) {
+	if err := validateProjectReplaceScope(data); err != nil {
+		return nil, err
+	}
 	result := &ImportResult{Warnings: []string{}}
 	if plan != nil {
 		whereClause, args, err := s.getExportableProjectsSelector(ctx, mode)
 		if err != nil {
 			return nil, err
 		}
-		whereClause, args = narrowReplaceSelector(data, whereClause, args)
+		whereClause, args, err = narrowReplaceSelector(data, whereClause, args)
+		if err != nil {
+			return nil, err
+		}
 		query := fmt.Sprintf(`SELECT
 COALESCE((SELECT SUM(pa.size_bytes) FROM project_assets pa JOIN projects ON projects.id = pa.project_id WHERE (%s) AND projects.import_batch_id IS NULL), 0) +
 COALESCE((SELECT SUM(at.size_bytes) FROM project_attachments at JOIN projects ON projects.id = at.project_id WHERE (%s) AND projects.import_batch_id IS NULL), 0)`, whereClause, whereClause)
@@ -2231,7 +2242,11 @@ WHERE project_id IN (SELECT id FROM projects WHERE (%s) AND import_batch_id IS N
 		txSwap.Rollback()
 		return nil, err
 	}
-	whereClause, args = narrowReplaceSelector(data, whereClause, args)
+	whereClause, args, err = narrowReplaceSelector(data, whereClause, args)
+	if err != nil {
+		txSwap.Rollback()
+		return nil, err
+	}
 	if plan != nil {
 		if err := s.checkReplaceFinalCapacityTx(ctx, txSwap, whereClause, args); err != nil {
 			txSwap.Rollback()
@@ -2353,11 +2368,24 @@ COALESCE((SELECT SUM(size_bytes) FROM project_attachments), 0),
 	return nil
 }
 
-func narrowReplaceSelector(data *ExportData, whereClause string, args []any) (string, []any) {
-	if data != nil && data.Scope == "project" && len(data.Projects) == 1 {
-		return "(" + whereClause + ") AND LOWER(slug) = LOWER(?)", append(args, data.Projects[0].Slug)
+func validateProjectReplaceScope(data *ExportData) error {
+	if data == nil {
+		return importValidation(ReasonImportFileInvalid, "missing export data", map[string]any{"rule": "missing_export_data"})
 	}
-	return whereClause, args
+	if data.Scope == "project" && (len(data.Projects) != 1 || strings.TrimSpace(data.Projects[0].Slug) == "") {
+		return importValidation(ReasonImportFileInvalid, "project-scoped replacement requires exactly one project with a slug", map[string]any{"rule": "invalid_project_scope"})
+	}
+	return nil
+}
+
+func narrowReplaceSelector(data *ExportData, whereClause string, args []any) (string, []any, error) {
+	if err := validateProjectReplaceScope(data); err != nil {
+		return "", nil, err
+	}
+	if data.Scope == "project" {
+		return "(" + whereClause + ") AND LOWER(slug) = LOWER(?)", append(args, data.Projects[0].Slug), nil
+	}
+	return whereClause, args, nil
 }
 
 // replaceSwapBeforeCommitHook lets tests fail the Replace swap transaction just before commit.
@@ -3444,6 +3472,11 @@ func (s *Store) previewImport(ctx context.Context, data *ExportData, mode Mode, 
 		}
 		return nil, err
 	}
+	if importMode == "replace" {
+		if err := validateProjectReplaceScope(data); err != nil {
+			return nil, err
+		}
+	}
 	log.Printf("PreviewImport: mode=%s, importMode=%s, projects=%d", mode, importMode, len(data.Projects))
 
 	// Validate scope compatibility
@@ -3514,8 +3547,13 @@ func (s *Store) previewImport(ctx context.Context, data *ExportData, mode Mode, 
 				return nil, err
 			}
 
+			whereClause, args, err = narrowReplaceSelector(data, whereClause, args)
+			if err != nil {
+				return nil, err
+			}
+
 			var count int
-			if err := s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM projects WHERE %s`, whereClause), args...).Scan(&count); err != nil {
+			if err := s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM projects WHERE (%s) AND import_batch_id IS NULL`, whereClause), args...).Scan(&count); err != nil {
 				log.Printf("PreviewImport: Error counting projects to delete: %v", err)
 				return nil, fmt.Errorf("count projects to delete: %w", err)
 			}
