@@ -102,7 +102,7 @@ In the Android app, backups that contain images cannot be exported or imported; 
 
 ## Reverse proxies
 
-Proxies must accept request bodies of at least **11 MB** for image uploads. `.sbz` import limits are configuration-aware: with the default 1 GiB project budget, allow at least **1,247,499,136 bytes** including multipart headroom (round upward for proxy units). See the exact formula and hard-ceiling case in [project-attachments.md](project-attachments.md#capacity-calculation).
+Proxies must accept request bodies of at least **11 MB** for image uploads. `.sbz` import limits are configuration-aware: with the default 1 GiB project budget, allow at least **1,265,499,136 bytes** including multipart headroom (round upward for proxy units). See the exact formula and hard-ceiling case in [project-attachments.md](project-attachments.md#capacity-calculation).
 
 ## Troubleshooting
 

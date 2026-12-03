@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -189,6 +190,55 @@ func rawZip(t testing.TB, entries []rawEntry) []byte {
 	return buf.Bytes()
 }
 
+func findZIPDirectoryEnd(t testing.TB, archive []byte) int {
+	t.Helper()
+	for i := len(archive) - zipDirectoryEndLen; i >= 0; i-- {
+		if binary.LittleEndian.Uint32(archive[i:i+4]) == zipDirectoryEndSig {
+			return i
+		}
+	}
+	t.Fatal("end of central directory not found")
+	return -1
+}
+
+// canonicalZIP64Envelope rewrites the end records of an ordinary Go ZIP into
+// the fixed ZIP64 layout emitted by archive/zip for a large archive.
+func canonicalZIP64Envelope(t testing.TB, archive []byte) []byte {
+	t.Helper()
+	end := findZIPDirectoryEnd(t, archive)
+	eocd := archive[end : end+zipDirectoryEndLen]
+	recordsOnDisk := binary.LittleEndian.Uint16(eocd[8:10])
+	records := binary.LittleEndian.Uint16(eocd[10:12])
+	directorySize := binary.LittleEndian.Uint32(eocd[12:16])
+	directoryOffset := binary.LittleEndian.Uint32(eocd[16:20])
+
+	out := append([]byte(nil), archive[:end]...)
+	zip64Offset := len(out)
+	end64 := make([]byte, zipDirectory64EndLen)
+	binary.LittleEndian.PutUint32(end64[:4], zipDirectory64EndSig)
+	binary.LittleEndian.PutUint64(end64[4:12], 44)
+	binary.LittleEndian.PutUint16(end64[12:14], 45)
+	binary.LittleEndian.PutUint16(end64[14:16], 45)
+	binary.LittleEndian.PutUint64(end64[24:32], uint64(recordsOnDisk))
+	binary.LittleEndian.PutUint64(end64[32:40], uint64(records))
+	binary.LittleEndian.PutUint64(end64[40:48], uint64(directorySize))
+	binary.LittleEndian.PutUint64(end64[48:56], uint64(directoryOffset))
+	out = append(out, end64...)
+
+	locator := make([]byte, zipDirectory64LocLen)
+	binary.LittleEndian.PutUint32(locator[:4], zipDirectory64LocSig)
+	binary.LittleEndian.PutUint64(locator[8:16], uint64(zip64Offset))
+	binary.LittleEndian.PutUint32(locator[16:20], 1)
+	out = append(out, locator...)
+
+	classic := append([]byte(nil), eocd...)
+	binary.LittleEndian.PutUint16(classic[8:10], 0xffff)
+	binary.LittleEndian.PutUint16(classic[10:12], 0xffff)
+	binary.LittleEndian.PutUint32(classic[12:16], 0xffffffff)
+	binary.LittleEndian.PutUint32(classic[16:20], 0xffffffff)
+	return append(out, classic...)
+}
+
 func manifestJSON(t testing.TB, data any) []byte {
 	b, err := json.Marshal(data)
 	if err != nil {
@@ -299,20 +349,9 @@ func TestOpenPreflightsCentralDirectoryResourceClaims(t *testing.T) {
 		}
 		return entries
 	}
-	findEnd := func(t *testing.T, archive []byte) int {
-		t.Helper()
-		for i := len(archive) - zipDirectoryEndLen; i >= 0; i-- {
-			if binary.LittleEndian.Uint32(archive[i:i+4]) == zipDirectoryEndSig {
-				return i
-			}
-		}
-		t.Fatal("end of central directory not found")
-		return -1
-	}
-
 	t.Run("forged low classic count cannot hide entries", func(t *testing.T) {
 		archive := rawZip(t, makeEntries(4))
-		end := findEnd(t, archive)
+		end := findZIPDirectoryEnd(t, archive)
 		binary.LittleEndian.PutUint16(archive[end+8:end+10], 1)
 		binary.LittleEndian.PutUint16(archive[end+10:end+12], 1)
 		lim := DefaultLimits
@@ -325,7 +364,7 @@ func TestOpenPreflightsCentralDirectoryResourceClaims(t *testing.T) {
 
 	t.Run("declared and actual count must agree", func(t *testing.T) {
 		archive := rawZip(t, makeEntries(2))
-		end := findEnd(t, archive)
+		end := findZIPDirectoryEnd(t, archive)
 		binary.LittleEndian.PutUint16(archive[end+8:end+10], 1)
 		binary.LittleEndian.PutUint16(archive[end+10:end+12], 1)
 		_, err := open(archive, DefaultLimits)
@@ -349,6 +388,162 @@ func TestOpenPreflightsCentralDirectoryResourceClaims(t *testing.T) {
 			t.Fatalf("ZIP64 directory size error = %v", err)
 		}
 	})
+}
+
+func TestOpenRequiresCanonicalZIPDirectoryLayout(t *testing.T) {
+	oneEntry := func(t testing.TB) []byte {
+		return rawZip(t, []rawEntry{{name: "entry", data: []byte("x")}})
+	}
+	assertInvalid := func(t *testing.T, archive []byte, contains string) {
+		t.Helper()
+		_, err := open(archive, DefaultLimits)
+		if !errors.Is(err, ErrInvalidArchive) || !strings.Contains(err.Error(), contains) {
+			t.Fatalf("error = %v, want invalid archive containing %q", err, contains)
+		}
+	}
+
+	t.Run("classic declared offset must identify the physical directory", func(t *testing.T) {
+		archive := oneEntry(t)
+		end := findZIPDirectoryEnd(t, archive)
+		offset := binary.LittleEndian.Uint32(archive[end+16 : end+20])
+		binary.LittleEndian.PutUint32(archive[end+16:end+20], offset-1)
+		assertInvalid(t, archive, "central directory bounds")
+	})
+
+	t.Run("archive zip alternate classic location is rejected", func(t *testing.T) {
+		archive := oneEntry(t)
+		end := findZIPDirectoryEnd(t, archive)
+		offset := int(binary.LittleEndian.Uint32(archive[end+16 : end+20]))
+		directorySize := int(binary.LittleEndian.Uint32(archive[end+12 : end+16]))
+		prefix := make([]byte, offset+directorySize)
+		copy(prefix[offset:], archive[offset:offset+directorySize])
+		ambiguous := append(prefix, archive...)
+		if _, err := zip.NewReader(bytes.NewReader(ambiguous), int64(len(ambiguous))); err != nil {
+			t.Fatalf("fixture does not exercise archive/zip alternate location: %v", err)
+		}
+		assertInvalid(t, ambiguous, "central directory bounds")
+	})
+
+	t.Run("disk fields and per-disk count must be consistent", func(t *testing.T) {
+		for name, mutate := range map[string]func([]byte, int){
+			"archive disk":    func(b []byte, end int) { binary.LittleEndian.PutUint16(b[end+4:end+6], 1) },
+			"directory disk":  func(b []byte, end int) { binary.LittleEndian.PutUint16(b[end+6:end+8], 1) },
+			"records on disk": func(b []byte, end int) { binary.LittleEndian.PutUint16(b[end+8:end+10], 0) },
+		} {
+			t.Run(name, func(t *testing.T) {
+				archive := oneEntry(t)
+				mutate(archive, findZIPDirectoryEnd(t, archive))
+				assertInvalid(t, archive, "zip archive")
+			})
+		}
+	})
+
+	t.Run("epilogue is rejected", func(t *testing.T) {
+		assertInvalid(t, append(oneEntry(t), []byte("trailing")...), "zip archive")
+	})
+
+	t.Run("truncated later end record cannot fall back to an earlier record", func(t *testing.T) {
+		fakeEnd := make([]byte, zipDirectoryEndLen)
+		binary.LittleEndian.PutUint32(fakeEnd[:4], zipDirectoryEndSig)
+		binary.LittleEndian.PutUint16(fakeEnd[20:22], 1)
+		assertInvalid(t, append(oneEntry(t), fakeEnd...), "zip archive")
+	})
+}
+
+func TestOpenRequiresCanonicalZIP64Metadata(t *testing.T) {
+	valid := canonicalZIP64Envelope(t, newFixture().write(t))
+	for _, archiveVersion := range []string{
+		version.LegacyArchiveExportFormatVersion,
+		version.PreviousArchiveExportFormatVersion,
+		version.ArchiveExportFormatVersion,
+	} {
+		f := newFixture()
+		f.data.Version = archiveVersion
+		if _, err := open(canonicalZIP64Envelope(t, f.write(t)), DefaultLimits); err != nil {
+			t.Fatalf("version %s in canonical ZIP64 envelope: %v", archiveVersion, err)
+		}
+	}
+
+	positions := func(t testing.TB, archive []byte) (end64, locator, end int) {
+		t.Helper()
+		end = findZIPDirectoryEnd(t, archive)
+		locator = end - zipDirectory64LocLen
+		end64 = int(binary.LittleEndian.Uint64(archive[locator+8 : locator+16]))
+		return
+	}
+	assertInvalid := func(t *testing.T, archive []byte, contains string) {
+		t.Helper()
+		_, err := open(archive, DefaultLimits)
+		if !errors.Is(err, ErrInvalidArchive) || !strings.Contains(err.Error(), contains) {
+			t.Fatalf("error = %v, want invalid archive containing %q", err, contains)
+		}
+	}
+
+	t.Run("archive zip alternate zip64 location is rejected", func(t *testing.T) {
+		archive := append([]byte(nil), valid...)
+		end64, locator, _ := positions(t, archive)
+		offset := int(binary.LittleEndian.Uint64(archive[end64+48 : end64+56]))
+		directorySize := int(binary.LittleEndian.Uint64(archive[end64+40 : end64+48]))
+		prefix := make([]byte, offset+directorySize)
+		copy(prefix[offset:], archive[offset:offset+directorySize])
+		ambiguous := append(prefix, archive...)
+		newLocator := locator + len(prefix)
+		binary.LittleEndian.PutUint64(ambiguous[newLocator+8:newLocator+16], uint64(end64+len(prefix)))
+		if _, err := zip.NewReader(bytes.NewReader(ambiguous), int64(len(ambiguous))); err != nil {
+			t.Fatalf("fixture does not exercise archive/zip alternate ZIP64 location: %v", err)
+		}
+		assertInvalid(t, ambiguous, "central directory bounds")
+	})
+
+	t.Run("record is adjacent to locator", func(t *testing.T) {
+		archive := append([]byte(nil), valid...)
+		_, locator, _ := positions(t, archive)
+		archive = append(archive[:locator], append([]byte{0}, archive[locator:]...)...)
+		if _, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive))); err != nil {
+			t.Fatalf("fixture does not exercise archive/zip nonadjacent ZIP64 records: %v", err)
+		}
+		assertInvalid(t, archive, "zip archive")
+	})
+
+	for name, mutate := range map[string]func([]byte, int, int, int){
+		"fixed record size": func(b []byte, end64, locator, end int) {
+			binary.LittleEndian.PutUint64(b[end64+4:end64+12], 45)
+		},
+		"zip64 disk": func(b []byte, end64, locator, end int) {
+			binary.LittleEndian.PutUint32(b[end64+16:end64+20], 1)
+		},
+		"zip64 directory disk": func(b []byte, end64, locator, end int) {
+			binary.LittleEndian.PutUint32(b[end64+20:end64+24], 1)
+		},
+		"zip64 per-disk count": func(b []byte, end64, locator, end int) {
+			binary.LittleEndian.PutUint64(b[end64+24:end64+32], 0)
+		},
+		"locator disk": func(b []byte, end64, locator, end int) {
+			binary.LittleEndian.PutUint32(b[locator+4:locator+8], 1)
+		},
+		"locator disk count": func(b []byte, end64, locator, end int) {
+			binary.LittleEndian.PutUint32(b[locator+16:locator+20], 2)
+		},
+		"classic count disagreement": func(b []byte, end64, locator, end int) {
+			binary.LittleEndian.PutUint16(b[end+8:end+10], 1)
+			binary.LittleEndian.PutUint16(b[end+10:end+12], 1)
+		},
+		"classic size disagreement": func(b []byte, end64, locator, end int) {
+			size := binary.LittleEndian.Uint64(b[end64+40 : end64+48])
+			binary.LittleEndian.PutUint32(b[end+12:end+16], uint32(size-1))
+		},
+		"classic offset disagreement": func(b []byte, end64, locator, end int) {
+			offset := binary.LittleEndian.Uint64(b[end64+48 : end64+56])
+			binary.LittleEndian.PutUint32(b[end+16:end+20], uint32(offset-1))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			archive := append([]byte(nil), valid...)
+			end64, locator, end := positions(t, archive)
+			mutate(archive, end64, locator, end)
+			assertInvalid(t, archive, "zip archive")
+		})
+	}
 }
 
 func syntheticZIP64End(records, directoryBytes uint64) []byte {
@@ -376,8 +571,10 @@ func syntheticZIP64End(records, directoryBytes uint64) []byte {
 
 // BenchmarkOpenArchiveEntryMetadata is intended for TITAN qualification with
 // `go test ./internal/backuparchive -run '^$' -bench BenchmarkOpenArchiveEntryMetadata -benchmem -benchtime=1x`.
-// It measures the standard ZIP reader plus Scrumboy's constant-memory preflight at realistic
-// aggregate directory sizes; it is deliberately not part of ordinary test execution.
+// It isolates allocations made by Scrumboy's central-directory preflight and archive/zip's
+// metadata materialization at realistic aggregate entry counts. The generated entries are not a
+// valid Scrumboy manifest, so it deliberately does not measure successful manifest/blob validation
+// or archive-construction memory and is not part of ordinary test execution.
 func BenchmarkOpenArchiveEntryMetadata(b *testing.B) {
 	for _, entries := range []int{100_000, maxArchiveEntries} {
 		b.Run(fmt.Sprintf("entries_%d", entries), func(b *testing.B) {
@@ -408,6 +605,141 @@ func BenchmarkOpenArchiveEntryMetadata(b *testing.B) {
 			}
 		})
 	}
+}
+
+type successfulArchiveWorkload struct {
+	path string
+	size int64
+	ids  []string
+}
+
+func buildSuccessfulAttachmentArchive(b *testing.B, projects, attachmentCount, attachmentBytes int) successfulArchiveWorkload {
+	b.Helper()
+	if projects <= 0 || attachmentCount <= 0 || attachmentCount%projects != 0 {
+		b.Fatal("invalid successful archive workload dimensions")
+	}
+	payload := bytes.Repeat([]byte{0xa5}, attachmentBytes)
+	sum := sha256.Sum256(payload)
+	checksum := hex.EncodeToString(sum[:])
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	data := &store.ExportData{
+		Version:    version.ArchiveExportFormatVersion,
+		ExportedAt: now,
+		Mode:       "full",
+		Scope:      "full",
+		Projects:   make([]store.ProjectExport, projects),
+	}
+	if projects == 1 {
+		data.Scope = "project"
+	}
+	for i := range data.Projects {
+		data.Projects[i] = store.ProjectExport{
+			Slug:        fmt.Sprintf("benchmark-%d", i),
+			Name:        fmt.Sprintf("Benchmark %d", i),
+			CreatedAt:   now,
+			UpdatedAt:   now,
+			Todos:       []store.TodoExport{},
+			Tags:        []store.TagExport{},
+			Attachments: make([]store.AttachmentExport, 0, attachmentCount/projects),
+		}
+	}
+	ids := make([]string, 0, attachmentCount)
+	for i := 0; i < attachmentCount; i++ {
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012x", i+1)
+		attachment := store.AttachmentExport{
+			ID:                id,
+			Filename:          "opaque",
+			DetectedMediaType: "application/octet-stream",
+			ValidationProfile: "qualification-opaque-v1",
+			SizeBytes:         int64(attachmentBytes),
+			SHA256:            checksum,
+			UploaderPublicID:  "qualification-user",
+			UploaderName:      "Qualification User",
+			CreatedAt:         now,
+			UpdatedAt:         now,
+		}
+		project := i * projects / attachmentCount
+		data.Projects[project].Attachments = append(data.Projects[project].Attachments, attachment)
+		ids = append(ids, id)
+	}
+
+	f, err := os.CreateTemp(b.TempDir(), "scrumboy-qualification-*.sbz")
+	if err != nil {
+		b.Fatal(err)
+	}
+	w := NewWriter(f)
+	if err := w.WriteManifest(data); err != nil {
+		_ = f.Close()
+		b.Fatal(err)
+	}
+	for _, project := range data.Projects {
+		for _, attachment := range project.Attachments {
+			if err := w.WriteAttachment(attachment, bytes.NewReader(payload)); err != nil {
+				_ = f.Close()
+				b.Fatal(err)
+			}
+		}
+	}
+	if err := w.Close(); err != nil {
+		_ = f.Close()
+		b.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		b.Fatal(err)
+	}
+	info, err := os.Stat(f.Name())
+	if err != nil {
+		b.Fatal(err)
+	}
+	return successfulArchiveWorkload{path: f.Name(), size: info.Size(), ids: ids}
+}
+
+func validateSuccessfulAttachmentArchive(b *testing.B, workload successfulArchiveWorkload) {
+	b.Helper()
+	f, err := os.Open(workload.path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer f.Close()
+	archive, err := Open(f, workload.size, DefaultLimits)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, id := range workload.ids {
+		r, err := archive.OpenAttachment(id)
+		if err != nil {
+			b.Fatal(err)
+		}
+		n, readErr := io.Copy(io.Discard, r)
+		closeErr := r.Close()
+		if readErr != nil || closeErr != nil || n != archive.Attachments[id].SizeBytes {
+			b.Fatalf("attachment %s: bytes=%d read=%v close=%v", id, n, readErr, closeErr)
+		}
+	}
+}
+
+// BenchmarkValidateScrumboyArchive measures successful end-to-end archive admission, manifest
+// validation, and streaming checksum verification. Run with -benchtime=1x: its setup deliberately
+// creates either the maximum supported attachment count or a default-budget 1 GiB project archive.
+func BenchmarkValidateScrumboyArchive(b *testing.B) {
+	b.Run("aggregate_100000_attachments", func(b *testing.B) {
+		workload := buildSuccessfulAttachmentArchive(b, 100, 100_000, 1)
+		b.ReportAllocs()
+		b.SetBytes(workload.size)
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			validateSuccessfulAttachmentArchive(b, workload)
+		}
+	})
+	b.Run("project_default_1gib", func(b *testing.B) {
+		workload := buildSuccessfulAttachmentArchive(b, 1, 128, 8<<20)
+		b.ReportAllocs()
+		b.SetBytes(workload.size)
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			validateSuccessfulAttachmentArchive(b, workload)
+		}
+	})
 }
 
 func TestLyingHeaderIsCaughtByCountingReader(t *testing.T) {

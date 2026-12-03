@@ -311,6 +311,7 @@ const (
 type zipDirectoryInfo struct {
 	entries uint64
 	size    uint64
+	offset  uint64
 	end     int64
 }
 
@@ -328,10 +329,10 @@ func preflightZIPDirectory(ra io.ReaderAt, size int64, maxEntries int, maxDirect
 	if info.size > uint64(maxDirectoryBytes) {
 		return invalid("central directory exceeds %d bytes", maxDirectoryBytes)
 	}
-	if info.size > uint64(info.end) {
+	if info.end < 0 || info.offset > uint64(info.end) || info.size != uint64(info.end)-info.offset {
 		return invalid("invalid central directory bounds")
 	}
-	start := info.end - int64(info.size)
+	start := int64(info.offset)
 	var count uint64
 	var header [zipDirectoryHeaderLen]byte
 	remaining := int64(info.size)
@@ -383,24 +384,48 @@ func readZIPDirectoryInfo(ra io.ReaderAt, size int64) (zipDirectoryInfo, error) 
 			continue
 		}
 		commentLen := int(binary.LittleEndian.Uint16(tail[i+20 : i+22]))
-		if i+zipDirectoryEndLen+commentLen <= len(tail) {
-			index = i
-			break
+		// Select the same final non-truncated candidate as archive/zip before
+		// applying Scrumboy's stricter termination rule below.
+		if i+zipDirectoryEndLen+commentLen > len(tail) {
+			return zipDirectoryInfo{}, errors.New("truncated zip end record comment")
 		}
+		index = i
+		break
 	}
 	if index < 0 {
 		return zipDirectoryInfo{}, errors.New("zip end record not found")
 	}
+	commentLen := int(binary.LittleEndian.Uint16(tail[index+20 : index+22]))
+	// Scrumboy writers terminate the archive with this record. Requiring the
+	// declared comment to reach EOF prevents accepted archive epilogues.
+	if index+zipDirectoryEndLen+commentLen != len(tail) {
+		return zipDirectoryInfo{}, errors.New("data follows zip end record")
+	}
 	eocd := tail[index : index+zipDirectoryEndLen]
 	endOffset := size - tailSize + int64(index)
-	info := zipDirectoryInfo{
-		entries: uint64(binary.LittleEndian.Uint16(eocd[10:12])),
-		size:    uint64(binary.LittleEndian.Uint32(eocd[12:16])),
-		end:     endOffset,
-	}
+	disk := binary.LittleEndian.Uint16(eocd[4:6])
+	directoryDisk := binary.LittleEndian.Uint16(eocd[6:8])
+	recordsOnDisk := binary.LittleEndian.Uint16(eocd[8:10])
+	records := binary.LittleEndian.Uint16(eocd[10:12])
+	directorySize := binary.LittleEndian.Uint32(eocd[12:16])
 	offset32 := binary.LittleEndian.Uint32(eocd[16:20])
-	if info.entries != 0xffff && info.size != 0xffff && info.size != 0xffffffff && offset32 != 0xffffffff {
-		return info, nil
+	if disk != 0 || directoryDisk != 0 {
+		return zipDirectoryInfo{}, errors.New("multi-disk zip is unsupported")
+	}
+	// Keep this trigger identical to the pinned archive/zip readDirectoryEnd.
+	// In particular, that implementation treats a directory size of 0xffff
+	// (not only 0xffffffff) as requiring ZIP64 metadata.
+	zip64 := records == 0xffff || directorySize == 0xffff || offset32 == 0xffffffff
+	if !zip64 {
+		if recordsOnDisk != records {
+			return zipDirectoryInfo{}, errors.New("inconsistent central directory record counts")
+		}
+		return zipDirectoryInfo{
+			entries: uint64(records),
+			size:    uint64(directorySize),
+			offset:  uint64(offset32),
+			end:     endOffset,
+		}, nil
 	}
 	locatorOffset := endOffset - zipDirectory64LocLen
 	if locatorOffset < 0 {
@@ -414,6 +439,9 @@ func readZIPDirectoryInfo(ra io.ReaderAt, size int64) (zipDirectoryInfo, error) 
 		return zipDirectoryInfo{}, errors.New("multi-disk zip64 is unsupported")
 	}
 	zip64Offset := binary.LittleEndian.Uint64(locator[8:16])
+	if zip64Offset > uint64(locatorOffset) || uint64(locatorOffset)-zip64Offset != zipDirectory64EndLen {
+		return zipDirectoryInfo{}, errors.New("zip64 end record is not adjacent to its locator")
+	}
 	if zip64Offset > uint64(size-zipDirectory64EndLen) {
 		return zipDirectoryInfo{}, errors.New("zip64 end record is out of bounds")
 	}
@@ -421,12 +449,40 @@ func readZIPDirectoryInfo(ra io.ReaderAt, size int64) (zipDirectoryInfo, error) 
 	if readAtFull(ra, end64[:], int64(zip64Offset)) != nil || binary.LittleEndian.Uint32(end64[:4]) != zipDirectory64EndSig {
 		return zipDirectoryInfo{}, errors.New("zip64 end record invalid")
 	}
-	if binary.LittleEndian.Uint64(end64[4:12]) < 44 {
-		return zipDirectoryInfo{}, errors.New("zip64 end record is truncated")
+	if binary.LittleEndian.Uint64(end64[4:12]) != 44 {
+		return zipDirectoryInfo{}, errors.New("noncanonical zip64 end record size")
+	}
+	disk64 := binary.LittleEndian.Uint32(end64[16:20])
+	directoryDisk64 := binary.LittleEndian.Uint32(end64[20:24])
+	recordsOnDisk64 := binary.LittleEndian.Uint64(end64[24:32])
+	records64 := binary.LittleEndian.Uint64(end64[32:40])
+	directorySize64 := binary.LittleEndian.Uint64(end64[40:48])
+	directoryOffset64 := binary.LittleEndian.Uint64(end64[48:56])
+	if disk64 != 0 || directoryDisk64 != 0 {
+		return zipDirectoryInfo{}, errors.New("multi-disk zip64 is unsupported")
+	}
+	if recordsOnDisk64 != records64 {
+		return zipDirectoryInfo{}, errors.New("inconsistent zip64 central directory record counts")
+	}
+	// Non-sentinel classic fields must describe the same directory. These
+	// comparisons ensure the admission scan and archive/zip cannot choose
+	// different metadata from the classic and ZIP64 records.
+	if recordsOnDisk != 0xffff && uint64(recordsOnDisk) != recordsOnDisk64 {
+		return zipDirectoryInfo{}, errors.New("classic and zip64 record counts disagree")
+	}
+	if records != 0xffff && uint64(records) != records64 {
+		return zipDirectoryInfo{}, errors.New("classic and zip64 record counts disagree")
+	}
+	if directorySize != 0xffff && directorySize != 0xffffffff && uint64(directorySize) != directorySize64 {
+		return zipDirectoryInfo{}, errors.New("classic and zip64 directory sizes disagree")
+	}
+	if offset32 != 0xffffffff && uint64(offset32) != directoryOffset64 {
+		return zipDirectoryInfo{}, errors.New("classic and zip64 directory offsets disagree")
 	}
 	return zipDirectoryInfo{
-		entries: binary.LittleEndian.Uint64(end64[32:40]),
-		size:    binary.LittleEndian.Uint64(end64[40:48]),
+		entries: records64,
+		size:    directorySize64,
+		offset:  directoryOffset64,
 		end:     int64(zip64Offset),
 	}, nil
 }

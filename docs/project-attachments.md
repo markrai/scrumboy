@@ -160,7 +160,8 @@ The fixed ceilings are:
   (500,000 * 224 bytes) + 8 MiB`.
 
 At the default `B = 1 GiB`, expanded data is at most 1,140,850,688 bytes and `A` is
-1,265,433,600 bytes (about 1,206.81 MiB). The multipart HTTP request limit is `A + 65,536` bytes.
+1,265,433,600 bytes (about 1,206.81 MiB). The multipart HTTP request limit is `A + 65,536`,
+or 1,265,499,136 bytes at the default budget.
 With the two default staging slots, worst-case additional disk for two archive files plus two fully
 staged project payloads is 4,678,350,848 bytes (about 4.36 GiB), excluding the already stored source
 projects and database/WAL space. At the 10 GiB hard ceiling, `A` is 10,929,110,016 bytes and the same
@@ -174,16 +175,37 @@ are rejected. Ordinary story mutations are not coupled to backup manifest size a
 permanent restore enrollment.
 
 Before Go's ZIP reader materializes entry metadata, Scrumboy performs a streaming, fixed-header
-central-directory admission pass. It rejects declared or actual counts above 500,000, mismatched
-classic/ZIP64 counts, malformed directory bounds and directories larger than 64 MiB. The standard
-library remains authoritative for ZIP parsing. The 500,000-entry ceiling is retained for bounded
-aggregate exports (including the 100,000 attachment instance ceiling); Scrumboy's fixed archive
-names, timestamp metadata and worst-case ZIP64 offsets consume less than 56 MiB of central-directory
-data at that count.
+central-directory admission pass. It accepts the canonical single-disk layout produced by
+Scrumboy's Go ZIP writer: the declared directory offset and size must identify the physical
+directory exactly; classic and ZIP64 counts, sizes, offsets and disk fields must agree; the fixed
+ZIP64 end record and locator must be adjacent; and the classic end record plus its declared comment
+must terminate the file. This removes archive/zip's compatibility fallback to an alternate raw
+directory offset before it can allocate entry metadata. The pass also rejects declared or actual
+counts above 500,000 and directories larger than 64 MiB. Go's standard library remains authoritative
+for entry parsing, decompression and CRC checks; this admission pass is not a second ZIP parser. The
+500,000-entry ceiling is retained for bounded aggregate exports (including the 100,000 attachment
+instance ceiling); Scrumboy's fixed archive names, timestamp metadata and worst-case ZIP64 offsets
+consume less than 56 MiB of central-directory data at that count.
 Project-scoped backups are normally far smaller, and oversized aggregate exports fail explicitly.
 
-ZIP-reader memory at the 100,000- and 500,000-entry bounds must be measured on the release host with:
-`go test ./internal/backuparchive -run '^$' -bench BenchmarkOpenArchiveEntryMetadata -benchmem -benchtime=1x`.
+`BenchmarkOpenArchiveEntryMetadata` isolates admission and Go ZIP-reader metadata allocations; its
+entries intentionally fail later Scrumboy manifest validation. `BenchmarkValidateScrumboyArchive`
+instead measures successful manifest validation and exact-byte/SHA-256 streaming for both the
+100,000-attachment aggregate bound and a 1 GiB default-budget project. Neither benchmark runs in the
+ordinary test suite. On TITAN, run two concurrent copies through:
+
+`pwsh -File scripts/qualify-backup-resources.ps1 -Workload All -ConcurrentSlots 2 -TargetHostMemoryMiB 4096 -ReservedMemoryMiB 2048`
+
+The wrapper compiles the package test binary once, reports each workload's elapsed time, samples the
+combined working set, and records the conservative sum of both processes' individual peak working
+sets. It fails if either process fails or the conservative value exceeds the modeled 2 GiB process
+budget left on a modest 4 GiB host after reserving 2 GiB for the OS, database and web process. The
+Go benchmark `ns/op` and allocation columns exclude fixture construction; the wrapper's wall time and
+process peaks conservatively include construction as well as validation. The benchmark archives also
+require roughly 2 GiB of temporary disk when both default-budget workloads run. Release qualification
+must record these modeled-host results rather than judging success from TITAN's available RAM. Any
+archive-ceiling change requires the resulting measurements; the current ceilings are not changed
+merely to fit a qualification host.
 
 Manifest generation is staged to a bounded temporary file and serialized one project at a time, so
 aggregate export does not allocate a second complete manifest. Before materialization, export also
