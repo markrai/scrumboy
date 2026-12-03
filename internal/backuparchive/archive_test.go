@@ -4,9 +4,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"strings"
@@ -88,12 +90,13 @@ func TestArchiveReaderContinuesToAccept13And14(t *testing.T) {
 
 func TestDefaultCapacityCalculationMatchesDocumentedWorstCase(t *testing.T) {
 	limits := LimitsForProjectBudget(1 << 30)
-	if limits.MaxTotalBytes != 1_140_850_688 || limits.MaxArchiveBytes != 1_247_433_600 ||
-		limits.MaxEntries != 500_000 || limits.MaxManifestBytes != 64<<20 {
+	if limits.MaxTotalBytes != 1_140_850_688 || limits.MaxArchiveBytes != 1_265_433_600 ||
+		limits.MaxEntries != 500_000 || limits.MaxManifestBytes != 64<<20 ||
+		limits.MaxCentralDirectoryBytes != 64<<20 {
 		t.Fatalf("default limits = %+v", limits)
 	}
 	hard := LimitsForProjectBudget(0)
-	if hard.MaxArchiveBytes != 10_911_110_016 {
+	if hard.MaxArchiveBytes != 10_929_110_016 {
 		t.Fatalf("hard archive bytes = %d", hard.MaxArchiveBytes)
 	}
 }
@@ -285,6 +288,125 @@ func TestOpenRejectsHostileStructure(t *testing.T) {
 	lim.MaxEntries = 3
 	if _, err := open(rawZip(t, tooMany), lim); !errors.Is(err, ErrInvalidArchive) {
 		t.Fatalf("too many entries: %v", err)
+	}
+}
+
+func TestOpenPreflightsCentralDirectoryResourceClaims(t *testing.T) {
+	makeEntries := func(count int) []rawEntry {
+		entries := make([]rawEntry, count)
+		for i := range entries {
+			entries[i] = rawEntry{name: fmt.Sprintf("entry-%d", i), data: []byte("x")}
+		}
+		return entries
+	}
+	findEnd := func(t *testing.T, archive []byte) int {
+		t.Helper()
+		for i := len(archive) - zipDirectoryEndLen; i >= 0; i-- {
+			if binary.LittleEndian.Uint32(archive[i:i+4]) == zipDirectoryEndSig {
+				return i
+			}
+		}
+		t.Fatal("end of central directory not found")
+		return -1
+	}
+
+	t.Run("forged low classic count cannot hide entries", func(t *testing.T) {
+		archive := rawZip(t, makeEntries(4))
+		end := findEnd(t, archive)
+		binary.LittleEndian.PutUint16(archive[end+8:end+10], 1)
+		binary.LittleEndian.PutUint16(archive[end+10:end+12], 1)
+		lim := DefaultLimits
+		lim.MaxEntries = 3
+		_, err := open(archive, lim)
+		if !errors.Is(err, ErrInvalidArchive) || !strings.Contains(err.Error(), "too many entries") {
+			t.Fatalf("forged count error = %v", err)
+		}
+	})
+
+	t.Run("declared and actual count must agree", func(t *testing.T) {
+		archive := rawZip(t, makeEntries(2))
+		end := findEnd(t, archive)
+		binary.LittleEndian.PutUint16(archive[end+8:end+10], 1)
+		binary.LittleEndian.PutUint16(archive[end+10:end+12], 1)
+		_, err := open(archive, DefaultLimits)
+		if !errors.Is(err, ErrInvalidArchive) || !strings.Contains(err.Error(), "entry count mismatch") {
+			t.Fatalf("count mismatch error = %v", err)
+		}
+	})
+
+	t.Run("zip64 count is rejected before directory materialization", func(t *testing.T) {
+		archive := syntheticZIP64End(uint64(maxArchiveEntries+1), 0)
+		_, err := open(archive, DefaultLimits)
+		if !errors.Is(err, ErrInvalidArchive) || !strings.Contains(err.Error(), "too many entries") {
+			t.Fatalf("ZIP64 count error = %v", err)
+		}
+	})
+
+	t.Run("central directory bytes have an independent ceiling", func(t *testing.T) {
+		archive := syntheticZIP64End(1, uint64(maxCentralDirectoryBytes+1))
+		_, err := open(archive, DefaultLimits)
+		if !errors.Is(err, ErrInvalidArchive) || !strings.Contains(err.Error(), "central directory exceeds") {
+			t.Fatalf("ZIP64 directory size error = %v", err)
+		}
+	})
+}
+
+func syntheticZIP64End(records, directoryBytes uint64) []byte {
+	archive := make([]byte, zipDirectory64EndLen+zipDirectory64LocLen+zipDirectoryEndLen)
+	end64 := archive[:zipDirectory64EndLen]
+	binary.LittleEndian.PutUint32(end64[:4], zipDirectory64EndSig)
+	binary.LittleEndian.PutUint64(end64[4:12], 44)
+	binary.LittleEndian.PutUint64(end64[24:32], records)
+	binary.LittleEndian.PutUint64(end64[32:40], records)
+	binary.LittleEndian.PutUint64(end64[40:48], directoryBytes)
+
+	locator := archive[zipDirectory64EndLen : zipDirectory64EndLen+zipDirectory64LocLen]
+	binary.LittleEndian.PutUint32(locator[:4], zipDirectory64LocSig)
+	binary.LittleEndian.PutUint64(locator[8:16], 0)
+	binary.LittleEndian.PutUint32(locator[16:20], 1)
+
+	end := archive[zipDirectory64EndLen+zipDirectory64LocLen:]
+	binary.LittleEndian.PutUint32(end[:4], zipDirectoryEndSig)
+	binary.LittleEndian.PutUint16(end[8:10], 0xffff)
+	binary.LittleEndian.PutUint16(end[10:12], 0xffff)
+	binary.LittleEndian.PutUint32(end[12:16], 0xffffffff)
+	binary.LittleEndian.PutUint32(end[16:20], 0xffffffff)
+	return archive
+}
+
+// BenchmarkOpenArchiveEntryMetadata is intended for TITAN qualification with
+// `go test ./internal/backuparchive -run '^$' -bench BenchmarkOpenArchiveEntryMetadata -benchmem -benchtime=1x`.
+// It measures the standard ZIP reader plus Scrumboy's constant-memory preflight at realistic
+// aggregate directory sizes; it is deliberately not part of ordinary test execution.
+func BenchmarkOpenArchiveEntryMetadata(b *testing.B) {
+	for _, entries := range []int{100_000, maxArchiveEntries} {
+		b.Run(fmt.Sprintf("entries_%d", entries), func(b *testing.B) {
+			var buf bytes.Buffer
+			zw := zip.NewWriter(&buf)
+			for i := 0; i < entries; i++ {
+				w, err := zw.CreateHeader(&zip.FileHeader{Name: fmt.Sprintf("entry-%06d", i), Method: zip.Store})
+				if err != nil {
+					b.Fatal(err)
+				}
+				if _, err := w.Write(nil); err != nil {
+					b.Fatal(err)
+				}
+			}
+			if err := zw.Close(); err != nil {
+				b.Fatal(err)
+			}
+			archive := buf.Bytes()
+			lim := DefaultLimits
+			lim.MaxEntries = entries
+			b.ReportAllocs()
+			b.SetBytes(int64(len(archive)))
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if _, err := open(archive, lim); !errors.Is(err, ErrInvalidArchive) {
+					b.Fatalf("open error = %v", err)
+				}
+			}
+		})
 	}
 }
 

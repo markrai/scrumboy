@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"mime"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"scrumboy/internal/store"
 )
@@ -273,11 +275,43 @@ func TestAttachmentUploadRejectsContentTransferEncoding(t *testing.T) {
 	}
 }
 
-func TestAttachmentUploadPreservesBoundaryLikeFileBytes(t *testing.T) {
+func TestAttachmentUploadRejectsAmbiguousBoundaryCollisionWithoutResidue(t *testing.T) {
 	f := newAssetHTTPFixture(t, assetFixtureOptions{configure: func(opts *Options) { opts.AttachmentsEnabled = true }})
 	todo := f.createTodo(t, "Active", "", nil)
 	const boundary = "ScrumboyExactByteBoundary"
 	payload := []byte("before\r\n--" + boundary + "--Xafter")
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	if err := mw.SetBoundary(boundary); err != nil {
+		t.Fatal(err)
+	}
+	fileParts("boundary.txt", payload)(mw)
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	resp := attachmentRequest(t, f, http.MethodPost, "maintainer", "/api/board/"+f.project.Slug+"/attachments?todo="+strconv.FormatInt(todo.LocalID, 10), &body, mw.FormDataContentType())
+	if resp.StatusCode != http.StatusBadRequest {
+		raw, _ := io.ReadAll(resp.Body)
+		t.Fatalf("ambiguous boundary upload = %d %s", resp.StatusCode, raw)
+	}
+	var rows int
+	if err := f.sqlDB.QueryRow(`SELECT COUNT(*) FROM project_attachments`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("rows = %d, %v", rows, err)
+	}
+	blobs := 0
+	if err := f.attachmentBlobs.Walk(context.Background(), func(string, time.Time) error {
+		blobs++
+		return nil
+	}); err != nil || blobs != 0 {
+		t.Fatalf("attachment blobs = %d, %v", blobs, err)
+	}
+}
+
+func TestAttachmentUploadPreservesNonAmbiguousBoundaryLikeFileBytes(t *testing.T) {
+	f := newAssetHTTPFixture(t, assetFixtureOptions{configure: func(opts *Options) { opts.AttachmentsEnabled = true }})
+	todo := f.createTodo(t, "Active", "", nil)
+	const boundary = "ScrumboyExactByteBoundary"
+	payload := []byte("before\r\n--" + boundary + "-Xafter")
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	if err := mw.SetBoundary(boundary); err != nil {

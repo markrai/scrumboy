@@ -40,6 +40,10 @@ let requestAbort: AbortController | null = null;
 let bound = false;
 let loaded = false;
 let loading = false;
+let listRequestAbort: AbortController | null = null;
+let listRequestId = 0;
+let mutationId = 0;
+let mutationActive = false;
 let items: Attachment[] = [];
 let nextCursor: string | null = null;
 let serverCanUpload = false;
@@ -74,6 +78,38 @@ function selectTab(name: 'notes' | 'attachments'): void {
 function setStatus(message: string): void {
   const status = el<HTMLElement>('todoAttachmentsStatus');
   if (status) status.textContent = message;
+}
+
+function cancelListRequest(): void {
+  listRequestId++;
+  listRequestAbort?.abort();
+  listRequestAbort = null;
+  loading = false;
+}
+
+function startMutation(ctx: TodoAttachmentsContext): number | null {
+  if (!isCurrent(ctx) || mutationActive) return null;
+  cancelListRequest();
+  setStatus('');
+  mutationActive = true;
+  const id = ++mutationId;
+  render(ctx);
+  return id;
+}
+
+function finishMutation(ctx: TodoAttachmentsContext, id: number): void {
+  if (!isCurrent(ctx) || id !== mutationId) return;
+  mutationActive = false;
+  render(ctx);
+}
+
+function mergeUnique(first: Attachment[], second: Attachment[]): Attachment[] {
+  const seen = new Set<string>();
+  return [...first, ...second].filter((item) => {
+    if (seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
 }
 
 function formatBytes(value: number): string {
@@ -125,11 +161,12 @@ function render(ctx: TodoAttachmentsContext): void {
   if (!list || !more || !upload || !uploadButton) return;
 
   const activeSavedStory = ctx.mode === 'edit' && !!ctx.todoLocalId && !ctx.archived;
-  const mayUpload = activeSavedStory && serverCanUpload;
-  upload.disabled = !mayUpload;
-  uploadButton.hidden = !mayUpload;
-  uploadButton.disabled = !mayUpload;
+  const mayOfferUpload = activeSavedStory && serverCanUpload;
+  upload.disabled = !mayOfferUpload || mutationActive;
+  uploadButton.hidden = !mayOfferUpload;
+  uploadButton.disabled = !mayOfferUpload || mutationActive;
   more.hidden = !nextCursor;
+  more.disabled = loading || mutationActive;
 
   if (items.length === 0) {
     list.innerHTML = `<div class="todo-attachments__empty">${escapeHTML(t('todo.attachments.empty'))}</div>`;
@@ -152,23 +189,28 @@ function render(ctx: TodoAttachmentsContext): void {
         <button class="btn btn--ghost" type="button" data-action="copy-link">${escapeHTML(t('todo.attachments.copyLink'))}</button>
         <button class="btn btn--ghost" type="button" data-action="copy-markdown">${escapeHTML(t('todo.attachments.copyMarkdown'))}</button>
         ${mayInsert ? `<button class="btn btn--ghost" type="button" data-action="insert">${escapeHTML(t('todo.attachments.insert'))}</button>` : ''}
-        ${mayManage ? `<button class="btn btn--ghost" type="button" data-action="rename">${escapeHTML(t('todo.attachments.rename'))}</button><button class="btn btn--danger" type="button" data-action="delete">${escapeHTML(t('todo.attachments.delete'))}</button>` : ''}
+        ${mayManage ? `<button class="btn btn--ghost" type="button" data-action="rename"${mutationActive ? ' disabled' : ''}>${escapeHTML(t('todo.attachments.rename'))}</button><button class="btn btn--danger" type="button" data-action="delete"${mutationActive ? ' disabled' : ''}>${escapeHTML(t('todo.attachments.delete'))}</button>` : ''}
       </div>
     </article>`;
   }).join('');
 }
 
-async function loadPage(ctx: TodoAttachmentsContext, append: boolean): Promise<void> {
+async function loadPage(ctx: TodoAttachmentsContext, append: boolean, preserveOnError = false): Promise<void> {
   if (!isCurrent(ctx) || loading) return;
+  if (append && (!nextCursor || mutationActive)) return;
+  const requestId = ++listRequestId;
+  const controller = new AbortController();
+  listRequestAbort = controller;
   loading = true;
   setStatus(t('todo.attachments.loading'));
+  render(ctx);
   const params = new URLSearchParams({ limit: '25' });
   if (append && nextCursor) params.set('cursor', nextCursor);
   if (ctx.todoLocalId) params.set('todo', String(ctx.todoLocalId));
   try {
-    const page = await apiFetch<AttachmentPage>(`/api/board/${encodeURIComponent(ctx.slug)}/attachments?${params.toString()}`, { signal: requestAbort?.signal });
-    if (!isCurrent(ctx)) return;
-    items = append ? [...items, ...page.items] : page.items;
+    const page = await apiFetch<AttachmentPage>(`/api/board/${encodeURIComponent(ctx.slug)}/attachments?${params.toString()}`, { signal: controller.signal });
+    if (!isCurrent(ctx) || requestId !== listRequestId) return;
+    items = append ? mergeUnique(items, page.items) : page.items;
     nextCursor = page.nextCursor;
     serverCanUpload = page.canUpload;
     serverCanManage = page.canManage;
@@ -176,9 +218,9 @@ async function loadPage(ctx: TodoAttachmentsContext, append: boolean): Promise<v
     setStatus('');
     render(ctx);
   } catch (err) {
-    if (!isCurrent(ctx) || (err instanceof DOMException && err.name === 'AbortError')) return;
+    if (!isCurrent(ctx) || requestId !== listRequestId || (err instanceof DOMException && err.name === 'AbortError')) return;
     const message = apiErrorMessage(err, { fallbackKey: 'todo.attachments.loadFailed' });
-    if (append) {
+    if (append || preserveOnError) {
       render(ctx);
       setStatus(message);
     } else {
@@ -187,32 +229,55 @@ async function loadPage(ctx: TodoAttachmentsContext, append: boolean): Promise<v
       setStatus('');
     }
   } finally {
-    if (isCurrent(ctx)) loading = false;
+    if (isCurrent(ctx) && requestId === listRequestId) {
+      listRequestAbort = null;
+      loading = false;
+      if (loaded || append || preserveOnError) render(ctx);
+    }
   }
+}
+
+async function refreshList(ctx: TodoAttachmentsContext): Promise<void> {
+  if (!isCurrent(ctx)) return;
+  cancelListRequest();
+  nextCursor = null;
+  await loadPage(ctx, false, true);
 }
 
 async function uploadFiles(ctx: TodoAttachmentsContext, selected: FileList): Promise<void> {
   if (!isCurrent(ctx) || !ctx.todoLocalId || ctx.archived || !serverCanUpload) return;
+  const operation = startMutation(ctx);
+  if (operation == null) return;
   const files = Array.from(selected).slice(0, 10);
   if (selected.length > files.length) showToast(t('todo.attachments.tooManyFiles', { count: files.length }));
-  for (let i = 0; i < files.length; i++) {
-    if (!isCurrent(ctx)) return;
-    setStatus(t('todo.attachments.uploading', { current: i + 1, total: files.length, name: files[i].name }));
-    const form = new FormData();
-    form.append('file', files[i], files[i].name);
-    try {
-      await apiFetchForm<Attachment>(`/api/board/${encodeURIComponent(ctx.slug)}/attachments?todo=${ctx.todoLocalId}`, form, { signal: requestAbort?.signal });
-    } catch (err) {
-      if (!isCurrent(ctx) || (err instanceof DOMException && err.name === 'AbortError')) return;
-      showToast(apiErrorMessage(err, { fallbackKey: 'todo.attachments.uploadFailed' }));
+  let uploaded = false;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      if (!isCurrent(ctx) || operation !== mutationId) return;
+      setStatus(t('todo.attachments.uploading', { current: i + 1, total: files.length, name: files[i].name }));
+      const form = new FormData();
+      form.append('file', files[i], files[i].name);
+      try {
+        const created = await apiFetchForm<Attachment>(`/api/board/${encodeURIComponent(ctx.slug)}/attachments?todo=${ctx.todoLocalId}`, form, { signal: requestAbort?.signal });
+        if (!isCurrent(ctx) || operation !== mutationId) return;
+        items = mergeUnique([created], items);
+        nextCursor = null;
+        loaded = true;
+        uploaded = true;
+        render(ctx);
+      } catch (err) {
+        if (!isCurrent(ctx) || operation !== mutationId || (err instanceof DOMException && err.name === 'AbortError')) return;
+        showToast(apiErrorMessage(err, { fallbackKey: 'todo.attachments.uploadFailed' }));
+      }
     }
+    if (uploaded && isCurrent(ctx) && operation === mutationId) {
+      await refreshList(ctx);
+    } else if (isCurrent(ctx) && operation === mutationId) {
+      setStatus('');
+    }
+  } finally {
+    finishMutation(ctx, operation);
   }
-  if (!isCurrent(ctx)) return;
-  items = [];
-  nextCursor = null;
-  loaded = false;
-  setStatus('');
-  await loadPage(ctx, false);
 }
 
 async function handleAction(ctx: TodoAttachmentsContext, target: HTMLElement): Promise<void> {
@@ -239,14 +304,18 @@ async function handleAction(ctx: TodoAttachmentsContext, target: HTMLElement): P
       initialValue: a.filename, confirmLabel: t('common.save'), maxLength: 255,
     });
     if (filename == null || filename === a.filename || !isCurrent(ctx)) return;
+    const operation = startMutation(ctx);
+    if (operation == null) return;
     try {
       const updated = await apiFetch<Attachment>(`/api/attachments/${a.id}`, { method: 'PATCH', body: JSON.stringify({ filename }), signal: requestAbort?.signal });
-      if (!isCurrent(ctx)) return;
+      if (!isCurrent(ctx) || operation !== mutationId) return;
       items = items.map((item) => item.id === updated.id ? updated : item);
       render(ctx);
       showToast(t('todo.attachments.renamed'));
     } catch (err) {
       if (isCurrent(ctx)) showToast(apiErrorMessage(err, { fallbackKey: 'todo.attachments.renameFailed' }));
+    } finally {
+      finishMutation(ctx, operation);
     }
   } else if (action === 'delete' && !ctx.archived && ctx.mode === 'edit') {
     const confirmed = await showConfirmDialog(
@@ -254,14 +323,19 @@ async function handleAction(ctx: TodoAttachmentsContext, target: HTMLElement): P
       t('todo.attachments.deleteTitle'), t('todo.attachments.delete'), 'danger',
     );
     if (!confirmed || !isCurrent(ctx)) return;
+    const operation = startMutation(ctx);
+    if (operation == null) return;
     try {
       await apiFetch(`/api/attachments/${a.id}`, { method: 'DELETE', signal: requestAbort?.signal });
-      if (!isCurrent(ctx)) return;
+      if (!isCurrent(ctx) || operation !== mutationId) return;
       items = items.filter((item) => item.id !== a.id);
       render(ctx);
       showToast(t('todo.attachments.deleted'));
+      await refreshList(ctx);
     } catch (err) {
       if (isCurrent(ctx)) showToast(apiErrorMessage(err, { fallbackKey: 'todo.attachments.deleteFailed' }));
+    } finally {
+      finishMutation(ctx, operation);
     }
   }
 }
@@ -302,8 +376,11 @@ function bind(): void {
 
 export function configureTodoAttachments(ctx: TodoAttachmentsContext | null): void {
   bind();
+  cancelListRequest();
   requestAbort?.abort();
   requestAbort = new AbortController();
+  mutationId++;
+  mutationActive = false;
   active = ctx;
   loaded = false;
   loading = false;

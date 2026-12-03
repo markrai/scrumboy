@@ -221,9 +221,8 @@ type attachmentMultipartReader struct {
 	closing         []byte
 	prefix          []int
 	matched         int
-	candidate       bool
-	candidateCR     bool
 	sawClosing      bool
+	trailingState   uint8
 	invalidTrailing bool
 }
 
@@ -252,31 +251,19 @@ func (r *attachmentMultipartReader) Read(p []byte) (int, error) {
 
 func (r *attachmentMultipartReader) observe(b byte) {
 	if r.sawClosing {
+		switch r.trailingState {
+		case 0:
+			if b == '\r' {
+				r.trailingState = 1
+				return
+			}
+		case 1:
+			if b == '\n' {
+				r.trailingState = 2
+				return
+			}
+		}
 		r.invalidTrailing = true
-		return
-	}
-	if r.candidate {
-		if !r.candidateCR && b == '\r' {
-			r.candidateCR = true
-			return
-		}
-		if r.candidateCR && b == '\n' {
-			r.candidate = false
-			r.candidateCR = false
-			r.sawClosing = true
-			return
-		}
-		// The bytes looked like a closing delimiter but were not followed by EOF
-		// or CRLF, so mime/multipart treats them as file content. Resume matching
-		// from the delimiter's longest suffix to avoid rejecting that valid body.
-		r.matched = r.prefix[len(r.closing)-1]
-		hadCR := r.candidateCR
-		r.candidate = false
-		r.candidateCR = false
-		if hadCR {
-			r.observeClosingByte('\r')
-		}
-		r.observeClosingByte(b)
 		return
 	}
 	r.observeClosingByte(b)
@@ -289,14 +276,19 @@ func (r *attachmentMultipartReader) observeClosingByte(b byte) {
 	if b == r.closing[r.matched] {
 		r.matched++
 		if r.matched == len(r.closing) {
-			r.candidate = true
+			// Go's mime/multipart body scanner treats the two dashes following a
+			// boundary prefix as a delimiter before it validates the remainder of
+			// the line. Consequently "--boundary--X" is ambiguous, malformed input,
+			// not file data. Mark the close immediately so any following byte other
+			// than one terminal CRLF is rejected consistently with the parser.
+			r.sawClosing = true
 			r.matched = 0
 		}
 	}
 }
 
 func (r *attachmentMultipartReader) validTermination() bool {
-	return !r.invalidTrailing && (r.sawClosing || (r.candidate && !r.candidateCR))
+	return r.sawClosing && !r.invalidTrailing && r.trailingState != 1
 }
 
 func writeAttachmentReadError(w http.ResponseWriter, err error) {

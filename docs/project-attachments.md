@@ -152,18 +152,19 @@ The fixed ceilings are:
 
 - manifest: 64 MiB;
 - archive entries: 500,000;
+- ZIP central directory: 64 MiB;
 - attachments: 1,000 per project and 100,000 per instance/archive;
 - one inline-image entry: 10 MiB; one attachment entry: 100 MiB;
 - total expanded bytes: `B + 64 MiB`;
 - ZIP upload/export upper bound: `A = B + 64 MiB + (64 MiB / 16) +
-  (500,000 * 188 bytes) + 8 MiB`.
+  (500,000 * 224 bytes) + 8 MiB`.
 
 At the default `B = 1 GiB`, expanded data is at most 1,140,850,688 bytes and `A` is
-1,247,433,600 bytes (about 1,189.65 MiB). The multipart HTTP request limit is `A + 65,536` bytes.
+1,265,433,600 bytes (about 1,206.81 MiB). The multipart HTTP request limit is `A + 65,536` bytes.
 With the two default staging slots, worst-case additional disk for two archive files plus two fully
-staged project payloads is 4,642,350,848 bytes (about 4.32 GiB), excluding the already stored source
-projects and database/WAL space. At the 10 GiB hard ceiling, `A` is 10,911,110,016 bytes and the same
-two-slot calculation is 43,297,056,512 bytes (about 40.32 GiB). Operators must set reverse-proxy body,
+staged project payloads is 4,678,350,848 bytes (about 4.36 GiB), excluding the already stored source
+projects and database/WAL space. At the 10 GiB hard ceiling, `A` is 10,929,110,016 bytes and the same
+two-slot calculation is 43,333,056,512 bytes (about 40.36 GiB). Operators must set reverse-proxy body,
 timeout and temporary-storage limits consistently with their chosen project budget.
 
 ZIP paths, regular-file type, encryption flags, compression methods, entry count, manifest schema,
@@ -171,6 +172,18 @@ resource identities, metadata, expanded byte counts, exact file size and SHA-256
 independently of upload type admission. Archives with omitted, extra, duplicated or mismatched entries
 are rejected. Ordinary story mutations are not coupled to backup manifest size and there is no
 permanent restore enrollment.
+
+Before Go's ZIP reader materializes entry metadata, Scrumboy performs a streaming, fixed-header
+central-directory admission pass. It rejects declared or actual counts above 500,000, mismatched
+classic/ZIP64 counts, malformed directory bounds and directories larger than 64 MiB. The standard
+library remains authoritative for ZIP parsing. The 500,000-entry ceiling is retained for bounded
+aggregate exports (including the 100,000 attachment instance ceiling); Scrumboy's fixed archive
+names, timestamp metadata and worst-case ZIP64 offsets consume less than 56 MiB of central-directory
+data at that count.
+Project-scoped backups are normally far smaller, and oversized aggregate exports fail explicitly.
+
+ZIP-reader memory at the 100,000- and 500,000-entry bounds must be measured on the release host with:
+`go test ./internal/backuparchive -run '^$' -bench BenchmarkOpenArchiveEntryMetadata -benchmem -benchtime=1x`.
 
 Manifest generation is staged to a bounded temporary file and serialized one project at a time, so
 aggregate export does not allocate a second complete manifest. Before materialization, export also

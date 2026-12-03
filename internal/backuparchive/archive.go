@@ -10,8 +10,10 @@ package backuparchive
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -34,6 +36,14 @@ const (
 	// logical project backup. It is independent of ordinary uploaded-file storage quotas.
 	HardProjectBlobBytes int64 = 10 << 30
 	maxArchiveEntries          = 500000
+	// maxArchiveEntryOverhead covers the largest Scrumboy resource path in both
+	// local and central headers, timestamps, a data descriptor and a ZIP64 offset,
+	// rounded up from 218 bytes.
+	maxArchiveEntryOverhead int64 = 224
+	// maxCentralDirectoryBytes bounds metadata strings and per-entry parsing work before
+	// archive/zip materializes the directory. Scrumboy's fixed entry names, timestamps,
+	// and ZIP64 offsets require less than 56 MiB at the 500,000-entry ceiling.
+	maxCentralDirectoryBytes int64 = 64 << 20
 )
 
 var (
@@ -49,13 +59,14 @@ func invalid(format string, args ...any) error {
 
 // Limits are absolute resource ceilings for reading an archive.
 type Limits struct {
-	MaxArchiveBytes    int64 // upload ceiling (enforced by the HTTP layer)
-	MaxTotalBytes      int64 // total uncompressed bytes read across all entries
-	MaxEntries         int
-	MaxAssetBytes      int64
-	MaxAttachmentBytes int64
-	MaxAttachments     int
-	MaxManifestBytes   int64
+	MaxArchiveBytes          int64 // upload ceiling (enforced by the HTTP layer)
+	MaxTotalBytes            int64 // total uncompressed bytes read across all entries
+	MaxEntries               int
+	MaxAssetBytes            int64
+	MaxAttachmentBytes       int64
+	MaxAttachments           int
+	MaxManifestBytes         int64
+	MaxCentralDirectoryBytes int64
 }
 
 // DefaultLimits are the production ceilings for the default 1 GiB project budget.
@@ -69,17 +80,18 @@ func LimitsForProjectBudget(projectBytes int64) Limits {
 		projectBytes = HardProjectBlobBytes
 	}
 	manifestBytes := int64(64 << 20)
-	// Stored blobs plus manifest, worst-case Deflate framing, 500,000 maximum-length archive
-	// entry headers, and 8 MiB format slack. This is deliberately a conservative upper bound.
-	archiveBytes := projectBytes + manifestBytes + manifestBytes/16 + int64(maxArchiveEntries)*188 + (8 << 20)
+	// Stored blobs plus manifest, worst-case Deflate framing, bounded per-entry ZIP metadata,
+	// and 8 MiB format slack. This is deliberately a conservative upper bound.
+	archiveBytes := projectBytes + manifestBytes + manifestBytes/16 + int64(maxArchiveEntries)*maxArchiveEntryOverhead + (8 << 20)
 	return Limits{
-		MaxArchiveBytes:    archiveBytes,
-		MaxTotalBytes:      projectBytes + manifestBytes,
-		MaxEntries:         maxArchiveEntries,
-		MaxAssetBytes:      10 << 20,
-		MaxAttachmentBytes: 100 << 20,
-		MaxAttachments:     100000,
-		MaxManifestBytes:   manifestBytes,
+		MaxArchiveBytes:          archiveBytes,
+		MaxTotalBytes:            projectBytes + manifestBytes,
+		MaxEntries:               maxArchiveEntries,
+		MaxAssetBytes:            10 << 20,
+		MaxAttachmentBytes:       100 << 20,
+		MaxAttachments:           100000,
+		MaxManifestBytes:         manifestBytes,
+		MaxCentralDirectoryBytes: maxCentralDirectoryBytes,
 	}
 }
 
@@ -213,6 +225,17 @@ func Open(ra io.ReaderAt, size int64, lim Limits) (*Archive, error) {
 	if size < 0 || (lim.MaxArchiveBytes > 0 && size > lim.MaxArchiveBytes) {
 		return nil, invalid("archive exceeds %d bytes", lim.MaxArchiveBytes)
 	}
+	entryLimit := lim.MaxEntries
+	if entryLimit <= 0 || entryLimit > maxArchiveEntries {
+		entryLimit = maxArchiveEntries
+	}
+	directoryLimit := lim.MaxCentralDirectoryBytes
+	if directoryLimit <= 0 || directoryLimit > maxCentralDirectoryBytes {
+		directoryLimit = maxCentralDirectoryBytes
+	}
+	if err := preflightZIPDirectory(ra, size, entryLimit, directoryLimit); err != nil {
+		return nil, err
+	}
 	zr, err := zip.NewReader(ra, size)
 	if err != nil {
 		return nil, invalid("not a zip archive")
@@ -271,6 +294,152 @@ func Open(ra io.ReaderAt, size int64, lim Limits) (*Archive, error) {
 		return nil, err
 	}
 	return a, nil
+}
+
+const (
+	zipDirectoryHeaderLen  = 46
+	zipDirectoryEndLen     = 22
+	zipDirectory64EndLen   = 56
+	zipDirectory64LocLen   = 20
+	zipDirectorySignature  = 0x02014b50
+	zipDirectoryEndSig     = 0x06054b50
+	zipDirectory64EndSig   = 0x06064b50
+	zipDirectory64LocSig   = 0x07064b50
+	zipDirectorySearchSize = 65 * 1024
+)
+
+type zipDirectoryInfo struct {
+	entries uint64
+	size    uint64
+	end     int64
+}
+
+// preflightZIPDirectory performs only the bounded central-directory walk needed to keep
+// archive/zip's allocations finite. It does not interpret entries or replace archive/zip;
+// zip.NewReader remains authoritative for ZIP semantics after this admission check.
+func preflightZIPDirectory(ra io.ReaderAt, size int64, maxEntries int, maxDirectoryBytes int64) error {
+	info, err := readZIPDirectoryInfo(ra, size)
+	if err != nil {
+		return invalid("not a zip archive")
+	}
+	if info.entries > uint64(maxEntries) {
+		return invalid("too many entries")
+	}
+	if info.size > uint64(maxDirectoryBytes) {
+		return invalid("central directory exceeds %d bytes", maxDirectoryBytes)
+	}
+	if info.size > uint64(info.end) {
+		return invalid("invalid central directory bounds")
+	}
+	start := info.end - int64(info.size)
+	var count uint64
+	var header [zipDirectoryHeaderLen]byte
+	remaining := int64(info.size)
+	reader := bufio.NewReaderSize(io.NewSectionReader(ra, start, remaining), 64<<10)
+	for remaining > 0 {
+		if remaining < zipDirectoryHeaderLen {
+			return invalid("invalid central directory")
+		}
+		if _, err := io.ReadFull(reader, header[:]); err != nil || binary.LittleEndian.Uint32(header[:4]) != zipDirectorySignature {
+			return invalid("invalid central directory")
+		}
+		variable := uint64(binary.LittleEndian.Uint16(header[28:30])) +
+			uint64(binary.LittleEndian.Uint16(header[30:32])) +
+			uint64(binary.LittleEndian.Uint16(header[32:34]))
+		recordSize := uint64(zipDirectoryHeaderLen) + variable
+		if recordSize > uint64(remaining) {
+			return invalid("invalid central directory entry")
+		}
+		if _, err := io.CopyN(io.Discard, reader, int64(variable)); err != nil {
+			return invalid("invalid central directory entry")
+		}
+		count++
+		if count > uint64(maxEntries) {
+			return invalid("too many entries")
+		}
+		remaining -= int64(recordSize)
+	}
+	if count != info.entries {
+		return invalid("central directory entry count mismatch")
+	}
+	return nil
+}
+
+func readZIPDirectoryInfo(ra io.ReaderAt, size int64) (zipDirectoryInfo, error) {
+	if size < zipDirectoryEndLen {
+		return zipDirectoryInfo{}, io.ErrUnexpectedEOF
+	}
+	tailSize := int64(zipDirectorySearchSize)
+	if tailSize > size {
+		tailSize = size
+	}
+	tail := make([]byte, int(tailSize))
+	if err := readAtFull(ra, tail, size-tailSize); err != nil {
+		return zipDirectoryInfo{}, err
+	}
+	index := -1
+	for i := len(tail) - zipDirectoryEndLen; i >= 0; i-- {
+		if binary.LittleEndian.Uint32(tail[i:i+4]) != zipDirectoryEndSig {
+			continue
+		}
+		commentLen := int(binary.LittleEndian.Uint16(tail[i+20 : i+22]))
+		if i+zipDirectoryEndLen+commentLen <= len(tail) {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return zipDirectoryInfo{}, errors.New("zip end record not found")
+	}
+	eocd := tail[index : index+zipDirectoryEndLen]
+	endOffset := size - tailSize + int64(index)
+	info := zipDirectoryInfo{
+		entries: uint64(binary.LittleEndian.Uint16(eocd[10:12])),
+		size:    uint64(binary.LittleEndian.Uint32(eocd[12:16])),
+		end:     endOffset,
+	}
+	offset32 := binary.LittleEndian.Uint32(eocd[16:20])
+	if info.entries != 0xffff && info.size != 0xffff && info.size != 0xffffffff && offset32 != 0xffffffff {
+		return info, nil
+	}
+	locatorOffset := endOffset - zipDirectory64LocLen
+	if locatorOffset < 0 {
+		return zipDirectoryInfo{}, errors.New("zip64 locator missing")
+	}
+	var locator [zipDirectory64LocLen]byte
+	if readAtFull(ra, locator[:], locatorOffset) != nil || binary.LittleEndian.Uint32(locator[:4]) != zipDirectory64LocSig {
+		return zipDirectoryInfo{}, errors.New("zip64 locator invalid")
+	}
+	if binary.LittleEndian.Uint32(locator[4:8]) != 0 || binary.LittleEndian.Uint32(locator[16:20]) != 1 {
+		return zipDirectoryInfo{}, errors.New("multi-disk zip64 is unsupported")
+	}
+	zip64Offset := binary.LittleEndian.Uint64(locator[8:16])
+	if zip64Offset > uint64(size-zipDirectory64EndLen) {
+		return zipDirectoryInfo{}, errors.New("zip64 end record is out of bounds")
+	}
+	var end64 [zipDirectory64EndLen]byte
+	if readAtFull(ra, end64[:], int64(zip64Offset)) != nil || binary.LittleEndian.Uint32(end64[:4]) != zipDirectory64EndSig {
+		return zipDirectoryInfo{}, errors.New("zip64 end record invalid")
+	}
+	if binary.LittleEndian.Uint64(end64[4:12]) < 44 {
+		return zipDirectoryInfo{}, errors.New("zip64 end record is truncated")
+	}
+	return zipDirectoryInfo{
+		entries: binary.LittleEndian.Uint64(end64[32:40]),
+		size:    binary.LittleEndian.Uint64(end64[40:48]),
+		end:     int64(zip64Offset),
+	}, nil
+}
+
+func readAtFull(ra io.ReaderAt, p []byte, off int64) error {
+	n, err := ra.ReadAt(p, off)
+	if n != len(p) {
+		return io.ErrUnexpectedEOF
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
 }
 
 func parseAttachmentEntryName(name string) (string, bool) {

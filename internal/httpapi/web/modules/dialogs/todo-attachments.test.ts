@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   slug: 'alpha',
   projectId: 1,
   userId: 7,
+  confirm: vi.fn(async () => true),
+  prompt: vi.fn(async () => null as string | null),
 }));
 
 vi.mock('../api.js', () => ({ apiFetch: mocks.apiFetch, apiFetchForm: mocks.apiFetchForm }));
@@ -26,8 +28,8 @@ vi.mock('../i18n/index.js', () => ({
 }));
 vi.mock('../utils.js', () => ({
   escapeHTML: (value: unknown) => String(value),
-  showConfirmDialog: vi.fn(async () => true),
-  showPromptDialog: vi.fn(async () => null),
+  showConfirmDialog: mocks.confirm,
+  showPromptDialog: mocks.prompt,
   showToast: vi.fn(),
 }));
 
@@ -40,13 +42,26 @@ function mount(): void {
     <button id="todoAttachmentsMore"></button>`;
 }
 
-function page(filename = 'Requirements.txt') {
+function page(filename = 'Requirements.txt', nextCursor: string | null = null, id = '11111111-1111-4111-8111-111111111111') {
   return {
-    items: [{ id: '11111111-1111-4111-8111-111111111111', filename, sizeBytes: 8,
+    items: [{ id, filename, sizeBytes: 8,
       uploadedAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
       uploader: { publicId: 'u', name: 'User' }, fileExtension: 'txt', detectedMediaType: 'text/plain' }],
-    nextCursor: null, canManage: true, canUpload: true,
+    nextCursor, canManage: true, canUpload: true,
   };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+function chooseFiles(...files: File[]): void {
+  const input = document.getElementById('todoAttachmentUpload') as HTMLInputElement;
+  Object.defineProperty(input, 'files', { configurable: true, value: files });
+  input.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
 async function setup() {
@@ -59,6 +74,8 @@ describe('todo project attachments', () => {
   beforeEach(() => {
     mocks.apiFetch.mockReset();
     mocks.apiFetchForm.mockReset();
+    mocks.confirm.mockReset(); mocks.confirm.mockResolvedValue(true);
+    mocks.prompt.mockReset(); mocks.prompt.mockResolvedValue(null);
     mocks.kind = 'browser'; mocks.slug = 'alpha'; mocks.projectId = 1; mocks.userId = 7;
   });
 
@@ -140,6 +157,133 @@ describe('todo project attachments', () => {
     expect(document.body.textContent).not.toContain('Stale.txt');
     resolveSecond(page('Current.txt'));
     await vi.waitFor(() => expect(document.body.textContent).toContain('Current.txt'));
+  });
+
+  it('serializes upload batches and restores the upload control after refresh', async () => {
+    const upload = deferred<ReturnType<typeof page>['items'][number]>();
+    mocks.apiFetch.mockResolvedValue(page());
+    mocks.apiFetchForm.mockReturnValue(upload.promise);
+    const mod = await setup();
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
+    document.getElementById('todoAttachmentsTab')!.click();
+    await vi.waitFor(() => expect(document.querySelector('.todo-attachment')).not.toBeNull());
+
+    chooseFiles(new File(['one'], 'one.txt'));
+    chooseFiles(new File(['two'], 'two.txt'));
+    expect(mocks.apiFetchForm).toHaveBeenCalledTimes(1);
+    expect((document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).disabled).toBe(true);
+
+    upload.resolve(page('Uploaded.txt', null, '22222222-2222-4222-8222-222222222222').items[0]);
+    await vi.waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect((document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it('discards stale pagination when an upload triggers an authoritative refresh', async () => {
+    const stalePage = deferred<ReturnType<typeof page>>();
+    const refreshed = deferred<ReturnType<typeof page>>();
+    mocks.apiFetch
+      .mockResolvedValueOnce(page('Original.txt', 'next'))
+      .mockReturnValueOnce(stalePage.promise)
+      .mockReturnValueOnce(refreshed.promise);
+    mocks.apiFetchForm.mockResolvedValue(page('Uploaded.txt', null, '22222222-2222-4222-8222-222222222222').items[0]);
+    const mod = await setup();
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
+    document.getElementById('todoAttachmentsTab')!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Original.txt'));
+    (document.getElementById('todoAttachmentsMore') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(2));
+
+    chooseFiles(new File(['new'], 'Uploaded.txt'));
+    await vi.waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(3));
+    refreshed.resolve(page('Current.txt'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Current.txt'));
+    stalePage.resolve(page('Stale-page.txt'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(document.body.textContent).not.toContain('Stale-page.txt');
+    expect(document.body.textContent).toContain('Current.txt');
+  });
+
+  it('prevents stale pagination from overwriting a completed rename', async () => {
+    const stalePage = deferred<ReturnType<typeof page>>();
+    const renamed = page('Renamed.txt').items[0];
+    mocks.apiFetch
+      .mockResolvedValueOnce(page('Original.txt', 'next'))
+      .mockReturnValueOnce(stalePage.promise)
+      .mockResolvedValueOnce(renamed);
+    mocks.prompt.mockResolvedValue('Renamed.txt');
+    const mod = await setup();
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
+    document.getElementById('todoAttachmentsTab')!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Original.txt'));
+    (document.getElementById('todoAttachmentsMore') as HTMLButtonElement).click();
+    (document.querySelector('[data-action="rename"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Renamed.txt'));
+    stalePage.resolve(page('Stale-page.txt'));
+    await Promise.resolve();
+    expect(document.body.textContent).toContain('Renamed.txt');
+    expect(document.body.textContent).not.toContain('Stale-page.txt');
+  });
+
+  it('keeps a completed deletion after a stale page resolves', async () => {
+    const stalePage = deferred<ReturnType<typeof page>>();
+    mocks.apiFetch
+      .mockResolvedValueOnce(page('Delete-me.txt', 'next'))
+      .mockReturnValueOnce(stalePage.promise)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ ...page(), items: [] });
+    const mod = await setup();
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
+    document.getElementById('todoAttachmentsTab')!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Delete-me.txt'));
+    (document.getElementById('todoAttachmentsMore') as HTMLButtonElement).click();
+    (document.querySelector('[data-action="delete"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(4));
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain('Delete-me.txt'));
+    stalePage.resolve(page('Delete-me.txt'));
+    await Promise.resolve();
+    expect(document.body.textContent).not.toContain('Delete-me.txt');
+  });
+
+  it('restores upload controls after a failed batch', async () => {
+    mocks.apiFetch.mockResolvedValue(page());
+    mocks.apiFetchForm.mockRejectedValue(new Error('upload failed'));
+    const mod = await setup();
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
+    document.getElementById('todoAttachmentsTab')!.click();
+    await vi.waitFor(() => expect(document.querySelector('.todo-attachment')).not.toBeNull());
+    chooseFiles(new File(['bad'], 'bad.txt'));
+    await vi.waitFor(() => expect(mocks.apiFetchForm).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect((document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it('cannot let a cancelled upload alter controls in a newly opened project', async () => {
+    const oldUpload = deferred<ReturnType<typeof page>['items'][number]>();
+    mocks.apiFetch.mockResolvedValue(page('Current.txt'));
+    mocks.apiFetchForm.mockReturnValue(oldUpload.promise);
+    const mod = await setup();
+    const base = { generation: 1, slug: 'alpha', projectId: 1, userId: 7, mode: 'edit' as const,
+      todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true };
+    mod.configureTodoAttachments(base);
+    document.getElementById('todoAttachmentsTab')!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Current.txt'));
+    chooseFiles(new File(['old'], 'Old-upload.txt'));
+    await vi.waitFor(() => expect((document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).disabled).toBe(true));
+
+    mocks.slug = 'beta'; mocks.projectId = 2;
+    mod.configureTodoAttachments({ ...base, generation: 2, slug: 'beta', projectId: 2 });
+    document.getElementById('todoAttachmentsTab')!.click();
+    await vi.waitFor(() => expect((document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).disabled).toBe(false));
+    oldUpload.resolve(page('Old-upload.txt', null, '22222222-2222-4222-8222-222222222222').items[0]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(document.body.textContent).not.toContain('Old-upload.txt');
+    expect((document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('capability-gates native transfers without making a request', async () => {
