@@ -44,6 +44,11 @@ func TestProjectScopedBackupReplacePreviewCountsOnlyTarget(t *testing.T) {
 	st, sqlDB, cleanup := newTrelloTestStore(t)
 	defer cleanup()
 	ctx := context.Background()
+	owner, err := st.BootstrapUser(ctx, "owner@example.com", "CorrectHorse123!", "Owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = store.WithUserID(ctx, owner.ID)
 	bundle := buildBundle(t)
 	first, err := st.ImportTrelloProject(ctx, bundle.ExportData, bundle.ProjectImportMetadata, bundle.TodoImportMetadataByLocalID, store.ModeFull)
 	if err != nil {
