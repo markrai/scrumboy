@@ -74,8 +74,9 @@ Defaults below are Scrumboy's built-in defaults unless otherwise noted. Docker/C
 | `SCRUMBOY_MARKDOWN_NOTES_ENABLED` | on (unset/empty) | Optional  | Todo notes Markdown preview; opt out with `0`/`false`/`off`/`no` |
 | `SCRUMBOY_MERMAID_NOTES_ENABLED`  | on (unset/empty) | Optional  | Mermaid in notes preview; requires Markdown notes enabled      |
 | `SCRUMBOY_INLINE_IMAGES_ENABLED`  | on (unset/empty) | Optional  | Images in story notes (paste/drop/upload); requires Markdown notes and Full Mode |
-| `SCRUMBOY_ASSET_PROJECT_BUDGET_MB` | 1024            | Optional  | Note-image storage budget per project, MiB (`0` disables)      |
-| `SCRUMBOY_ASSET_INSTANCE_BUDGET_MB` | 10240          | Optional  | Note-image storage budget per instance, MiB (`0` disables)     |
+| `SCRUMBOY_ASSET_PROJECT_BUDGET_MB` | 1024            | Optional  | Combined inline-image and attachment storage budget per project, MiB (`0` disables the operator storage budget; logical backup ceilings remain separate) |
+| `SCRUMBOY_ASSET_INSTANCE_BUDGET_MB` | 10240          | Optional  | Combined inline-image and attachment storage budget per instance, MiB (`0` disables) |
+| `SCRUMBOY_ATTACHMENT_MAX_MB` | 10 | Optional | Per-file interactive attachment upload limit, 1–100 MiB; backup restoration uses its independent archive limits and does not re-run upload admission |
 
 
 ### GitHub integration (Full Mode, optional)
@@ -314,7 +315,8 @@ Boolean parsing differs by flag. Values are trimmed and compared case-insensitiv
 | `SCRUMBOY_MARKDOWN_NOTES_ENABLED` | **on**  | Disable with `0`, `false`, `off`, or `no`. Unset/empty, `1`, `true`, `on` or `yes` → enabled. Any other value → disabled, with a startup warning. Disabling Markdown also disables Mermaid and inline images. [markdown-and-mermaid.md](markdown-and-mermaid.md) |
 | `SCRUMBOY_MERMAID_NOTES_ENABLED`  | **on**  | Same values as Markdown; **effective only while** Markdown notes are enabled.                                                                                  |
 | `SCRUMBOY_INLINE_IMAGES_ENABLED`  | **on**  | Same values as Markdown; restart after changing. Effective only in Full Mode with Markdown notes enabled. Files are stored under `DATA_DIR/assets/` (include it in instance backups). [inline-images.md](inline-images.md) |
-| `SCRUMBOY_ASSET_PROJECT_BUDGET_MB` / `SCRUMBOY_ASSET_INSTANCE_BUDGET_MB` | **1024** / **10240** | Byte budgets (MiB) for stored note images, unsaved drafts included. Uploads and archive imports beyond a budget fail with `507`. `0` disables a budget (not recommended; logged as a warning). |
+| `SCRUMBOY_ASSET_PROJECT_BUDGET_MB` / `SCRUMBOY_ASSET_INSTANCE_BUDGET_MB` | **1024** / **10240** | Shared byte budgets (MiB) for stored inline images and project attachments; image drafts count. New allocations and archive imports beyond a budget fail. `0` disables that operator storage budget (not recommended; logged as a warning). Existing data is not deleted when a budget is lowered. The separate 10 GiB logical-backup ceiling can require full-instance recovery but never becomes an implicit storage quota. See [project-attachments.md](project-attachments.md#capacity-calculation). |
+| `SCRUMBOY_ATTACHMENT_MAX_MB` | **10** | Maximum accepted interactive project attachment size per file, 1–100 MiB. Invalid values fall back to 10 with a warning. Authorized `.sbz` restoration is policy-independent and may restore opaque files up to archive limits. |
 
 The public-read limiter runs before mode and per-project eligibility checks. Once an IP exhausts that namespace-level budget, every `/api/public/*` path returns the same generic `429` response before project lookup, including paths naming private or missing projects. This preserves resource protection without making rate-limit status an existence oracle.
 

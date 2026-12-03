@@ -55,6 +55,9 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "not found", nil)
 		return
+	case "attachments":
+		s.handleAttachments(w, r, parts[2:])
+		return
 	case "todos":
 		s.handleTodos(w, r, parts[2:])
 		return

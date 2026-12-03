@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"scrumboy/internal/assetrefs"
+	"scrumboy/internal/attachmentrefs"
 )
 
 // ImportStagedAsset is an archive image whose file is already written (under NewUUID) before
@@ -22,16 +24,47 @@ type ImportStagedAsset struct {
 	Height    int
 }
 
+// ImportStagedAttachment is an archive attachment whose exact bytes have already been staged
+// under a fresh UUID. Its classification is historical metadata, not current upload admission.
+type ImportStagedAttachment struct {
+	ArchiveID         string
+	NewUUID           string
+	Filename          string
+	DetectedMediaType string
+	FileExtension     string
+	ValidationProfile string
+	SHA256            string
+	UploaderPublicID  string
+	UploaderName      string
+	SizeBytes         int64
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
 // ImportAssetPlan carries staged archive images into an import and reports what happened.
 type ImportAssetPlan struct {
 	// ByProject maps an index into ExportData.Projects to that project's staged images.
-	ByProject map[int][]ImportStagedAsset
+	ByProject            map[int][]ImportStagedAsset
+	AttachmentsByProject map[int][]ImportStagedAttachment
 
 	// Filled by the import:
 	// UsedNewUUIDs are staged files that ended up with a row (others are removed by the caller).
 	UsedNewUUIDs map[string]struct{}
 	// RemovedAssets are files of projects deleted by a Replace swap, for post-commit removal.
-	RemovedAssets []AssetFileRef
+	RemovedAssets          []AssetFileRef
+	UsedNewAttachmentUUIDs map[string]struct{}
+	RemovedAttachments     []AttachmentFileRef
+	// InstanceReplacementCredit is the combined byte size of projects a successful Replace
+	// swap will remove. It prevents safe staging from requiring twice the instance budget.
+	InstanceReplacementCredit           int64
+	InstanceReplacementAttachmentCredit int
+}
+
+func (p *ImportAssetPlan) markAttachmentUsed(uuid string) {
+	if p.UsedNewAttachmentUUIDs == nil {
+		p.UsedNewAttachmentUUIDs = map[string]struct{}{}
+	}
+	p.UsedNewAttachmentUUIDs[uuid] = struct{}{}
 }
 
 func (p *ImportAssetPlan) markUsed(uuid string) {
@@ -65,7 +98,7 @@ func (s *Store) applyImportAssetsTx(ctx context.Context, tx *sql.Tx, plan *Impor
 			mapping[staged.ArchiveID] = existing.UUID
 			continue
 		}
-		if err := s.checkAssetBudgetTx(ctx, tx, projectID, staged.SizeBytes); err != nil {
+		if err := s.checkAssetBudgetWithCreditTx(ctx, tx, projectID, staged.SizeBytes, plan.InstanceReplacementCredit); err != nil {
 			return nil, err
 		}
 		if _, err := insertProjectAssetTx(ctx, tx, NewProjectAsset{
@@ -113,6 +146,77 @@ func (s *Store) applyImportAssetsTx(ctx context.Context, tx *sql.Tx, plan *Impor
 	return out, nil
 }
 
+func (s *Store) applyImportAttachmentsTx(ctx context.Context, tx *sql.Tx, plan *ImportAssetPlan, projectIndex int, projectID int64, pExport ProjectExport, todos []TodoExport) ([]TodoExport, error) {
+	if plan == nil {
+		if len(pExport.Attachments) != 0 {
+			return nil, fmt.Errorf("%w: attachment archive payload was not staged", ErrValidation)
+		}
+		return todos, nil
+	}
+	stagedByArchiveID := map[string]ImportStagedAttachment{}
+	for _, staged := range plan.AttachmentsByProject[projectIndex] {
+		if _, dup := stagedByArchiveID[staged.ArchiveID]; dup {
+			return nil, fmt.Errorf("%w: attachment %s was staged twice", ErrValidation, staged.ArchiveID)
+		}
+		stagedByArchiveID[staged.ArchiveID] = staged
+	}
+	mapping := make(map[string]string, len(pExport.Attachments))
+	for _, archived := range pExport.Attachments {
+		staged, ok := stagedByArchiveID[archived.ID]
+		if !ok {
+			return nil, fmt.Errorf("%w: attachment %s was not restored", ErrValidation, archived.ID)
+		}
+		if staged.Filename != archived.Filename || staged.DetectedMediaType != archived.DetectedMediaType ||
+			staged.FileExtension != archived.FileExtension || staged.ValidationProfile != archived.ValidationProfile ||
+			staged.SizeBytes != archived.SizeBytes || staged.SHA256 != archived.SHA256 ||
+			staged.UploaderPublicID != archived.UploaderPublicID || staged.UploaderName != archived.UploaderName ||
+			!staged.CreatedAt.Equal(archived.CreatedAt) || !staged.UpdatedAt.Equal(archived.UpdatedAt) {
+			return nil, fmt.Errorf("%w: staged attachment %s metadata changed", ErrValidation, archived.ID)
+		}
+		if err := ValidateAttachmentArchiveMetadata(AttachmentExport{
+			ID: staged.NewUUID, Filename: staged.Filename, DetectedMediaType: staged.DetectedMediaType,
+			FileExtension: staged.FileExtension, ValidationProfile: staged.ValidationProfile,
+			SizeBytes: staged.SizeBytes, SHA256: staged.SHA256, UploaderPublicID: staged.UploaderPublicID,
+			UploaderName: staged.UploaderName, CreatedAt: staged.CreatedAt, UpdatedAt: staged.UpdatedAt,
+		}); err != nil {
+			return nil, err
+		}
+		if err := s.checkAttachmentCountWithCreditTx(ctx, tx, projectID, plan.InstanceReplacementAttachmentCredit); err != nil {
+			return nil, err
+		}
+		if err := s.checkAssetBudgetWithCreditTx(ctx, tx, projectID, staged.SizeBytes, plan.InstanceReplacementCredit); err != nil {
+			return nil, err
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO project_attachments(
+uuid, project_id, uploader_user_id, uploader_public_id, uploader_name, filename,
+detected_media_type, file_extension, validation_profile, size_bytes, sha256, created_at, updated_at)
+VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, staged.NewUUID, projectID,
+			staged.UploaderPublicID, staged.UploaderName, staged.Filename, staged.DetectedMediaType,
+			staged.FileExtension, staged.ValidationProfile, staged.SizeBytes, staged.SHA256,
+			staged.CreatedAt.UTC().UnixMilli(), staged.UpdatedAt.UTC().UnixMilli())
+		if err != nil {
+			return nil, fmt.Errorf("import attachment %s: %w", staged.ArchiveID, err)
+		}
+		if _, err := res.LastInsertId(); err != nil {
+			return nil, fmt.Errorf("import attachment id: %w", err)
+		}
+		plan.markAttachmentUsed(staged.NewUUID)
+		mapping[staged.ArchiveID] = staged.NewUUID
+	}
+	if len(stagedByArchiveID) != len(pExport.Attachments) {
+		return nil, fmt.Errorf("%w: staged attachment is absent from the manifest", ErrValidation)
+	}
+	out := append([]TodoExport(nil), todos...)
+	for i := range out {
+		body, err := attachmentrefs.RemapLinkDestinations(out[i].Body, mapping)
+		if err != nil {
+			return nil, fmt.Errorf("%w: story %d attachment links could not be remapped: %v", ErrValidation, out[i].LocalID, err)
+		}
+		out[i].Body = body
+	}
+	return out, nil
+}
+
 // ImportProjectsWithAssets imports an archive (.sbz) whose images were already written to disk.
 // It applies the same rules as ImportProjectsWithTarget, plus asset rows, budgets and remapping.
 func (s *Store) ImportProjectsWithAssets(ctx context.Context, data *ExportData, mode Mode, importMode string, plan *ImportAssetPlan) (*ImportResult, error) {
@@ -145,7 +249,7 @@ func (s *Store) PreflightImport(ctx context.Context, data *ExportData, mode Mode
 	return s.validateImportPreflight(ctx, data, mode, importMode)
 }
 
-// PreviewImportArchive previews an archive import (format 1.3), including image counts.
+// PreviewImportArchive previews a supported archive import, including uploaded-file counts.
 func (s *Store) PreviewImportArchive(ctx context.Context, data *ExportData, mode Mode, importMode string) (*PreviewResult, error) {
 	res, err := s.previewImport(ctx, data, mode, importMode, true)
 	if err != nil {
@@ -155,6 +259,10 @@ func (s *Store) PreviewImportArchive(ctx context.Context, data *ExportData, mode
 		res.Assets += len(p.Assets)
 		for _, a := range p.Assets {
 			res.AssetBytes += a.SizeBytes
+		}
+		res.Attachments += len(p.Attachments)
+		for _, a := range p.Attachments {
+			res.AttachmentBytes += a.SizeBytes
 		}
 	}
 	return res, nil

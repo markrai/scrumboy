@@ -17,9 +17,8 @@ import (
 )
 
 // isArchiveBackupRequest reports whether a backup preview/import request carries a .sbz archive.
-// With inline images disabled this is always false, so multipart requests keep today's behavior.
 func (s *Server) isArchiveBackupRequest(r *http.Request) bool {
-	if !s.inlineImagesEnabled || s.backupImports == nil {
+	if s.backupImports == nil {
 		return false
 	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))

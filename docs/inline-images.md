@@ -76,7 +76,10 @@ Image files live in `DATA_DIR/assets/` (in Docker, inside the existing `/data` v
 - **Per project**: 1 GiB by default (`SCRUMBOY_ASSET_PROJECT_BUDGET_MB`).
 - **Per instance**: 10 GiB by default (`SCRUMBOY_ASSET_INSTANCE_BUDGET_MB`).
 
-An upload or import that would exceed a budget fails with *"Image storage for this board is full"* (HTTP 507). Provision about 1 GiB of disk beyond the instance budget for in-flight uploads, imports and files awaiting cleanup.
+These historical `SCRUMBOY_ASSET_*` budgets now account for combined inline-image and project
+attachment bytes. Image-specific decode and dimension settings are unchanged.
+
+An upload or import that would exceed a budget fails with *"Image storage for this board is full"* (HTTP 507). Logical backup/import temporary-disk requirements now follow the shared project budget and are calculated in [project-attachments.md](project-attachments.md#capacity-calculation).
 
 Images that no story embeds are cleaned up automatically:
 
@@ -99,7 +102,7 @@ In the Android app, backups that contain images cannot be exported or imported; 
 
 ## Reverse proxies
 
-Proxies must accept request bodies of at least **11 MB** for uploads, and about **520 MB** for `.sbz` imports. For nginx, for example: `client_max_body_size 520m;`.
+Proxies must accept request bodies of at least **11 MB** for image uploads. `.sbz` import limits are configuration-aware: with the default 1 GiB project budget, allow at least **1,247,499,136 bytes** including multipart headroom (round upward for proxy units). See the exact formula and hard-ceiling case in [project-attachments.md](project-attachments.md#capacity-calculation).
 
 ## Troubleshooting
 

@@ -1,0 +1,343 @@
+import { apiFetch, apiFetchForm } from '../api.js';
+import { apiErrorMessage, formatDate, t } from '../i18n/index.js';
+import { getAppRuntime } from '../platform/runtime.js';
+import { getBoard, getSlug, getUser } from '../state/selectors.js';
+import { escapeHTML, showConfirmDialog, showPromptDialog, showToast } from '../utils.js';
+let active = null;
+let requestAbort = null;
+let bound = false;
+let loaded = false;
+let loading = false;
+let items = [];
+let nextCursor = null;
+let serverCanUpload = false;
+let serverCanManage = false;
+function el(id) {
+    return document.getElementById(id);
+}
+function isCurrent(ctx) {
+    return active === ctx && getSlug() === ctx.slug && Number(getBoard()?.project?.id) === ctx.projectId && Number(getUser()?.id) === ctx.userId;
+}
+function selectTab(name) {
+    const notesTab = el('todoNotesTab');
+    const attachmentsTab = el('todoAttachmentsTab');
+    const notesPanel = el('todoNotesPanel');
+    const attachmentsPanel = el('todoAttachmentsPanel');
+    if (!notesTab || !attachmentsTab || !notesPanel || !attachmentsPanel)
+        return;
+    const attachments = name === 'attachments';
+    notesTab.classList.toggle('is-active', !attachments);
+    attachmentsTab.classList.toggle('is-active', attachments);
+    notesTab.setAttribute('aria-selected', String(!attachments));
+    attachmentsTab.setAttribute('aria-selected', String(attachments));
+    notesTab.tabIndex = attachments ? -1 : 0;
+    attachmentsTab.tabIndex = attachments ? 0 : -1;
+    notesPanel.hidden = attachments;
+    attachmentsPanel.hidden = !attachments;
+    if (attachments && active && !loaded && !loading)
+        void loadPage(active, false);
+}
+function setStatus(message) {
+    const status = el('todoAttachmentsStatus');
+    if (status)
+        status.textContent = message;
+}
+function formatBytes(value) {
+    if (!Number.isFinite(value) || value < 0)
+        return '—';
+    const units = ['B', 'KiB', 'MiB', 'GiB'];
+    let n = value;
+    let i = 0;
+    while (n >= 1024 && i < units.length - 1) {
+        n /= 1024;
+        i++;
+    }
+    return `${i === 0 ? Math.round(n) : n.toFixed(n >= 10 ? 1 : 2)} ${units[i]}`;
+}
+function fileIcon(extension) {
+    const image = ['png', 'jpg', 'jpeg', 'gif'].includes(extension);
+    const paths = image
+        ? '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>'
+        : '<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h8M8 17h6"/>';
+    return `<svg class="todo-attachment__icon lucide" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+}
+function markdownFor(a) {
+    const label = a.filename.replace(/([\\\[\]])/g, '\\$1');
+    return `[${label}](/attachments/${a.id})`;
+}
+async function copyText(value, success) {
+    try {
+        await navigator.clipboard.writeText(value);
+        showToast(success);
+    }
+    catch {
+        const area = document.createElement('textarea');
+        area.value = value;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        const copied = document.execCommand('copy');
+        area.remove();
+        showToast(copied ? success : t('todo.attachments.copyFailed'));
+    }
+}
+function render(ctx) {
+    if (!isCurrent(ctx))
+        return;
+    const list = el('todoAttachmentsList');
+    const more = el('todoAttachmentsMore');
+    const upload = el('todoAttachmentUpload');
+    const uploadButton = el('todoAttachmentUploadButton');
+    if (!list || !more || !upload || !uploadButton)
+        return;
+    const activeSavedStory = ctx.mode === 'edit' && !!ctx.todoLocalId && !ctx.archived;
+    const mayUpload = activeSavedStory && serverCanUpload;
+    upload.disabled = !mayUpload;
+    uploadButton.hidden = !mayUpload;
+    uploadButton.disabled = !mayUpload;
+    more.hidden = !nextCursor;
+    if (items.length === 0) {
+        list.innerHTML = `<div class="todo-attachments__empty">${escapeHTML(t('todo.attachments.empty'))}</div>`;
+        return;
+    }
+    const mayManage = activeSavedStory && serverCanManage && ctx.role.toLowerCase() === 'maintainer';
+    const mayInsert = !ctx.archived && ctx.canEditNotes;
+    list.innerHTML = items.map((a) => {
+        const meta = t('todo.attachments.meta', {
+            size: formatBytes(a.sizeBytes),
+            date: formatDate(a.uploadedAt, { year: 'numeric', month: 'short', day: 'numeric' }),
+            uploader: a.uploader?.name || t('todo.attachments.unknownUploader'),
+        });
+        const nameId = `todo-attachment-name-${a.id}`;
+        return `<article class="todo-attachment" data-attachment-id="${escapeHTML(a.id)}" aria-labelledby="${escapeHTML(nameId)}">
+      ${fileIcon(a.fileExtension)}
+      <div><div class="todo-attachment__name" id="${escapeHTML(nameId)}">${escapeHTML(a.filename)}</div><div class="todo-attachment__meta">${escapeHTML(meta)}</div></div>
+      <div class="todo-attachment__actions">
+        <a class="btn btn--ghost" href="/attachments/${escapeHTML(a.id)}" download>${escapeHTML(t('todo.attachments.download'))}</a>
+        <button class="btn btn--ghost" type="button" data-action="copy-link">${escapeHTML(t('todo.attachments.copyLink'))}</button>
+        <button class="btn btn--ghost" type="button" data-action="copy-markdown">${escapeHTML(t('todo.attachments.copyMarkdown'))}</button>
+        ${mayInsert ? `<button class="btn btn--ghost" type="button" data-action="insert">${escapeHTML(t('todo.attachments.insert'))}</button>` : ''}
+        ${mayManage ? `<button class="btn btn--ghost" type="button" data-action="rename">${escapeHTML(t('todo.attachments.rename'))}</button><button class="btn btn--danger" type="button" data-action="delete">${escapeHTML(t('todo.attachments.delete'))}</button>` : ''}
+      </div>
+    </article>`;
+    }).join('');
+}
+async function loadPage(ctx, append) {
+    if (!isCurrent(ctx) || loading)
+        return;
+    loading = true;
+    setStatus(t('todo.attachments.loading'));
+    const params = new URLSearchParams({ limit: '25' });
+    if (append && nextCursor)
+        params.set('cursor', nextCursor);
+    if (ctx.todoLocalId)
+        params.set('todo', String(ctx.todoLocalId));
+    try {
+        const page = await apiFetch(`/api/board/${encodeURIComponent(ctx.slug)}/attachments?${params.toString()}`, { signal: requestAbort?.signal });
+        if (!isCurrent(ctx))
+            return;
+        items = append ? [...items, ...page.items] : page.items;
+        nextCursor = page.nextCursor;
+        serverCanUpload = page.canUpload;
+        serverCanManage = page.canManage;
+        loaded = true;
+        setStatus('');
+        render(ctx);
+    }
+    catch (err) {
+        if (!isCurrent(ctx) || (err instanceof DOMException && err.name === 'AbortError'))
+            return;
+        const message = apiErrorMessage(err, { fallbackKey: 'todo.attachments.loadFailed' });
+        if (append) {
+            render(ctx);
+            setStatus(message);
+        }
+        else {
+            const list = el('todoAttachmentsList');
+            if (list)
+                list.innerHTML = `<div class="todo-attachments__error">${escapeHTML(message)}</div>`;
+            setStatus('');
+        }
+    }
+    finally {
+        if (isCurrent(ctx))
+            loading = false;
+    }
+}
+async function uploadFiles(ctx, selected) {
+    if (!isCurrent(ctx) || !ctx.todoLocalId || ctx.archived || !serverCanUpload)
+        return;
+    const files = Array.from(selected).slice(0, 10);
+    if (selected.length > files.length)
+        showToast(t('todo.attachments.tooManyFiles', { count: files.length }));
+    for (let i = 0; i < files.length; i++) {
+        if (!isCurrent(ctx))
+            return;
+        setStatus(t('todo.attachments.uploading', { current: i + 1, total: files.length, name: files[i].name }));
+        const form = new FormData();
+        form.append('file', files[i], files[i].name);
+        try {
+            await apiFetchForm(`/api/board/${encodeURIComponent(ctx.slug)}/attachments?todo=${ctx.todoLocalId}`, form, { signal: requestAbort?.signal });
+        }
+        catch (err) {
+            if (!isCurrent(ctx) || (err instanceof DOMException && err.name === 'AbortError'))
+                return;
+            showToast(apiErrorMessage(err, { fallbackKey: 'todo.attachments.uploadFailed' }));
+        }
+    }
+    if (!isCurrent(ctx))
+        return;
+    items = [];
+    nextCursor = null;
+    loaded = false;
+    setStatus('');
+    await loadPage(ctx, false);
+}
+async function handleAction(ctx, target) {
+    const action = target.dataset.action;
+    if (!action)
+        return;
+    const row = target.closest('[data-attachment-id]');
+    const a = items.find((item) => item.id === row?.dataset.attachmentId);
+    if (!a || !isCurrent(ctx))
+        return;
+    if (action === 'copy-link') {
+        const origin = getAppRuntime().publicLinkOrigin().replace(/\/$/, '');
+        await copyText(`${origin}/attachments/${a.id}`, t('todo.attachments.linkCopied'));
+    }
+    else if (action === 'copy-markdown') {
+        await copyText(markdownFor(a), t('todo.attachments.markdownCopied'));
+    }
+    else if (action === 'insert') {
+        selectTab('notes');
+        if (ctx.insertNotes(markdownFor(a))) {
+            showToast(t('todo.attachments.inserted'));
+        }
+        else {
+            showToast(t('todo.attachments.insertFailed'));
+        }
+    }
+    else if (action === 'rename' && !ctx.archived && ctx.mode === 'edit') {
+        const filename = await showPromptDialog({
+            title: t('todo.attachments.renameTitle'), label: t('todo.attachments.filename'),
+            initialValue: a.filename, confirmLabel: t('common.save'), maxLength: 255,
+        });
+        if (filename == null || filename === a.filename || !isCurrent(ctx))
+            return;
+        try {
+            const updated = await apiFetch(`/api/attachments/${a.id}`, { method: 'PATCH', body: JSON.stringify({ filename }), signal: requestAbort?.signal });
+            if (!isCurrent(ctx))
+                return;
+            items = items.map((item) => item.id === updated.id ? updated : item);
+            render(ctx);
+            showToast(t('todo.attachments.renamed'));
+        }
+        catch (err) {
+            if (isCurrent(ctx))
+                showToast(apiErrorMessage(err, { fallbackKey: 'todo.attachments.renameFailed' }));
+        }
+    }
+    else if (action === 'delete' && !ctx.archived && ctx.mode === 'edit') {
+        const confirmed = await showConfirmDialog(t('todo.attachments.deleteMessage', { name: a.filename }), t('todo.attachments.deleteTitle'), t('todo.attachments.delete'), 'danger');
+        if (!confirmed || !isCurrent(ctx))
+            return;
+        try {
+            await apiFetch(`/api/attachments/${a.id}`, { method: 'DELETE', signal: requestAbort?.signal });
+            if (!isCurrent(ctx))
+                return;
+            items = items.filter((item) => item.id !== a.id);
+            render(ctx);
+            showToast(t('todo.attachments.deleted'));
+        }
+        catch (err) {
+            if (isCurrent(ctx))
+                showToast(apiErrorMessage(err, { fallbackKey: 'todo.attachments.deleteFailed' }));
+        }
+    }
+}
+function bind() {
+    if (bound)
+        return;
+    bound = true;
+    el('todoNotesTab')?.addEventListener('click', () => selectTab('notes'));
+    el('todoAttachmentsTab')?.addEventListener('click', () => selectTab('attachments'));
+    el('todoContentTabs')?.addEventListener('keydown', (event) => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key))
+            return;
+        const notes = el('todoNotesTab');
+        const attachments = el('todoAttachmentsTab');
+        if (!notes || !attachments)
+            return;
+        event.preventDefault();
+        const notesNext = event.key === 'Home' || (event.key !== 'End' && document.activeElement === attachments);
+        const target = notesNext ? notes : attachments;
+        selectTab(target === notes ? 'notes' : 'attachments');
+        target.focus();
+    });
+    el('todoAttachmentsMore')?.addEventListener('click', () => {
+        if (active && nextCursor)
+            void loadPage(active, true);
+    });
+    el('todoAttachmentUploadButton')?.addEventListener('click', () => {
+        const input = el('todoAttachmentUpload');
+        if (active && input && !input.disabled)
+            input.click();
+    });
+    el('todoAttachmentUpload')?.addEventListener('change', (event) => {
+        const input = event.currentTarget;
+        if (active && input.files?.length)
+            void uploadFiles(active, input.files);
+        input.value = '';
+    });
+    el('todoAttachmentsList')?.addEventListener('click', (event) => {
+        const target = event.target.closest('[data-action]');
+        if (active && target)
+            void handleAction(active, target);
+    });
+}
+export function configureTodoAttachments(ctx) {
+    bind();
+    requestAbort?.abort();
+    requestAbort = new AbortController();
+    active = ctx;
+    loaded = false;
+    loading = false;
+    items = [];
+    nextCursor = null;
+    serverCanUpload = false;
+    serverCanManage = false;
+    const tabs = el('todoContentTabs');
+    const list = el('todoAttachmentsList');
+    const upload = el('todoAttachmentUpload');
+    const uploadButton = el('todoAttachmentUploadButton');
+    if (list)
+        list.replaceChildren();
+    if (upload) {
+        upload.value = '';
+        upload.disabled = true;
+    }
+    if (uploadButton) {
+        uploadButton.hidden = true;
+        uploadButton.disabled = true;
+    }
+    setStatus('');
+    selectTab('notes');
+    if (tabs)
+        tabs.hidden = !ctx;
+    if (!ctx)
+        return;
+    if (getAppRuntime().kind !== 'browser') {
+        const panel = el('todoAttachmentsPanel');
+        if (uploadButton)
+            uploadButton.hidden = true;
+        if (panel && list)
+            list.innerHTML = `<div class="todo-attachments__empty">${escapeHTML(t('todo.attachments.nativeUnsupported'))}</div>`;
+        loaded = true;
+        return;
+    }
+}
+export function resetTodoAttachments() {
+    configureTodoAttachments(null);
+}

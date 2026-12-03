@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"scrumboy/internal/store"
+	"scrumboy/internal/version"
 )
 
 const (
@@ -25,6 +26,76 @@ const (
 func assetFor(id, mime string, data []byte) store.AssetExport {
 	sum := sha256.Sum256(data)
 	return store.AssetExport{ID: id, MimeType: mime, SizeBytes: int64(len(data)), Width: 1, Height: 1, SHA256: hex.EncodeToString(sum[:])}
+}
+
+func TestArchive15StreamsOpaqueAttachmentAndRejectsItIn14(t *testing.T) {
+	body := []byte{0x00, 0x01, 0xfe, 0xff, 'x'}
+	sum := sha256.Sum256(body)
+	attachment := store.AttachmentExport{
+		ID: idA, Filename: "opaque", DetectedMediaType: "application/octet-stream",
+		FileExtension: "", ValidationProfile: "future-opaque-v1", SizeBytes: int64(len(body)),
+		SHA256: hex.EncodeToString(sum[:]), UploaderPublicID: "historical-user",
+		UploaderName: "Former User", CreatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		UpdatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+	}
+	data := &store.ExportData{Version: version.ArchiveExportFormatVersion, ExportedAt: time.Now().UTC(), Mode: "full", Scope: "project",
+		Projects: []store.ProjectExport{{Slug: "one", Name: "One", Attachments: []store.AttachmentExport{attachment}}}}
+	var buf bytes.Buffer
+	w := NewWriter(&buf)
+	if err := w.WriteManifest(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteAttachment(attachment, bytes.NewReader(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	arch, err := open(buf.Bytes(), DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := arch.OpenAttachment(idA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(r)
+	_ = r.Close()
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("read = %x, %v", got, err)
+	}
+
+	data.Version = version.PreviousArchiveExportFormatVersion
+	buf.Reset()
+	w = NewWriter(&buf)
+	_ = w.WriteManifest(data)
+	_ = w.WriteAttachment(attachment, bytes.NewReader(body))
+	_ = w.Close()
+	if _, err := open(buf.Bytes(), DefaultLimits); !errors.Is(err, ErrInvalidArchive) {
+		t.Fatalf("1.4 attachment archive: %v", err)
+	}
+}
+
+func TestArchiveReaderContinuesToAccept13And14(t *testing.T) {
+	for _, v := range []string{version.LegacyArchiveExportFormatVersion, version.PreviousArchiveExportFormatVersion} {
+		f := newFixture()
+		f.data.Version = v
+		if _, err := open(f.write(t), DefaultLimits); err != nil {
+			t.Fatalf("version %s: %v", v, err)
+		}
+	}
+}
+
+func TestDefaultCapacityCalculationMatchesDocumentedWorstCase(t *testing.T) {
+	limits := LimitsForProjectBudget(1 << 30)
+	if limits.MaxTotalBytes != 1_140_850_688 || limits.MaxArchiveBytes != 1_247_433_600 ||
+		limits.MaxEntries != 500_000 || limits.MaxManifestBytes != 64<<20 {
+		t.Fatalf("default limits = %+v", limits)
+	}
+	hard := LimitsForProjectBudget(0)
+	if hard.MaxArchiveBytes != 10_911_110_016 {
+		t.Fatalf("hard archive bytes = %d", hard.MaxArchiveBytes)
+	}
 }
 
 type fixture struct {
@@ -187,6 +258,7 @@ func TestOpenRejectsHostileStructure(t *testing.T) {
 		"svg entry":                  with(rawEntry{name: "assets/" + idA + ".svg", data: []byte("x")}),
 		"duplicate entry":            with(rawEntry{name: "assets/" + idA + ".png", data: []byte("x")}),
 		"duplicate manifest":         with(rawEntry{name: ManifestName, data: good}),
+		"duplicate directory":        with(rawEntry{name: assetsDir, mode: fs.ModeDir | 0o755}, rawEntry{name: assetsDir, mode: fs.ModeDir | 0o755}),
 		"symlink entry":              with(rawEntry{name: "assets/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.png", data: []byte("x"), mode: fs.ModeSymlink | 0o777}),
 		"encrypted entry":            with(rawEntry{name: "assets/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.png", data: []byte("x"), flags: 1}),
 		"unknown method":             with(rawEntry{name: "assets/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.png", data: []byte("x"), method: 99, size: 1}),

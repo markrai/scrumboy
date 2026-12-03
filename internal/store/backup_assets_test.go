@@ -1,9 +1,12 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
+
+	"scrumboy/internal/version"
 )
 
 // archiveDataFor exports the owned project and converts it into an archive manifest whose single
@@ -20,6 +23,118 @@ func archiveDataFor(t *testing.T, st *Store, ctxProject func() (*ExportData, err
 	data.Projects[0].Assets = []AssetExport{{ID: archiveID, MimeType: "image/png", SizeBytes: 5, Width: 1, Height: 1, SHA256: sha}}
 	plan := &ImportAssetPlan{ByProject: map[int][]ImportStagedAsset{0: {{ArchiveID: archiveID, NewUUID: staged, MimeType: "image/png", SHA256: sha, SizeBytes: 5, Width: 1, Height: 1}}}}
 	return data, plan, staged
+}
+
+func TestImportWithAttachmentsMintsIdentityPreservesBytesMetadataAndRemapsLinks(t *testing.T) {
+	st, sqlDB, ctx, p := setupAssetOwnedProject(t)
+	archiveID := newTestAssetUUID(t)
+	body := "[spec](/attachments/" + archiveID + ")\n\n[external](https://old.example/attachments/" + archiveID + ")"
+	if _, err := st.CreateTodo(ctx, p.ID, CreateTodoInput{Title: "Linked", Body: body, ColumnKey: DefaultColumnBacklog}, ModeFull); err != nil {
+		t.Fatal(err)
+	}
+	data, err := st.ExportAllProjects(ctx, ModeFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data.Version = version.ArchiveExportFormatVersion
+	data.Scope = "project"
+	created := time.Now().UTC().Truncate(time.Millisecond).Add(-time.Hour)
+	archived := AttachmentExport{ID: archiveID, Filename: "requirements.pdf", DetectedMediaType: "application/pdf",
+		FileExtension: "pdf", ValidationProfile: "pdf-qualified-v1", SizeBytes: 7, SHA256: randomSHA256Hex(t),
+		UploaderPublicID: "deleted-public-id", UploaderName: "Deleted User", CreatedAt: created, UpdatedAt: created}
+	data.Projects[0].Attachments = []AttachmentExport{archived}
+	fresh := newTestAssetUUID(t)
+	plan := &ImportAssetPlan{ByProject: map[int][]ImportStagedAsset{}, AttachmentsByProject: map[int][]ImportStagedAttachment{0: {{
+		ArchiveID: archiveID, NewUUID: fresh, Filename: archived.Filename,
+		DetectedMediaType: archived.DetectedMediaType, FileExtension: archived.FileExtension,
+		ValidationProfile: archived.ValidationProfile, SHA256: archived.SHA256, SizeBytes: archived.SizeBytes,
+		UploaderPublicID: archived.UploaderPublicID, UploaderName: archived.UploaderName,
+		CreatedAt: archived.CreatedAt, UpdatedAt: archived.UpdatedAt,
+	}}}}
+	if _, err := st.ImportProjectsWithAssets(ctx, data, ModeFull, "copy", plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := plan.UsedNewAttachmentUUIDs[fresh]; !ok {
+		t.Fatal("fresh attachment was not committed")
+	}
+	var gotUUID, publicID, uploaderName string
+	var uploaderID *int64
+	if err := sqlDB.QueryRow(`SELECT uuid, uploader_user_id, uploader_public_id, uploader_name
+FROM project_attachments WHERE uuid = ?`, fresh).Scan(&gotUUID, &uploaderID, &publicID, &uploaderName); err != nil {
+		t.Fatal(err)
+	}
+	if gotUUID != fresh || uploaderID != nil || publicID != archived.UploaderPublicID || uploaderName != archived.UploaderName {
+		t.Fatalf("restored attribution = %q %v %q %q", gotUUID, uploaderID, publicID, uploaderName)
+	}
+	var gotBody string
+	if err := sqlDB.QueryRow(`SELECT body FROM todos WHERE title = 'Linked' AND body LIKE ?`, "%"+fresh+"%").Scan(&gotBody); err != nil {
+		t.Fatal(err)
+	}
+	want := "[spec](/attachments/" + fresh + ")\n\n[external](https://old.example/attachments/" + archiveID + ")"
+	if gotBody != want {
+		t.Fatalf("body = %q want %q", gotBody, want)
+	}
+}
+
+func TestImportWithAttachmentsReplaceReportsOldBlobOnlyAfterCommit(t *testing.T) {
+	st, _, ctx, p := setupAssetOwnedProject(t)
+	oldID := newTestAssetUUID(t)
+	todo, err := st.CreateTodo(ctx, p.ID, CreateTodoInput{Title: "Linked", Body: "[file](/attachments/" + oldID + ")", ColumnKey: DefaultColumnBacklog}, ModeFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := st.CreateProjectAttachment(ctx, CreateProjectAttachmentInput{
+		UUID: oldID, ProjectID: p.ID, TodoLocalID: todo.LocalID, Filename: "notes.txt",
+		DetectedMediaType: "text/plain", FileExtension: "txt", ValidationProfile: "utf8-text-v1",
+		SizeBytes: 5, SHA256: randomSHA256Hex(t),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := st.ExportAllProjects(ctx, ModeFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data.Version, data.Scope = version.ArchiveExportFormatVersion, "project"
+	fresh := newTestAssetUUID(t)
+	a := data.Projects[0].Attachments[0]
+	plan := &ImportAssetPlan{ByProject: map[int][]ImportStagedAsset{}, AttachmentsByProject: map[int][]ImportStagedAttachment{0: {{
+		ArchiveID: a.ID, NewUUID: fresh, Filename: a.Filename, DetectedMediaType: a.DetectedMediaType,
+		FileExtension: a.FileExtension, ValidationProfile: a.ValidationProfile, SHA256: a.SHA256,
+		SizeBytes: a.SizeBytes, UploaderPublicID: a.UploaderPublicID, UploaderName: a.UploaderName,
+		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+	}}}}
+	if _, err := st.ImportProjectsWithAssets(ctx, data, ModeFull, "replace", plan); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.RemovedAttachments) != 1 || plan.RemovedAttachments[0].UUID != old.UUID {
+		t.Fatalf("removed attachments = %+v", plan.RemovedAttachments)
+	}
+	if _, ok := plan.UsedNewAttachmentUUIDs[fresh]; !ok {
+		t.Fatal("replacement attachment not committed")
+	}
+}
+
+func TestProjectScopedReplaceDoesNotDeleteOtherProjects(t *testing.T) {
+	st, sqlDB, ctx, p := setupAssetOwnedProject(t)
+	other, err := st.CreateProject(ctx, "Other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := st.ExportProject(ctx, ModeFull, p.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data.Version = version.ArchiveExportFormatVersion
+	if _, err := st.ImportProjectsWithAssets(ctx, data, ModeFull, "replace", &ImportAssetPlan{}); err != nil {
+		t.Fatal(err)
+	}
+	if countRows(t, sqlDB, `SELECT COUNT(*) FROM projects WHERE slug = ? AND import_batch_id IS NULL`, other.Slug) != 1 {
+		t.Fatal("project-scoped replace deleted an unrelated project")
+	}
+	if countRows(t, sqlDB, `SELECT COUNT(*) FROM projects WHERE slug = ? AND import_batch_id IS NULL`, p.Slug) != 1 {
+		t.Fatal("project-scoped replace did not promote its project")
+	}
 }
 
 func TestImportWithAssetsReplaceReportsRemovedAfterCommit(t *testing.T) {
@@ -67,6 +182,34 @@ func TestImportWithAssetsReplaceSwapFailureKeepsOldData(t *testing.T) {
 	}
 	if countRows(t, sqlDB, `SELECT COUNT(*) FROM projects WHERE import_batch_id IS NOT NULL`) != 0 {
 		t.Fatal("staging not cleaned after swap failure")
+	}
+}
+
+func TestImportWithAssetsReplaceRechecksCapacityAfterMembershipChange(t *testing.T) {
+	st, sqlDB, ctx, p := setupAssetOwnedProject(t)
+	st.assetBudgets = AssetBudgets{InstanceBytes: 5}
+	old := insertTestAsset(t, sqlDB, p.ID)
+	archiveID := newTestAssetUUID(t)
+	data, plan, _ := archiveDataFor(t, st, func() (*ExportData, error) { return st.ExportProject(ctx, ModeFull, p.Slug) }, archiveID)
+	data.Scope = "project"
+	replaceBeforeSwapHook = func(conn *sql.Conn) error {
+		// The staging credit was computed while this project was exportable. Removing the
+		// maintainer membership changes the authoritative replacement selector.
+		_, err := conn.ExecContext(ctx, `DELETE FROM project_members WHERE project_id = ?`, p.ID)
+		return err
+	}
+	defer func() { replaceBeforeSwapHook = nil }()
+	if _, err := st.ImportProjectsWithAssets(ctx, data, ModeFull, "replace", plan); !errors.Is(err, ErrStorageBudget) {
+		t.Fatalf("want authoritative capacity failure, got %v", err)
+	}
+	if countRows(t, sqlDB, `SELECT COUNT(*) FROM projects WHERE id = ?`, p.ID) != 1 {
+		t.Fatal("failed final capacity check deleted original project")
+	}
+	if countRows(t, sqlDB, `SELECT COUNT(*) FROM project_assets WHERE id = ?`, old.ID) != 1 {
+		t.Fatal("failed final capacity check deleted original blob metadata")
+	}
+	if countRows(t, sqlDB, `SELECT COUNT(*) FROM projects WHERE import_batch_id IS NOT NULL`) != 0 {
+		t.Fatal("failed final capacity check left staging project")
 	}
 }
 

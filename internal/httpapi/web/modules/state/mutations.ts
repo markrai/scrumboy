@@ -146,6 +146,10 @@ export function setInlineImagesEnabled(enabled: boolean): void {
   current._inlineImagesEnabled = enabled;
 }
 
+export function setAttachmentsEnabled(enabled: boolean): void {
+  current._attachmentsEnabled = enabled;
+}
+
 export function setPublicProjectsEnabled(enabled: boolean): void {
   current._publicProjectsEnabled = enabled;
 }

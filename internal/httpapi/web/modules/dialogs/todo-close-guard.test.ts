@@ -98,6 +98,7 @@ function mockTodoModule(): void {
     getMarkdownNotesEnabled: () => false,
     getMermaidNotesEnabled: () => false,
     getInlineImagesEnabled: () => false,
+    getAttachmentsEnabled: () => false,
     getSlug: () => fullProject ? "alpha" : "",
     getTagColors: () => ({}),
     getUser: () => fullProject ? { id: 10 } : null,

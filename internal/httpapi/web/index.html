@@ -143,6 +143,11 @@
           <input class="input" id="todoTitle" name="title" required data-code-point-max="200" autocomplete="off" />
         </label>
 
+        <div class="todo-content-tabs" id="todoContentTabs" role="tablist" aria-label="Story content" data-i18n-aria-label="todo.attachments.tabsLabel">
+          <button class="todo-content-tab is-active" id="todoNotesTab" type="button" role="tab" aria-selected="true" aria-controls="todoNotesPanel" data-i18n-text="todo.attachments.notesTab">Notes</button>
+          <button class="todo-content-tab" id="todoAttachmentsTab" type="button" role="tab" aria-selected="false" aria-controls="todoAttachmentsPanel" tabindex="-1" data-i18n-text="todo.attachments.attachmentsTab">Attachments</button>
+        </div>
+        <div id="todoNotesPanel" role="tabpanel" aria-labelledby="todoNotesTab">
         <div class="field todo-notes-field">
           <div class="field__label-row">
             <label class="field__label" for="todoBody" id="todoBodyLabel" data-i18n-text="todo.fields.notes">Notes</label>
@@ -157,6 +162,20 @@
             <div class="todo-notes-status" id="todoBodyEditorStatus" role="status" aria-live="polite"></div>
             <div class="todo-markdown-preview todo-notes-input" id="todoBodyPreview" hidden aria-live="polite"></div>
           </div>
+        </div>
+        </div>
+        <div class="todo-attachments" id="todoAttachmentsPanel" role="tabpanel" aria-labelledby="todoAttachmentsTab" hidden>
+          <div class="todo-attachments__header">
+            <div>
+              <div class="field__label" data-i18n-text="todo.attachments.projectTitle">Project attachments</div>
+              <div class="field__hint" id="todoAttachmentsHint" data-i18n-text="todo.attachments.sharedHint">Shared by every story in this project. File changes happen immediately and are not undone by Story Cancel; inserted links are saved or canceled with Notes.</div>
+            </div>
+            <button class="btn todo-attachments__upload" id="todoAttachmentUploadButton" type="button" aria-describedby="todoAttachmentsHint" data-i18n-text="todo.attachments.upload">Upload</button>
+            <input id="todoAttachmentUpload" type="file" multiple hidden />
+          </div>
+          <div class="todo-attachments__status" id="todoAttachmentsStatus" role="status" aria-live="polite"></div>
+          <div class="todo-attachments__list" id="todoAttachmentsList"></div>
+          <button class="btn btn--ghost todo-attachments__more" id="todoAttachmentsMore" type="button" hidden data-i18n-text="common.loadMore">Load more</button>
         </div>
 
         <label class="field">

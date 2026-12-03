@@ -176,7 +176,7 @@ func validateTodoExportDrawings(t TodoExport) error {
 }
 
 func validateBackupDrawings(data *ExportData, fromArchive bool) error {
-	drawingsAllowed := fromArchive && data.Version == version.ArchiveExportFormatVersion
+	drawingsAllowed := fromArchive && version.ArchiveSupportsDrawings(data.Version)
 	for _, p := range data.Projects {
 		if p.Wall != nil && (p.Wall.DrawingsPresent || len(p.Wall.Drawings) > 0) {
 			if !drawingsAllowed {

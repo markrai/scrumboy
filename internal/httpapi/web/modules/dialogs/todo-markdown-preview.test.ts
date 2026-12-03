@@ -74,6 +74,7 @@ function mockTodoModule(markdownNotesEnabled: boolean, mermaidNotesEnabled = fal
     getMarkdownNotesEnabled: () => markdownNotesEnabled,
     getMermaidNotesEnabled: () => mermaidNotesEnabled,
     getInlineImagesEnabled: () => false,
+    getAttachmentsEnabled: () => false,
     getSlug: () => "",
     getTagColors: () => ({}),
     getUser: () => null,

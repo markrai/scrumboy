@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -57,19 +58,59 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request, rest []str
 			return
 		}
 
-		data, err := s.store.ExportAllProjects(ctx, mode)
+		requestedSlug := strings.TrimSpace(r.URL.Query().Get("projectSlug"))
+		var data *store.ExportData
+		var err error
+		if requestedSlug != "" {
+			if exporter, ok := s.store.(interface {
+				ExportProject(context.Context, store.Mode, string) (*store.ExportData, error)
+			}); ok {
+				data, err = exporter.ExportProject(ctx, mode, requestedSlug)
+			} else {
+				data, err = s.store.ExportAllProjects(ctx, mode)
+			}
+		} else {
+			data, err = s.store.ExportAllProjects(ctx, mode)
+		}
 		if err != nil {
 			writeStoreErr(w, err, false)
 			return
+		}
+		if requestedSlug != "" {
+			found := -1
+			for i := range data.Projects {
+				if data.Projects[i].Slug == requestedSlug {
+					found = i
+					break
+				}
+			}
+			if found < 0 {
+				writeError(w, http.StatusNotFound, "NOT_FOUND", "not found", nil)
+				return
+			}
+			data.Projects = []store.ProjectExport{data.Projects[found]}
+			data.Scope = "project"
+		}
+		if data.Scope == "full" {
+			todos := 0
+			for _, p := range data.Projects {
+				todos += len(p.Todos)
+			}
+			if len(data.Projects) > s.abusePolicy.Safety.MaxProjectsPerImport || todos > s.abusePolicy.Safety.MaxTodosPerImport {
+				writeError(w, http.StatusRequestEntityTooLarge, "BACKUP_AGGREGATE_TOO_LARGE",
+					"aggregate backup exceeds the configured import work limits; export projects individually or use full-instance disaster recovery",
+					map[string]any{"projects": len(data.Projects), "todos": todos})
+				return
+			}
 		}
 
 		now := time.Now()
 		// Format: scrumboy-backup-2026-01-24-03-45-PM.json
 		stem := fmt.Sprintf("scrumboy-backup-%s-%s", now.Format("2006-01-02"), now.Format("03-04-PM"))
 
-		if store.ExportHasAssets(data) || store.ExportHasDrawings(data) {
+		if store.ExportHasAssets(data) || store.ExportHasDrawings(data) || store.ExportHasAttachments(data) {
 			if guarded {
-				writeError(w, http.StatusConflict, "ARCHIVE_EXPORT_UNSUPPORTED_CLIENT", "this backup contains images or drawings; export it from a web browser", nil)
+				writeError(w, http.StatusConflict, "ARCHIVE_EXPORT_UNSUPPORTED_CLIENT", "this backup contains uploaded files or drawings; export it from a web browser", nil)
 				return
 			}
 			s.writeArchiveExport(w, data, stem+".sbz")

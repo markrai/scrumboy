@@ -156,6 +156,10 @@ export function getInlineImagesEnabled(): boolean {
   return !!current._inlineImagesEnabled;
 }
 
+export function getAttachmentsEnabled(): boolean {
+  return !!current._attachmentsEnabled;
+}
+
 export function getPublicProjectsEnabled(): boolean {
   return !!current._publicProjectsEnabled;
 }

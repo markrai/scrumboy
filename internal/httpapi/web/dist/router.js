@@ -4,13 +4,13 @@ import { startGlobalRealtime, stopGlobalRealtime, initForegroundLifecycle } from
 import { hydrateNotificationsForUser, initNotificationBadge } from './core/notifications.js';
 import { unsubscribeFromPush, maybeAutoSubscribePushAfterLogin } from './core/push.js';
 import { getAuthStatusChecked, getUser, getBootstrapAvailable, getAuthStatusAvailable, getBoard, getOidcEnabled, getMobileOidcEnabled, getLocalAuthEnabled, getPushConfigured, getSelfServicePasswordResetEnabled } from './state/selectors.js';
-import { setAuthStatusChecked, setAuthStatusAvailable, setUser, setBootstrapAvailable, setPushConfigured, setPushStatus, setSelfServicePasswordResetEnabled, setEmailNotifyAvailable, setOidcEnabled, setMobileOidcEnabled, setLocalAuthEnabled, setWallEnabled, setMarkdownNotesEnabled, setMermaidNotesEnabled, setInlineImagesEnabled, setPublicProjectsEnabled, setLandingPageEnabled, setRoute, setSearch, setSlug, setProjectId, setBoard, setBoardAccess, resetUserScopedState, setTagColors, setOpenTodoSegment, hydrateDashboardTodoSortFromServer } from './state/mutations.js';
+import { setAuthStatusChecked, setAuthStatusAvailable, setUser, setBootstrapAvailable, setPushConfigured, setPushStatus, setSelfServicePasswordResetEnabled, setEmailNotifyAvailable, setOidcEnabled, setMobileOidcEnabled, setLocalAuthEnabled, setWallEnabled, setMarkdownNotesEnabled, setMermaidNotesEnabled, setInlineImagesEnabled, setAttachmentsEnabled, setPublicProjectsEnabled, setLandingPageEnabled, setRoute, setSearch, setSlug, setProjectId, setBoard, setBoardAccess, resetUserScopedState, setTagColors, setOpenTodoSegment, hydrateDashboardTodoSortFromServer } from './state/mutations.js';
 import { invalidateServiceAccountsLifecycle } from './dialogs/settings-service-accounts.js';
 import { setDrawingFeatureFlags } from './drawing/drawing-flags.js';
 import { getTagsFromUrl, sameOrderedTags } from './state/board-filter-url.js';
 import { loadUserTheme } from './theme.js';
 import { appHomePath, isWorkspacePath } from './app-home.js';
-import { sanitizePostAuthNext } from './utils.js';
+import { redirectAfterAuth, sanitizePostAuthNext } from './utils.js';
 import { applyWallpaperForAuthContext, loadUserWallpaper } from './wallpaper.js';
 import { hydrateVoiceFlowEnabledFromServer, hydrateVoiceFlowContinueConversationFromServer, hydrateVoiceFlowHandsFreeConfirmationFromServer, hydrateVoiceFlowModeFromServer, VOICE_FLOW_ENABLED_PREFERENCE_KEY, VOICE_FLOW_CONTINUE_CONVERSATION_PREFERENCE_KEY, VOICE_FLOW_HANDS_FREE_CONFIRMATION_PREFERENCE_KEY, VOICE_FLOW_MODE_PREFERENCE_KEY, } from './core/voiceflow-preferences.js';
 import { loadUserEmailNotifyPref } from './core/email-notify-preferences.js';
@@ -185,6 +185,7 @@ async function routeOnceBody() {
         setMarkdownNotesEnabled(!!(st && st.markdownNotesEnabled));
         setMermaidNotesEnabled(!!(st && st.mermaidNotesEnabled));
         setInlineImagesEnabled(!isAnonymousMode && !!(st && st.inlineImagesEnabled));
+        setAttachmentsEnabled(!isAnonymousMode && !!(st && st.attachmentsEnabled));
         setDrawingFeatureFlags({
             story: !isAnonymousMode && !!(st && st.drawingEnabled),
             wall: !isAnonymousMode && !!(st && st.wallDrawingEnabled),
@@ -341,6 +342,13 @@ async function routeOnceBody() {
     if (r.name === "login") {
         const destination = sanitizePostAuthNext(r.next) === "/" ? appHomePath() : sanitizePostAuthNext(r.next);
         if (getUser()) {
+            if (/^\/attachments\/[^/?#]+(?:\?|$)/.test(destination)) {
+                // Attachment responses are forced downloads owned by the server, not SPA
+                // routes. A document navigation is required even when this login route is
+                // opened with an already-authenticated session.
+                redirectAfterAuth(destination);
+                return;
+            }
             // Already signed in: continue to the destination through ordinary resolution.
             history.replaceState({}, "", destination);
             rerouteRequested = true;

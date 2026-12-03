@@ -1501,6 +1501,21 @@ describe('router invalid URL redirect', () => {
       expect(call[0]).toBe('ignite');
       expect(call[8]).toBe('3');
     });
+
+    it('/auth/login for an already signed-in user performs a document navigation for an attachment', async () => {
+      const id = '11111111-1111-4111-8111-111111111111';
+      window.history.replaceState({}, '', '/auth/login?next=' + encodeURIComponent('/attachments/' + id));
+      installSignedInFullMode();
+      const replaceSpy = vi.spyOn(window.location, 'replace').mockImplementation(() => {});
+      const mod = await loadRouterModule();
+      await mod.router();
+      expect(replaceSpy).toHaveBeenCalledWith(expect.stringMatching(
+        /^\/attachments\/11111111-1111-4111-8111-111111111111\?_=\d+$/,
+      ));
+      expect(renderAuthMock).not.toHaveBeenCalled();
+      expect(renderBoardMock).not.toHaveBeenCalled();
+      replaceSpy.mockRestore();
+    });
   });
 });
 

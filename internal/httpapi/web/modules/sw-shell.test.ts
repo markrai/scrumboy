@@ -120,10 +120,13 @@ describe('service worker shell separation', () => {
       '/api/me/realtime',
       '/api/auth/status',
       '/api/projects/4/available-users',
+      '/api/attachments/11111111-1111-4111-8111-111111111111/download',
+      '/attachments/11111111-1111-4111-8111-111111111111',
     ]) {
       expect(await sw.request(path)).toBe('bypassed');
       expect(sw.store.has(path)).toBe(false);
     }
     expect(await sw.request('/api/board/ignite/publication', { method: 'PATCH' })).toBe('bypassed');
+    expect(await sw.request('/attachments/11111111-1111-4111-8111-111111111111', { navigate: true })).toBe('bypassed');
   });
 });

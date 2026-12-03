@@ -18,7 +18,10 @@ import (
 	"scrumboy/internal/abusepolicy"
 	"scrumboy/internal/agora"
 	assetapp "scrumboy/internal/application/asset"
+	attachmentapp "scrumboy/internal/application/attachment"
 	"scrumboy/internal/assets/blobstore"
+	attachmentblob "scrumboy/internal/attachments/blobstore"
+	"scrumboy/internal/backuparchive"
 	"scrumboy/internal/config"
 	"scrumboy/internal/db"
 	"scrumboy/internal/httpapi"
@@ -181,13 +184,36 @@ func main() {
 		Reaper:      st,
 		DataDir:     cfg.DataDir,
 	})
+	// Project attachments have an isolated extensionless blob root and orphan sweep. Browser
+	// transport is authenticated; MCP, CLI and native binary transfer stay absent.
+	attachmentBlobs, err := attachmentblob.New(cfg.DataDir)
+	if err != nil {
+		logger.Fatalf("attachment storage: %v", err)
+	}
+	attachmentPending := attachmentblob.NewPending()
+	attachmentJanitor := attachmentapp.NewJanitor(attachmentapp.JanitorOptions{
+		Store: st, Blobs: attachmentBlobs, Pending: attachmentPending, Logger: logger,
+	})
+	archiveProjectCapacity := cfg.AssetProjectBudgetBytes
+	if archiveProjectCapacity <= 0 {
+		archiveProjectCapacity = backuparchive.HardProjectBlobBytes
+	}
+	if current, err := st.MaxProjectAssetUsage(ctx); err != nil {
+		logger.Fatalf("backup capacity: %v", err)
+	} else if current > archiveProjectCapacity {
+		archiveProjectCapacity = current
+	}
+	if archiveProjectCapacity > backuparchive.HardProjectBlobBytes {
+		logger.Printf("warning: a project exceeds the 10 GiB logical .sbz hard limit; preserve it with full-instance disaster recovery")
+		archiveProjectCapacity = backuparchive.HardProjectBlobBytes
+	}
+	archiveLimits := backuparchive.LimitsForProjectBudget(archiveProjectCapacity)
 	if cfg.InlineImagesActive() {
 		logger.Printf("inline images: enabled (assets in %s)", assetBlobs.Root())
 		if cfg.AssetProjectBudgetBytes == 0 || cfg.AssetInstanceBudgetBytes == 0 {
-			logger.Printf("warning: inline images storage budget disabled (SCRUMBOY_ASSET_*_BUDGET_MB=0)")
+			logger.Printf("warning: uploaded-file storage budget disabled (SCRUMBOY_ASSET_*_BUDGET_MB=0)")
 		}
 	}
-
 
 	var srv *httpapi.Server
 	github, githubErr := prepareGitHub(cfg, st, logger, func(provider integration.Provider, slug string, receiver *githubwebhook.Service) error {
@@ -199,7 +225,7 @@ func main() {
 	if githubErr != nil {
 		logger.Fatalf("GitHub App setup: %v", githubErr)
 	}
-	mcpH := mcp.New(st, mcp.Options{Mode: cfg.ScrumboyMode, PublicOrigin: publicOrigin, Logger: logger, AssetFiles: assetJanitor})
+	mcpH := mcp.New(st, mcp.Options{Mode: cfg.ScrumboyMode, PublicOrigin: publicOrigin, Logger: logger, AssetFiles: assetJanitor, AttachmentFiles: attachmentJanitor})
 	srv = httpapi.NewServer(st, httpapi.Options{
 		Logger:                logger,
 		MaxRequestBody:        cfg.MaxRequestBodyBytes,
@@ -212,10 +238,10 @@ func main() {
 		AgoraHandler:          agora.New(mcpH, agora.Options{MaxRequestBytes: maxB}),
 		EncryptionKey:         encKey,
 		OIDCService:           oidcSvc,
-		GitHubProvider: github.provider,
-		GitHubAppSlug: github.appSlug,
-		GitHubWebhook: github.webhook,
-		GitHubManifest: github.manifest,
+		GitHubProvider:        github.provider,
+		GitHubAppSlug:         github.appSlug,
+		GitHubWebhook:         github.webhook,
+		GitHubManifest:        github.manifest,
 		VAPIDPublicKey:        cfg.VAPIDPublicKey,
 		VAPIDPrivateKey:       cfg.VAPIDPrivateKey,
 		VAPIDSubscriber:       cfg.VAPIDSubscriber,
@@ -229,6 +255,12 @@ func main() {
 		AssetBlobs:            assetBlobs,
 		AssetPending:          assetPending,
 		AssetJanitor:          assetJanitor,
+		AttachmentFiles:       attachmentJanitor,
+		AttachmentBlobs:       attachmentBlobs,
+		AttachmentPending:     attachmentPending,
+		AttachmentsEnabled:    true,
+		AttachmentMaxBytes:    cfg.AttachmentMaxBytes,
+		ArchiveLimits:         &archiveLimits,
 		SMTPHost:              cfg.SMTPHost,
 		SMTPPort:              cfg.SMTPPort,
 		SMTPUsername:          cfg.SMTPUsername,
@@ -329,6 +361,7 @@ func main() {
 				assetJanitor.Tick(context.Background())
 			case <-sweepTimer.C:
 				assetJanitor.Sweep(context.Background())
+				attachmentJanitor.Sweep(context.Background())
 			case <-ticker.C:
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 
@@ -363,6 +396,7 @@ func main() {
 				ticks++
 				if ticks%24 == 0 {
 					assetJanitor.Sweep(context.Background())
+					attachmentJanitor.Sweep(context.Background())
 				}
 			case <-stop:
 				return

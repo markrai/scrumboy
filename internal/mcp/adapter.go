@@ -113,6 +113,8 @@ type Options struct {
 	Logger       *log.Logger
 	// AssetFiles removes a deleted project's image files after the deletion commits (optional).
 	AssetFiles projectapp.AssetFileRemover
+	// AttachmentFiles removes project attachments after deletion commits (optional).
+	AttachmentFiles projectapp.AttachmentFileRemover
 }
 
 // MutationAdmitter is invoked after slug access succeeds and before an MCP
@@ -185,10 +187,11 @@ func New(st storeAPI, opts Options) *Adapter {
 			Projects: st,
 		}),
 		projectDeletions: projectapp.NewMCPDeletionService(projectapp.MCPDeletionServiceDependencies{
-			Access:     st,
-			Manage:     st,
-			Projects:   st,
-			AssetFiles: opts.AssetFiles,
+			Access:          st,
+			Manage:          st,
+			Projects:        st,
+			AssetFiles:      opts.AssetFiles,
+			AttachmentFiles: opts.AttachmentFiles,
 		}),
 		todoCreates: todoapp.NewMCPCreateService(todoapp.MCPCreateServiceDependencies{
 			Access: st,

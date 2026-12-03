@@ -1,6 +1,6 @@
 // Package backuparchive reads and writes .sbz project backups: a ZIP whose first entry is
-// manifest.json (store.ExportData, version 1.3, with per-project assets) followed by
-// assets/<id>.<png|jpg|gif> entries holding the image bytes.
+// manifest.json (store.ExportData) followed by image assets and, in format 1.5,
+// extensionless attachments/<id> entries holding the exact uploaded bytes.
 //
 // The reader trusts nothing in the archive: entry names are matched against one exact pattern,
 // header sizes are advisory (every read is counted), and asset bytes are verified against the
@@ -27,8 +27,13 @@ import (
 )
 
 const (
-	ManifestName = "manifest.json"
-	assetsDir    = "assets/"
+	ManifestName   = "manifest.json"
+	assetsDir      = "assets/"
+	attachmentsDir = "attachments/"
+	// HardProjectBlobBytes is the largest combined uploaded-file footprint supported by one
+	// logical project backup. It is independent of ordinary uploaded-file storage quotas.
+	HardProjectBlobBytes int64 = 10 << 30
+	maxArchiveEntries          = 500000
 )
 
 var (
@@ -44,29 +49,51 @@ func invalid(format string, args ...any) error {
 
 // Limits are absolute resource ceilings for reading an archive.
 type Limits struct {
-	MaxArchiveBytes  int64 // upload ceiling (enforced by the HTTP layer)
-	MaxTotalBytes    int64 // total uncompressed bytes read across all entries
-	MaxEntries       int
-	MaxAssetBytes    int64
-	MaxManifestBytes int64
+	MaxArchiveBytes    int64 // upload ceiling (enforced by the HTTP layer)
+	MaxTotalBytes      int64 // total uncompressed bytes read across all entries
+	MaxEntries         int
+	MaxAssetBytes      int64
+	MaxAttachmentBytes int64
+	MaxAttachments     int
+	MaxManifestBytes   int64
 }
 
-// DefaultLimits are the production ceilings.
-var DefaultLimits = Limits{
-	MaxArchiveBytes:  512 << 20,
-	MaxTotalBytes:    1 << 30,
-	MaxEntries:       5000,
-	MaxAssetBytes:    10 << 20,
-	MaxManifestBytes: 64 << 20,
+// DefaultLimits are the production ceilings for the default 1 GiB project budget.
+var DefaultLimits = LimitsForProjectBudget(1 << 30)
+
+// LimitsForProjectBudget makes project backup capacity follow the existing shared storage
+// budget without adding another operator setting. Disabled or larger budgets are bounded by the
+// documented 10 GiB logical-backup hard limit.
+func LimitsForProjectBudget(projectBytes int64) Limits {
+	if projectBytes <= 0 || projectBytes > HardProjectBlobBytes {
+		projectBytes = HardProjectBlobBytes
+	}
+	manifestBytes := int64(64 << 20)
+	// Stored blobs plus manifest, worst-case Deflate framing, 500,000 maximum-length archive
+	// entry headers, and 8 MiB format slack. This is deliberately a conservative upper bound.
+	archiveBytes := projectBytes + manifestBytes + manifestBytes/16 + int64(maxArchiveEntries)*188 + (8 << 20)
+	return Limits{
+		MaxArchiveBytes:    archiveBytes,
+		MaxTotalBytes:      projectBytes + manifestBytes,
+		MaxEntries:         maxArchiveEntries,
+		MaxAssetBytes:      10 << 20,
+		MaxAttachmentBytes: 100 << 20,
+		MaxAttachments:     100000,
+		MaxManifestBytes:   manifestBytes,
+	}
 }
 
 // AssetEntryName returns the archive path for an asset.
 func AssetEntryName(id, ext string) string { return assetsDir + id + "." + ext }
 
+// AttachmentEntryName returns the extensionless archive path for an attachment.
+func AttachmentEntryName(id string) string { return attachmentsDir + id }
+
 // fixedModified keeps the writer deterministic.
 var fixedModified = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// Writer writes an archive. WriteManifest must be called first, then WriteAsset per asset.
+// Writer writes an archive. WriteManifest must be called first, followed by every asset and
+// attachment declared by the manifest.
 type Writer struct {
 	zw       *zip.Writer
 	manifest bool
@@ -78,18 +105,24 @@ func NewWriter(w io.Writer) *Writer { return &Writer{zw: zip.NewWriter(w)} }
 // WriteManifest writes manifest.json (Deflate). data must encode as store.ExportData JSON
 // (the HTTP layer passes the same projection it uses for JSON exports).
 func (w *Writer) WriteManifest(data any) error {
-	if w.manifest {
-		return errors.New("backuparchive: manifest already written")
-	}
 	b, err := json.Marshal(data)
 	if err != nil {
 		return fmt.Errorf("backuparchive: encode manifest: %w", err)
+	}
+	return w.WriteManifestJSON(bytes.NewReader(b))
+}
+
+// WriteManifestJSON writes a previously bounded JSON manifest without materializing another
+// copy in memory. Callers remain responsible for ensuring it is valid store.ExportData JSON.
+func (w *Writer) WriteManifestJSON(r io.Reader) error {
+	if w.manifest {
+		return errors.New("backuparchive: manifest already written")
 	}
 	f, err := w.zw.CreateHeader(&zip.FileHeader{Name: ManifestName, Method: zip.Deflate, Modified: fixedModified})
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(b); err != nil {
+	if _, err := io.Copy(f, r); err != nil {
 		return err
 	}
 	w.manifest = true
@@ -121,6 +154,26 @@ func (w *Writer) WriteAsset(a store.AssetExport, r io.Reader) error {
 	return nil
 }
 
+// WriteAttachment streams exact attachment bytes and verifies their manifest integrity.
+func (w *Writer) WriteAttachment(a store.AttachmentExport, r io.Reader) error {
+	if !w.manifest {
+		return errors.New("backuparchive: manifest must be written first")
+	}
+	f, err := w.zw.CreateHeader(&zip.FileHeader{Name: AttachmentEntryName(a.ID), Method: zip.Store, Modified: fixedModified})
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(r, a.SizeBytes+1))
+	if err != nil {
+		return fmt.Errorf("backuparchive: copy attachment %s: %w", a.ID, err)
+	}
+	if n != a.SizeBytes || hex.EncodeToString(h.Sum(nil)) != a.SHA256 {
+		return fmt.Errorf("%w: attachment %s changed on disk", ErrChecksum, a.ID)
+	}
+	return nil
+}
+
 // Close finishes the archive.
 func (w *Writer) Close() error { return w.zw.Close() }
 
@@ -129,7 +182,10 @@ type Archive struct {
 	Data   *store.ExportData
 	Assets map[string]store.AssetExport // by archive id
 	// ProjectOf maps an asset id to the index of its project in Data.Projects.
-	ProjectOf map[string]int
+	ProjectOf   map[string]int
+	Attachments map[string]store.AttachmentExport
+	// AttachmentProjectOf maps an attachment id to its manifest project index.
+	AttachmentProjectOf map[string]int
 
 	files  map[string]*zip.File
 	limits Limits
@@ -154,6 +210,9 @@ func (c *counter) add(n int64) error {
 
 // Open validates the archive structure and manifest. Asset bytes are verified as they are read.
 func Open(ra io.ReaderAt, size int64, lim Limits) (*Archive, error) {
+	if size < 0 || (lim.MaxArchiveBytes > 0 && size > lim.MaxArchiveBytes) {
+		return nil, invalid("archive exceeds %d bytes", lim.MaxArchiveBytes)
+	}
 	zr, err := zip.NewReader(ra, size)
 	if err != nil {
 		return nil, invalid("not a zip archive")
@@ -163,18 +222,20 @@ func Open(ra io.ReaderAt, size int64, lim Limits) (*Archive, error) {
 	}
 	a := &Archive{files: map[string]*zip.File{}, limits: lim, total: &counter{limit: lim.MaxTotalBytes}}
 	var manifest *zip.File
+	seen := make(map[string]struct{}, len(zr.File))
 	for _, f := range zr.File {
 		name := f.Name
-		if _, dup := a.files[name]; dup || (manifest != nil && name == ManifestName) {
+		if _, dup := seen[name]; dup {
 			return nil, invalid("duplicate entry %q", name)
 		}
+		seen[name] = struct{}{}
 		if f.Flags&0x1 != 0 {
 			return nil, invalid("encrypted entry %q", name)
 		}
 		if f.Method != zip.Store && f.Method != zip.Deflate {
 			return nil, invalid("unsupported compression in %q", name)
 		}
-		if name == assetsDir && f.FileInfo().IsDir() {
+		if (name == assetsDir || name == attachmentsDir) && f.FileInfo().IsDir() {
 			continue
 		}
 		if !f.Mode().IsRegular() {
@@ -184,10 +245,16 @@ func Open(ra io.ReaderAt, size int64, lim Limits) (*Archive, error) {
 			manifest = f
 			continue
 		}
-		if _, _, ok := parseAssetEntryName(name); !ok {
+		_, _, isAsset := parseAssetEntryName(name)
+		_, isAttachment := parseAttachmentEntryName(name)
+		if !isAsset && !isAttachment {
 			return nil, invalid("unexpected entry %q", name)
 		}
-		if lim.MaxAssetBytes > 0 && f.UncompressedSize64 > uint64(lim.MaxAssetBytes) {
+		entryLimit := lim.MaxAssetBytes
+		if isAttachment {
+			entryLimit = lim.MaxAttachmentBytes
+		}
+		if entryLimit > 0 && f.UncompressedSize64 > uint64(entryLimit) {
 			return nil, invalid("entry %q too large", name)
 		}
 		a.files[name] = f
@@ -204,6 +271,14 @@ func Open(ra io.ReaderAt, size int64, lim Limits) (*Archive, error) {
 		return nil, err
 	}
 	return a, nil
+}
+
+func parseAttachmentEntryName(name string) (string, bool) {
+	if !strings.HasPrefix(name, attachmentsDir) {
+		return "", false
+	}
+	id := name[len(attachmentsDir):]
+	return id, store.IsCanonicalAssetUUID(id)
 }
 
 func parseAssetEntryName(name string) (string, string, bool) {
@@ -238,11 +313,12 @@ func (a *Archive) readManifest(f *zip.File) (*store.ExportData, error) {
 	if err := dec.Decode(&data); err != nil {
 		return nil, invalid("manifest is not valid backup JSON: %v", err)
 	}
-	if dec.More() {
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return nil, invalid("trailing data after manifest JSON")
 	}
 	if !version.IsSupportedArchiveVersion(data.Version) {
-		return nil, invalid("manifest version %q (expected %s or %s)", data.Version, version.ArchiveExportFormatVersion, version.LegacyArchiveExportFormatVersion)
+		return nil, invalid("manifest version %q is not supported", data.Version)
 	}
 	return &data, nil
 }
@@ -250,13 +326,22 @@ func (a *Archive) readManifest(f *zip.File) (*store.ExportData, error) {
 func (a *Archive) crossCheck() error {
 	a.Assets = map[string]store.AssetExport{}
 	a.ProjectOf = map[string]int{}
+	a.Attachments = map[string]store.AttachmentExport{}
+	a.AttachmentProjectOf = map[string]int{}
+	attachmentCount := 0
 	for pi, p := range a.Data.Projects {
+		if len(p.Attachments) > store.MaxAttachmentsPerProject {
+			return invalid("project %q has too many attachments", p.Name)
+		}
 		for _, as := range p.Assets {
 			if !store.IsCanonicalAssetUUID(as.ID) {
 				return invalid("asset id %q is not canonical", as.ID)
 			}
 			if _, dup := a.Assets[as.ID]; dup {
 				return invalid("asset %s listed twice", as.ID)
+			}
+			if _, collision := a.Attachments[as.ID]; collision {
+				return invalid("resource id %s is reused", as.ID)
 			}
 			ext, ok := store.AssetExtensionForMIME(as.MimeType)
 			if !ok {
@@ -274,8 +359,40 @@ func (a *Archive) crossCheck() error {
 			a.Assets[as.ID] = as
 			a.ProjectOf[as.ID] = pi
 		}
+		for _, attachment := range p.Attachments {
+			attachmentCount++
+			if a.Data.Version != version.ArchiveExportFormatVersion {
+				return invalid("attachments require archive format %s", version.ArchiveExportFormatVersion)
+			}
+			if a.limits.MaxAttachments > 0 && attachmentCount > a.limits.MaxAttachments {
+				return invalid("too many attachments")
+			}
+			if err := store.ValidateAttachmentArchiveMetadata(attachment); err != nil {
+				return invalid("attachment %s has invalid metadata: %v", attachment.ID, err)
+			}
+			if a.limits.MaxAttachmentBytes > 0 && attachment.SizeBytes > a.limits.MaxAttachmentBytes {
+				return invalid("attachment %s is too large", attachment.ID)
+			}
+			if _, dup := a.Attachments[attachment.ID]; dup {
+				return invalid("attachment %s listed twice", attachment.ID)
+			}
+			if _, collision := a.Assets[attachment.ID]; collision {
+				return invalid("resource id %s is reused", attachment.ID)
+			}
+			if _, ok := a.files[AttachmentEntryName(attachment.ID)]; !ok {
+				return invalid("attachment %s has no archive entry", attachment.ID)
+			}
+			a.Attachments[attachment.ID] = attachment
+			a.AttachmentProjectOf[attachment.ID] = pi
+		}
 	}
 	for name := range a.files {
+		if id, ok := parseAttachmentEntryName(name); ok {
+			if _, listed := a.Attachments[id]; !listed {
+				return invalid("entry %q is not in the manifest", name)
+			}
+			continue
+		}
 		id, ext, _ := parseAssetEntryName(name)
 		as, ok := a.Assets[id]
 		if !ok {
@@ -286,6 +403,21 @@ func (a *Archive) crossCheck() error {
 		}
 	}
 	return nil
+}
+
+// OpenAttachment returns a streaming integrity-verifying reader for exact attachment bytes.
+func (a *Archive) OpenAttachment(id string) (io.ReadCloser, error) {
+	attachment, ok := a.Attachments[id]
+	if !ok {
+		return nil, invalid("unknown attachment %s", id)
+	}
+	f := a.files[AttachmentEntryName(id)]
+	rc, err := f.Open()
+	if err != nil {
+		return nil, invalid("open attachment %s", id)
+	}
+	return &verifyingReader{rc: rc, id: id, size: attachment.SizeBytes, sha256: attachment.SHA256,
+		limit: a.limits.MaxAttachmentBytes, total: a.total, h: sha256.New()}, nil
 }
 
 // OpenAsset returns a reader for the asset's bytes. It fails with ErrInvalidArchive past the
@@ -301,7 +433,8 @@ func (a *Archive) OpenAsset(id string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, invalid("open asset %s", id)
 	}
-	return &verifyingReader{rc: rc, want: as, limit: a.limits.MaxAssetBytes, total: a.total, h: sha256.New()}, nil
+	return &verifyingReader{rc: rc, id: as.ID, size: as.SizeBytes, sha256: as.SHA256,
+		limit: a.limits.MaxAssetBytes, total: a.total, h: sha256.New()}, nil
 }
 
 // ReadAsset reads and verifies one asset fully.
@@ -315,12 +448,14 @@ func (a *Archive) ReadAsset(id string) ([]byte, error) {
 }
 
 type verifyingReader struct {
-	rc    io.ReadCloser
-	want  store.AssetExport
-	limit int64
-	total *counter
-	h     hash.Hash
-	n     int64
+	rc     io.ReadCloser
+	id     string
+	size   int64
+	sha256 string
+	limit  int64
+	total  *counter
+	h      hash.Hash
+	n      int64
 }
 
 func (v *verifyingReader) Read(p []byte) (int, error) {
@@ -329,18 +464,18 @@ func (v *verifyingReader) Read(p []byte) (int, error) {
 		v.n += int64(n)
 		v.h.Write(p[:n])
 		if v.limit > 0 && v.n > v.limit {
-			return 0, invalid("asset %s exceeds %d bytes", v.want.ID, v.limit)
+			return 0, invalid("resource %s exceeds %d bytes", v.id, v.limit)
 		}
 		if terr := v.total.add(int64(n)); terr != nil {
 			return 0, terr
 		}
 	}
 	if errors.Is(err, io.EOF) {
-		if v.n != v.want.SizeBytes || hex.EncodeToString(v.h.Sum(nil)) != v.want.SHA256 {
-			return n, fmt.Errorf("%w: asset %s", ErrChecksum, v.want.ID)
+		if v.n != v.size || hex.EncodeToString(v.h.Sum(nil)) != v.sha256 {
+			return n, fmt.Errorf("%w: resource %s", ErrChecksum, v.id)
 		}
 	} else if err != nil {
-		return n, invalid("read asset %s: %v", v.want.ID, err)
+		return n, invalid("read resource %s: %v", v.id, err)
 	}
 	return n, err
 }

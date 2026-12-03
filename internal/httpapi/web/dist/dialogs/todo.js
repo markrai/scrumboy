@@ -11,7 +11,7 @@ import { isStoryDrawingEnabled as getDrawingEnabled } from '../drawing/drawing-f
 import { mountNotesInk } from '../drawing/notes-ink.js';
 import { newDrawingId } from '../drawing/drawing-types.js';
 import { THEME_CHANGE_EVENT } from '../theme.js';
-import { getBoard, getBoardMembers, getInlineImagesEnabled, getMarkdownNotesEnabled, getMermaidNotesEnabled, getSlug, getTagColors, getUser } from '../state/selectors.js';
+import { getAttachmentsEnabled, getBoard, getBoardMembers, getInlineImagesEnabled, getMarkdownNotesEnabled, getMermaidNotesEnabled, getSlug, getTagColors, getUser } from '../state/selectors.js';
 import { setAvailableTags, setAvailableTagsMap, setEditingTodo, setTagColors } from '../state/mutations.js';
 import { escapeHTML, isAnonymousBoard, showConfirmDialog, showToast } from '../utils.js';
 import { applyFieldTooltips, TODO_DIALOG_TOOLTIPS } from '../field-tooltips.js';
@@ -25,6 +25,7 @@ import { computeTodoDialogPermissions, setTodoFormPermissions, } from './todo-pe
 import { configureTodoCreatorSelector, getPendingTodoCreatorId, refreshTodoCreatorSelectorLocale, resetTodoCreatorSelector, } from './todo-creator-selector.js';
 import { getTagsFromChips, renderTagsChips, resetTodoTagAutocompleteBindings, setupTagAutocomplete, } from './todo-tags.js';
 import { defaultTodoTagSuggestions, loadAllProjectTagSuggestions, mergeTodoTagSuggestions, } from './todo-tag-suggestions.js';
+import { configureTodoAttachments, resetTodoAttachments } from './todo-attachments.js';
 export { getTodoFormPermissions, } from './todo-permissions.js';
 export { getPendingTodoCreatorId } from './todo-creator-selector.js';
 export { getTagsFromChips, normalizeTagName, removeTag, renderTagAutocomplete, renderTagsChips, setupTagAutocomplete, } from './todo-tags.js';
@@ -287,6 +288,28 @@ export function getTodoNotesValue() {
         return todoNotesEditor.getValue();
     }
     return todoBody?.value ?? "";
+}
+/** Inserts attachment Markdown at the live selection without resetting editor state/history. */
+export function insertTodoNotesText(text) {
+    if (!text)
+        return false;
+    if (todoNotesVisual && todoNotesEditor) {
+        return todoNotesEditor.insertText(text);
+    }
+    const textarea = todoBody;
+    if (!textarea || textarea.readOnly)
+        return false;
+    const from = textarea.selectionStart ?? textarea.value.length;
+    const to = textarea.selectionEnd ?? from;
+    const next = textarea.value.slice(0, from) + text + textarea.value.slice(to);
+    const max = Number(textarea.dataset.codePointMax) || 20000;
+    if (codePointLength(next) > max)
+        return false;
+    textarea.setRangeText(text, from, to, 'end');
+    textarea.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+    getCodePointLimitHandle(textarea)?.sync();
+    textarea.focus();
+    return true;
 }
 // loadTodoNotes puts a note into whichever editor this dialog uses.
 function loadTodoNotes(body, readOnly) {
@@ -621,6 +644,7 @@ function bindTodoDialogCloseGuards() {
         releaseTodoNotesPreview();
         // Releases the editor's image files (native handles on Android) right away.
         todoNotesEditor?.clear();
+        resetTodoAttachments();
         if (todoTitle)
             todoTitle.value = "";
         if (todoBody)
@@ -1037,6 +1061,24 @@ export async function openTodoDialog(opts) {
         slug: imageSlug ?? null,
         localId: mode === "edit" && todo?.localId != null ? Number(todo.localId) : null,
     });
+    const attachmentSlug = getSlug();
+    const attachmentProjectId = Number(board?.project?.id);
+    const attachmentUserId = Number(getUser()?.id);
+    const attachmentsAvailable = getAttachmentsEnabled() && !!attachmentSlug && !isAnonymousBoard(board) && !board?.project?.expiresAt &&
+        Number.isSafeInteger(attachmentProjectId) && attachmentProjectId > 0 &&
+        Number.isSafeInteger(attachmentUserId) && attachmentUserId > 0;
+    configureTodoAttachments(attachmentsAvailable ? {
+        generation: openGeneration,
+        slug: attachmentSlug,
+        projectId: attachmentProjectId,
+        userId: attachmentUserId,
+        mode: mode === 'create' ? 'create' : 'edit',
+        todoLocalId: mode === 'edit' && Number.isSafeInteger(Number(todo?.localId)) ? Number(todo.localId) : null,
+        archived: isArchived,
+        canEditNotes: permissions.canEditNotes,
+        role: String(opts.role ?? ''),
+        insertNotes: insertTodoNotesText,
+    } : null);
     const tagsChips = document.getElementById("tagsChips");
     if (tagsChips)
         tagsChips.innerHTML = "";

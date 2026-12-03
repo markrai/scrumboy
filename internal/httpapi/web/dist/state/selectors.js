@@ -116,6 +116,9 @@ export function getMermaidNotesEnabled() {
 export function getInlineImagesEnabled() {
     return !!current._inlineImagesEnabled;
 }
+export function getAttachmentsEnabled() {
+    return !!current._attachmentsEnabled;
+}
 export function getPublicProjectsEnabled() {
     return !!current._publicProjectsEnabled;
 }

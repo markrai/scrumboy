@@ -131,6 +131,7 @@ func TestSanitizeReturnTo(t *testing.T) {
 		{"empty", "", "/"},
 		{"root", "/", "/"},
 		{"simple path", "/dashboard", "/dashboard"},
+		{"attachment download", "/attachments/11111111-1111-4111-8111-111111111111", "/attachments/11111111-1111-4111-8111-111111111111"},
 		{"path with query", "/board?slug=abc", "/board?slug=abc"},
 		{
 			"oauth authorize with encoded redirect and external-looking query value",

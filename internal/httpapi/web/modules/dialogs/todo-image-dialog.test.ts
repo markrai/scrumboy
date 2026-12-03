@@ -58,6 +58,7 @@ function mockTodoModule(gate: Gate = {}): void {
     getBoard: () => ({ columnOrder: [{ key: "backlog", name: "Backlog" }], project: { creatorUserId: 1, expiresAt: g.expiresAt } }),
     getBoardMembers: () => [],
     getInlineImagesEnabled: () => g.inlineImages,
+    getAttachmentsEnabled: () => false,
     getMarkdownNotesEnabled: () => g.markdown,
     getMermaidNotesEnabled: () => false,
     getSlug: () => "board",

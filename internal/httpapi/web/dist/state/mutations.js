@@ -108,6 +108,9 @@ export function setMermaidNotesEnabled(enabled) {
 export function setInlineImagesEnabled(enabled) {
     current._inlineImagesEnabled = enabled;
 }
+export function setAttachmentsEnabled(enabled) {
+    current._attachmentsEnabled = enabled;
+}
 export function setPublicProjectsEnabled(enabled) {
     current._publicProjectsEnabled = enabled;
 }

@@ -446,6 +446,11 @@ describe("redirectAfterAuth", () => {
     redirectAfterAuth("javascript:alert(1)");
     expect(replaceSpy).toHaveBeenLastCalledWith(expect.stringMatching(/^\/\?_=\d+$/));
 
+    redirectAfterAuth("/attachments/11111111-1111-4111-8111-111111111111");
+    expect(replaceSpy).toHaveBeenLastCalledWith(expect.stringMatching(
+      /^\/attachments\/11111111-1111-4111-8111-111111111111\?_=\d+$/,
+    ));
+
     replaceSpy.mockRestore();
   });
 });

@@ -152,6 +152,9 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request, rest []stri
 	if s.handleBoardAssetRoutes(w, r, rest, &pc) {
 		return
 	}
+	if s.handleBoardAttachmentRoutes(w, r, rest, &pc) {
+		return
+	}
 	if s.handleBoardDrawingRoutes(w, r, rest, &pc) {
 		return
 	}

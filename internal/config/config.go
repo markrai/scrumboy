@@ -44,11 +44,11 @@ type Config struct {
 	IntranetIP string
 
 	// OIDC (optional). All four required fields must be set to enable OIDC login.
-	GitHubAppID string
+	GitHubAppID             string
 	GitHubAppPrivateKeyFile string
-	GitHubAppSlug string
+	GitHubAppSlug           string
 	GitHubWebhookSecretFile string
-	GitHubWebhookSecret string
+	GitHubWebhookSecret     string
 
 	OIDCIssuer            string // Raw issuer URL from SCRUMBOY_OIDC_ISSUER
 	OIDCIssuerCanonical   string // Normalized once: trimmed, no trailing slash
@@ -87,10 +87,13 @@ type Config struct {
 	InlineImagesEnabled bool
 	DrawingEnabled      bool
 	WallDrawingEnabled  bool
-	// Byte budgets for stored note images (0 disables that budget).
+	// Shared byte budgets for stored note images and project attachments (0 disables that budget).
 	// SCRUMBOY_ASSET_PROJECT_BUDGET_MB / SCRUMBOY_ASSET_INSTANCE_BUDGET_MB.
 	AssetProjectBudgetBytes  int64
 	AssetInstanceBudgetBytes int64
+	// Maximum accepted attachment bytes per file. This is upload admission only; already accepted
+	// files remain readable if the operator later lowers it.
+	AttachmentMaxBytes int64
 
 	// SMTP (optional). Enables self-service "forgot password" emails. Host and
 	// From are required; Port defaults to 587 when omitted. Invalid explicit
@@ -148,6 +151,7 @@ func FromEnv() Config {
 	inlineImagesEnabled := defaultOnFeatureFromEnv("SCRUMBOY_INLINE_IMAGES_ENABLED", &warnings)
 	drawingEnabled := defaultOnFeatureFromEnv("SCRUMBOY_DRAWING_ENABLED", &warnings)
 	wallDrawingEnabled := defaultOnFeatureFromEnv("SCRUMBOY_WALL_DRAWING_ENABLED", &warnings)
+	attachmentMaxBytes := attachmentMaxBytesFromEnv(&warnings)
 	smtpPort, smtpPortExplicit := smtpPortFromEnv()
 
 	return Config{
@@ -172,11 +176,11 @@ func FromEnv() Config {
 		TLSKeyFile:  getenv("SCRUMBOY_TLS_KEY", "./key.pem"),
 		IntranetIP:  getenv("SCRUMBOY_INTRANET_IP", ""),
 
-		GitHubAppID: strings.TrimSpace(os.Getenv("SCRUMBOY_GITHUB_APP_ID")),
+		GitHubAppID:             strings.TrimSpace(os.Getenv("SCRUMBOY_GITHUB_APP_ID")),
 		GitHubAppPrivateKeyFile: strings.TrimSpace(os.Getenv("SCRUMBOY_GITHUB_APP_PRIVATE_KEY_FILE")),
-		GitHubAppSlug: strings.TrimSpace(os.Getenv("SCRUMBOY_GITHUB_APP_SLUG")),
+		GitHubAppSlug:           strings.TrimSpace(os.Getenv("SCRUMBOY_GITHUB_APP_SLUG")),
 		GitHubWebhookSecretFile: strings.TrimSpace(os.Getenv("SCRUMBOY_GITHUB_WEBHOOK_SECRET_FILE")),
-		GitHubWebhookSecret: os.Getenv("SCRUMBOY_GITHUB_WEBHOOK_SECRET"),
+		GitHubWebhookSecret:     os.Getenv("SCRUMBOY_GITHUB_WEBHOOK_SECRET"),
 		OIDCIssuer:              strings.TrimSpace(os.Getenv("SCRUMBOY_OIDC_ISSUER")),
 		OIDCIssuerCanonical:     normalizeIssuer(os.Getenv("SCRUMBOY_OIDC_ISSUER")),
 		OIDCClientID:            strings.TrimSpace(os.Getenv("SCRUMBOY_OIDC_CLIENT_ID")),
@@ -199,6 +203,7 @@ func FromEnv() Config {
 		WallDrawingEnabled:       wallDrawingEnabled,
 		AssetProjectBudgetBytes:  assetBudgetBytesFromEnv("SCRUMBOY_ASSET_PROJECT_BUDGET_MB", 1024),
 		AssetInstanceBudgetBytes: assetBudgetBytesFromEnv("SCRUMBOY_ASSET_INSTANCE_BUDGET_MB", 10240),
+		AttachmentMaxBytes:       attachmentMaxBytes,
 
 		SMTPHost:         strings.TrimSpace(os.Getenv("SCRUMBOY_SMTP_HOST")),
 		SMTPPort:         smtpPort,
@@ -444,6 +449,25 @@ func assetBudgetBytesFromEnv(key string, defaultMB int) int64 {
 	mb := getenvInt(key, defaultMB)
 	if mb < 0 {
 		mb = defaultMB
+	}
+	return int64(mb) << 20
+}
+
+// attachmentMaxBytesFromEnv deliberately exposes one operational file-size setting while keeping
+// parser-specific safety ceilings internal. Values outside 1..100 MiB fall back to 10 MiB.
+func attachmentMaxBytesFromEnv(warnings *[]string) int64 {
+	const (
+		defaultMB = 10
+		hardMB    = 100
+	)
+	raw, ok := os.LookupEnv("SCRUMBOY_ATTACHMENT_MAX_MB")
+	if !ok || strings.TrimSpace(raw) == "" {
+		return defaultMB << 20
+	}
+	mb, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || mb < 1 || mb > hardMB {
+		*warnings = append(*warnings, "SCRUMBOY_ATTACHMENT_MAX_MB must be an integer from 1 to 100; using 10")
+		return defaultMB << 20
 	}
 	return int64(mb) << 20
 }

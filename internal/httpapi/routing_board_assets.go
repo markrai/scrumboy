@@ -181,7 +181,7 @@ func (s *Server) writeAssetUploadError(w http.ResponseWriter, err error) {
 }
 
 func isStoreError(err error) bool {
-	for _, target := range []error{store.ErrNotFound, store.ErrUnauthorized, store.ErrForbidden, store.ErrValidation, store.ErrConflict, store.ErrStorageBudget} {
+	for _, target := range []error{store.ErrNotFound, store.ErrUnauthorized, store.ErrForbidden, store.ErrValidation, store.ErrConflict, store.ErrStorageBudget, store.ErrAttachmentCountLimit} {
 		if errors.Is(err, target) {
 			return true
 		}
