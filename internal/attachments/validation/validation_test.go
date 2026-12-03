@@ -23,7 +23,7 @@ func writeValidationFile(t *testing.T, name string, data []byte) string {
 	return path
 }
 
-func TestInitialPolicyTextCSVAndPDFDeferral(t *testing.T) {
+func TestInitialPolicyTextCSVAndPDFSignature(t *testing.T) {
 	p := InitialPolicy{}
 	for _, tc := range []struct {
 		name  string
@@ -55,8 +55,9 @@ func TestInitialPolicyTextCSVAndPDFDeferral(t *testing.T) {
 		}
 	}
 	pdf := writeValidationFile(t, "file.pdf", []byte("%PDF-1.7\n%%EOF"))
-	if _, err := p.Validate(context.Background(), pdf, "file.pdf", DefaultMaxBytes); !errors.Is(err, ErrDeferred) {
-		t.Fatalf("pdf: %v", err)
+	got, err := p.Validate(context.Background(), pdf, "file.pdf", DefaultMaxBytes)
+	if err != nil || got.DetectedMediaType != "application/pdf" || got.ValidationProfile != "pdf-signature-v1" {
+		t.Fatalf("pdf: %+v, %v", got, err)
 	}
 }
 

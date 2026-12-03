@@ -86,10 +86,9 @@ func (InitialPolicy) Validate(ctx context.Context, path, filename string, maxByt
 	case "docx", "xlsx", "pptx":
 		return validateOOXML(ctx, path, ext, info.Size())
 	case "pdf":
-		// PDF remains an explicit initial-release target, but is not admitted until a maintained
-		// parser is qualified for license, advisories, active-content inspection and enforceable
-		// CPU/memory bounds. A timeout alone is not an acceptable parser boundary.
-		return Result{}, fmt.Errorf("%w: PDF parser qualification incomplete", ErrDeferred)
+		return validatePDFSignature(ctx, path, maxBytes)
+	case "zip":
+		return validateZIPSignature(ctx, path, maxBytes)
 	default:
 		return Result{}, ErrUnsupported
 	}
