@@ -148,7 +148,7 @@ func validateAttachmentMetadata(in CreateProjectAttachmentInput) (string, error)
 
 // ValidateAttachmentArchiveMetadata validates representation and integrity metadata without
 // applying the current upload type-admission policy. Restore must remain possible after that
-// policy changes, including for future opaque files with no conventional extension.
+// policy changes, including for opaque files with no conventional extension.
 func ValidateAttachmentArchiveMetadata(a AttachmentExport) error {
 	if !IsCanonicalAssetUUID(a.ID) || a.SizeBytes <= 0 || !isLowerHex64(a.SHA256) {
 		return fmt.Errorf("%w: invalid attachment archive metadata", ErrValidation)

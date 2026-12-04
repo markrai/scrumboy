@@ -174,7 +174,7 @@ function render(ctx) {
     if (!list || !more || !upload || !uploadButton)
         return;
     const activeSavedStory = ctx.mode === 'edit' && !!ctx.todoLocalId && !ctx.archived;
-    const mayOfferUpload = activeSavedStory && serverCanUpload;
+    const mayOfferUpload = activeSavedStory && serverCanUpload && admissionCapability !== null;
     upload.disabled = !mayOfferUpload || mutationActive;
     uploadButton.hidden = !mayOfferUpload;
     uploadButton.disabled = !mayOfferUpload || mutationActive;
@@ -271,7 +271,7 @@ async function refreshList(ctx) {
     await loadPage(ctx, false, true);
 }
 async function uploadFiles(ctx, selected) {
-    if (!isCurrent(ctx) || !ctx.todoLocalId || ctx.archived || !serverCanUpload)
+    if (!isCurrent(ctx) || !ctx.todoLocalId || ctx.archived || !serverCanUpload || admissionCapability === null)
         return;
     const operation = startMutation(ctx);
     if (operation == null)

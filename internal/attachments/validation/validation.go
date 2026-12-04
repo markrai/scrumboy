@@ -1,6 +1,6 @@
-// Package validation implements the initial attachment file-type admission policy. Mandatory
-// authorization, filename safety, byte limits, storage accounting, integrity and blob handling
-// live outside this package so a future policy may admit opaque files without weakening them.
+// Package validation implements restricted and opaque attachment file-type admission policies.
+// Mandatory authorization, filename safety, byte limits, storage accounting, integrity and blob
+// handling live outside this package so policy selection cannot weaken them.
 package validation
 
 import (

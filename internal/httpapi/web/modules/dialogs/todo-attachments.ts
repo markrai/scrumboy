@@ -212,7 +212,7 @@ function render(ctx: TodoAttachmentsContext): void {
   if (!list || !more || !upload || !uploadButton) return;
 
   const activeSavedStory = ctx.mode === 'edit' && !!ctx.todoLocalId && !ctx.archived;
-  const mayOfferUpload = activeSavedStory && serverCanUpload;
+  const mayOfferUpload = activeSavedStory && serverCanUpload && admissionCapability !== null;
   upload.disabled = !mayOfferUpload || mutationActive;
   uploadButton.hidden = !mayOfferUpload;
   uploadButton.disabled = !mayOfferUpload || mutationActive;
@@ -299,7 +299,7 @@ async function refreshList(ctx: TodoAttachmentsContext): Promise<void> {
 }
 
 async function uploadFiles(ctx: TodoAttachmentsContext, selected: FileList): Promise<void> {
-  if (!isCurrent(ctx) || !ctx.todoLocalId || ctx.archived || !serverCanUpload) return;
+  if (!isCurrent(ctx) || !ctx.todoLocalId || ctx.archived || !serverCanUpload || admissionCapability === null) return;
   const operation = startMutation(ctx);
   if (operation == null) return;
   const files = Array.from(selected).slice(0, 10);

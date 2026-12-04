@@ -174,6 +174,8 @@ describe('todo project attachments', () => {
     document.getElementById('todoAttachmentsTab')!.click();
     await vi.waitFor(() => expect(document.querySelector('.todo-attachment__name')?.textContent).toBe('Requirements.txt'));
     expect((document.getElementById('todoAttachmentUpload') as HTMLInputElement).hasAttribute('accept')).toBe(false);
+    expect((document.getElementById('todoAttachmentUpload') as HTMLInputElement).disabled).toBe(true);
+    expect((document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).hidden).toBe(true);
     expect(document.getElementById('todoAttachmentsFormats')?.hidden).toBe(true);
     expect(document.body.textContent).not.toContain('todo.attachments.formatsUnrestricted');
   });
@@ -193,6 +195,8 @@ describe('todo project attachments', () => {
     document.getElementById('todoAttachmentsTab')!.click();
     await vi.waitFor(() => expect(document.querySelector('.todo-attachment__name')?.textContent).toBe('Requirements.txt'));
     expect((document.getElementById('todoAttachmentUpload') as HTMLInputElement).hasAttribute('accept')).toBe(false);
+    expect((document.getElementById('todoAttachmentUpload') as HTMLInputElement).disabled).toBe(true);
+    expect((document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).hidden).toBe(true);
     expect(document.getElementById('todoAttachmentsFormats')?.hidden).toBe(true);
     expect(document.body.textContent).not.toContain('todo.attachments.formatsUnrestricted');
   });

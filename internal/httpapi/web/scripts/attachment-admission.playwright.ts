@@ -121,6 +121,7 @@ test("restricted browser UI accepts PDF and ZIP, rejects HTML, and shows localiz
   ]);
   await expect(attachmentRow(page, "deterministic.pdf")).toBeVisible();
   await expect(attachmentRow(page, "empty.zip")).toBeVisible();
+  await expect(page.locator("#todoAttachmentUploadButton")).toBeEnabled();
   await input.setInputFiles({ name: "rejected.html", mimeType: "text/html", buffer: HTML });
   await expect(page.locator("#toast")).toHaveText("Este tipo de archivo adjunto no se admite.");
   await expect(attachmentRow(page, "rejected.html")).toHaveCount(0);
