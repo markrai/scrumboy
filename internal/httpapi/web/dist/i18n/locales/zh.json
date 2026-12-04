@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "错误请求",
   "errors.CONFLICT": "冲突",
   "errors.CONFLICT.already_member": "该用户已是项目成员。",
+  "errors.CONFLICT.attachment_duplicate_content": "此文件已作为 {filename} 附加。",
+  "errors.CONFLICT.attachment_duplicate_name": "此项目中已存在名为 {filename} 的附件。",
   "errors.CONFLICT.cannot_demote_last_maintainer": "无法降级最后一位维护者。",
   "errors.CONFLICT.cannot_demote_self": "无法降级自己。",
   "errors.CONFLICT.custom_field_key_exists": "已存在使用此键的自定义字段。",

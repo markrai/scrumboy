@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "Ungültige Anfrage",
   "errors.CONFLICT": "Konflikt",
   "errors.CONFLICT.already_member": "Dieser Benutzer ist bereits Mitglied des Projekts.",
+  "errors.CONFLICT.attachment_duplicate_content": "Diese Datei ist bereits als {filename} angehängt.",
+  "errors.CONFLICT.attachment_duplicate_name": "In diesem Projekt gibt es bereits einen Anhang namens {filename}.",
   "errors.CONFLICT.cannot_demote_last_maintainer": "Der letzte Verwalter kann nicht herabgestuft werden.",
   "errors.CONFLICT.cannot_demote_self": "Du kannst dich nicht selbst herabstufen.",
   "errors.CONFLICT.custom_field_key_exists": "Ein benutzerdefiniertes Feld mit diesem Schlüssel existiert bereits.",

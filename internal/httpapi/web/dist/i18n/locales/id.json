@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "Permintaan tidak valid",
   "errors.CONFLICT": "Konflik",
   "errors.CONFLICT.already_member": "Pengguna ini sudah menjadi anggota proyek.",
+  "errors.CONFLICT.attachment_duplicate_content": "File ini sudah dilampirkan sebagai {filename}.",
+  "errors.CONFLICT.attachment_duplicate_name": "Lampiran bernama {filename} sudah ada dalam proyek ini.",
   "errors.CONFLICT.cannot_demote_last_maintainer": "Maintainer terakhir tidak dapat diturunkan.",
   "errors.CONFLICT.cannot_demote_self": "Anda tidak dapat menurunkan diri sendiri.",
   "errors.CONFLICT.custom_field_key_exists": "Bidang kustom dengan kunci ini sudah ada.",

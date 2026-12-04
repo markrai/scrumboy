@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	attachmentfilename "scrumboy/internal/attachments/filename"
 )
 
 type attachmentFixture struct {
@@ -78,13 +80,13 @@ func TestMigration101AttachmentSchemaIsPolicyNeutral(t *testing.T) {
 	}
 	// The schema records classification rather than encoding today's allowlist. This preserves
 	// already accepted opaque rows if a future admission policy is later disabled.
-	_, err := db.Exec(`INSERT INTO project_attachments(uuid, project_id, uploader_public_id, uploader_name, filename, detected_media_type, file_extension, validation_profile, size_bytes, sha256, created_at, updated_at)
-VALUES (?, ?, '', 'Historical uploader', 'firmware.bin', 'application/octet-stream', 'bin', 'opaque-v1', 1, ?, 1, 1)`, uuid.NewString(), f.project.ID, strings.Repeat("a", 64))
+	_, err := db.Exec(`INSERT INTO project_attachments(uuid, project_id, uploader_public_id, uploader_name, filename, filename_key, detected_media_type, file_extension, validation_profile, size_bytes, sha256, created_at, updated_at)
+VALUES (?, ?, '', 'Historical uploader', 'firmware.bin', 'firmware.bin', 'application/octet-stream', 'bin', 'opaque-v1', 1, ?, 1, 1)`, uuid.NewString(), f.project.ID, strings.Repeat("a", 64))
 	if err != nil {
 		t.Fatalf("policy-neutral row: %v", err)
 	}
-	_, err = db.Exec(`INSERT INTO project_attachments(uuid, project_id, uploader_public_id, uploader_name, filename, detected_media_type, file_extension, validation_profile, size_bytes, sha256, created_at, updated_at)
-VALUES (?, ?, '', 'Historical uploader', ?, 'text/plain', 'txt', 'utf8-text-v1', 1, ?, 1, 1)`, uuid.NewString(), f.project.ID, strings.Repeat("é", 128)+"txt", strings.Repeat("b", 64))
+	_, err = db.Exec(`INSERT INTO project_attachments(uuid, project_id, uploader_public_id, uploader_name, filename, filename_key, detected_media_type, file_extension, validation_profile, size_bytes, sha256, created_at, updated_at)
+VALUES (?, ?, '', 'Historical uploader', ?, ?, 'text/plain', 'txt', 'utf8-text-v1', 1, ?, 1, 1)`, uuid.NewString(), f.project.ID, strings.Repeat("é", 128)+"txt", strings.Repeat("é", 128)+"txt", strings.Repeat("b", 64))
 	if err == nil {
 		t.Fatal("schema accepted a filename longer than 255 UTF-8 bytes")
 	}
@@ -123,12 +125,12 @@ func TestBackupExportPreservesHistoricallyAcceptedAttachmentClassification(t *te
 		{filename: "legacy-report.txt", extension: "pdf"},
 		{filename: "README", extension: "bin"},
 	}
-	for _, item := range historical {
+	for i, item := range historical {
 		if _, err := f.st.db.Exec(`INSERT INTO project_attachments(
-uuid, project_id, uploader_public_id, uploader_name, filename, detected_media_type,
+uuid, project_id, uploader_public_id, uploader_name, filename, filename_key, detected_media_type,
 file_extension, validation_profile, size_bytes, sha256, created_at, updated_at)
-VALUES (?, ?, '', 'Historical uploader', ?, 'application/octet-stream', ?, 'historical-v1', 1, ?, ?, ?)`,
-			uuid.NewString(), f.project.ID, item.filename, item.extension, strings.Repeat("d", 64), now, now); err != nil {
+VALUES (?, ?, '', 'Historical uploader', ?, ?, 'application/octet-stream', ?, 'historical-v1', 1, ?, ?, ?)`,
+			uuid.NewString(), f.project.ID, item.filename, attachmentfilename.Key(item.filename), item.extension, strings.Repeat(string(rune('d'+i)), 64), now, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -173,8 +175,7 @@ func TestAttachmentAuthorizationLifecycleAndAudit(t *testing.T) {
 	if a.UploaderUserID == nil || *a.UploaderUserID != f.contrib.ID || a.UploaderPublicID == "" || a.UploaderName != f.contrib.Name {
 		t.Fatalf("uploader snapshot: %+v", a)
 	}
-	// Duplicate content and filenames are explicitly permitted.
-	if _, err := f.st.CreateProjectAttachment(contribCtx, attachmentInput(f, uuid.NewString(), 7, sha)); err != nil {
+	if _, err := f.st.CreateProjectAttachment(contribCtx, attachmentInput(f, uuid.NewString(), 7, sha)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate content: %v", err)
 	}
 	jpg := attachmentInput(f, uuid.NewString(), 1, strings.Repeat("8", 64))

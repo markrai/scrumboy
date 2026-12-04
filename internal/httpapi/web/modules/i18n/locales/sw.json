@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "Ombi si sahihi",
   "errors.CONFLICT": "Mgongano",
   "errors.CONFLICT.already_member": "Mtumiaji huyu tayari ni mwanachama wa mradi.",
+  "errors.CONFLICT.attachment_duplicate_content": "Faili hii tayari imeambatishwa kama {filename}.",
+  "errors.CONFLICT.attachment_duplicate_name": "Kiambatisho kinachoitwa {filename} tayari kipo katika mradi huu.",
   "errors.CONFLICT.cannot_demote_last_maintainer": "Maintainer wa mwisho hawezi kushushwa cheo.",
   "errors.CONFLICT.cannot_demote_self": "Huwezi kujishusha cheo mwenyewe.",
   "errors.CONFLICT.custom_field_key_exists": "Sehemu maalum yenye ufunguo huu tayari ipo.",

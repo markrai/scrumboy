@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
+
+	attachmentfilename "scrumboy/internal/attachments/filename"
 )
 
 const (
@@ -24,6 +26,73 @@ const (
 )
 
 var ErrAttachmentCountLimit = errors.New("attachment count limit exceeded")
+
+const (
+	ReasonAttachmentDuplicateContent = "attachment_duplicate_content"
+	ReasonAttachmentDuplicateName    = "attachment_duplicate_name"
+)
+
+type AttachmentConflictError struct {
+	Reason   string
+	Filename string
+}
+
+func (e *AttachmentConflictError) Error() string {
+	return fmt.Sprintf("attachment conflict: %s (%q)", e.Reason, e.Filename)
+}
+
+func (e *AttachmentConflictError) Unwrap() error { return ErrConflict }
+
+func ValidateAttachmentProjectUniqueness(attachments []AttachmentExport) error {
+	if len(attachments) == 0 {
+		return nil
+	}
+	if len(attachments) > MaxAttachmentsPerProject {
+		return fmt.Errorf("%w: too many project attachments", ErrValidation)
+	}
+	names := make(map[string]struct{}, len(attachments))
+	hashes := make(map[string]struct{}, len(attachments))
+	for _, a := range attachments {
+		name, err := CanonicalAttachmentFilename(a.Filename)
+		if err != nil {
+			return err
+		}
+		if !isLowerHex64(a.SHA256) {
+			return fmt.Errorf("%w: invalid attachment content hash", ErrValidation)
+		}
+		key := attachmentfilename.Key(name)
+		if _, exists := names[key]; exists {
+			return fmt.Errorf("%w: duplicate attachment filename %q", ErrValidation, a.Filename)
+		}
+		if _, exists := hashes[a.SHA256]; exists {
+			return fmt.Errorf("%w: duplicate attachment content for %q", ErrValidation, a.Filename)
+		}
+		names[key] = struct{}{}
+		hashes[a.SHA256] = struct{}{}
+	}
+	return nil
+}
+
+func checkAttachmentConflictTx(ctx context.Context, tx *sql.Tx, projectID, excludeID int64, name, sha string) error {
+	var existing string
+	if sha != "" {
+		err := tx.QueryRowContext(ctx, `SELECT filename FROM project_attachments WHERE project_id = ? AND sha256 = ? AND id != ?`, projectID, sha, excludeID).Scan(&existing)
+		if err == nil {
+			return &AttachmentConflictError{Reason: ReasonAttachmentDuplicateContent, Filename: existing}
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("check attachment content conflict: %w", err)
+		}
+	}
+	err := tx.QueryRowContext(ctx, `SELECT filename FROM project_attachments WHERE project_id = ? AND filename_key = ? AND id != ?`, projectID, attachmentfilename.Key(name), excludeID).Scan(&existing)
+	if err == nil {
+		return &AttachmentConflictError{Reason: ReasonAttachmentDuplicateName, Filename: existing}
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check attachment name conflict: %w", err)
+	}
+	return nil
+}
 
 type AttachmentCountLimitError struct {
 	Scope string
@@ -408,6 +477,9 @@ func (s *Store) CreateProjectAttachment(ctx context.Context, in CreateProjectAtt
 	if err != nil {
 		return ProjectAttachment{}, err
 	}
+	if err := checkAttachmentConflictTx(ctx, tx, in.ProjectID, 0, name, in.SHA256); err != nil {
+		return ProjectAttachment{}, err
+	}
 	if err := s.checkAttachmentCountTx(ctx, tx, in.ProjectID); err != nil {
 		return ProjectAttachment{}, err
 	}
@@ -420,14 +492,14 @@ func (s *Store) CreateProjectAttachment(ctx context.Context, in CreateProjectAtt
 	}
 	now := nowUnixMs()
 	res, err := tx.ExecContext(ctx, `INSERT INTO project_attachments(
-uuid, project_id, uploader_user_id, uploader_public_id, uploader_name, filename,
+uuid, project_id, uploader_user_id, uploader_public_id, uploader_name, filename, filename_key,
 detected_media_type, file_extension, validation_profile, size_bytes, sha256, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, in.UUID, in.ProjectID, userID, publicID,
-		uploaderName, name, in.DetectedMediaType, in.FileExtension, in.ValidationProfile,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, in.UUID, in.ProjectID, userID, publicID,
+		uploaderName, name, attachmentfilename.Key(name), in.DetectedMediaType, in.FileExtension, in.ValidationProfile,
 		in.SizeBytes, in.SHA256, now, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-			return ProjectAttachment{}, fmt.Errorf("%w: attachment uuid already exists", ErrConflict)
+			return ProjectAttachment{}, fmt.Errorf("%w: attachment already exists", ErrConflict)
 		}
 		return ProjectAttachment{}, fmt.Errorf("insert attachment: %w", err)
 	}
@@ -521,8 +593,11 @@ WHERE id = (SELECT project_id FROM project_attachments WHERE uuid = ?)`, uuid)
 	if ext := attachmentFilenameExtension(name); !equivalentAttachmentExtensions(ext, a.FileExtension) {
 		return ProjectAttachment{}, fmt.Errorf("%w: attachment extension cannot change", ErrValidation)
 	}
+	if err := checkAttachmentConflictTx(ctx, tx, a.ProjectID, a.ID, name, ""); err != nil {
+		return ProjectAttachment{}, err
+	}
 	now := nowUnixMs()
-	if _, err := tx.ExecContext(ctx, `UPDATE project_attachments SET filename = ?, updated_at = ? WHERE id = ?`, name, now, a.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE project_attachments SET filename = ?, filename_key = ?, updated_at = ? WHERE id = ?`, name, attachmentfilename.Key(name), now, a.ID); err != nil {
 		return ProjectAttachment{}, fmt.Errorf("rename attachment: %w", err)
 	}
 	if err := insertAuditEventTx(ctx, tx, a.ProjectID, &userID, "attachment_renamed", "attachment", &a.ID,

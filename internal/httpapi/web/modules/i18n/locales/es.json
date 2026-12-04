@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "Solicitud incorrecta",
   "errors.CONFLICT": "Conflicto",
   "errors.CONFLICT.already_member": "Este usuario ya es miembro del proyecto.",
+  "errors.CONFLICT.attachment_duplicate_content": "Este archivo ya está adjunto como {filename}.",
+  "errors.CONFLICT.attachment_duplicate_name": "Ya existe un archivo adjunto llamado {filename} en este proyecto.",
   "errors.CONFLICT.cannot_demote_last_maintainer": "No se puede degradar al último administrador del proyecto.",
   "errors.CONFLICT.cannot_demote_self": "No puedes degradarte a ti mismo.",
   "errors.CONFLICT.custom_field_key_exists": "Ya existe un campo personalizado con esta clave.",

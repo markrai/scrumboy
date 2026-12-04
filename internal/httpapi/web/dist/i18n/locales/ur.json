@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "غلط درخواست",
   "errors.CONFLICT": "تضاد",
   "errors.CONFLICT.already_member": "یہ صارف پہلے سے پروجیکٹ کا رکن ہے۔",
+  "errors.CONFLICT.attachment_duplicate_content": "یہ فائل پہلے ہی {filename} کے نام سے منسلک ہے۔",
+  "errors.CONFLICT.attachment_duplicate_name": "اس پروجیکٹ میں {filename} نام کی منسلک فائل پہلے سے موجود ہے۔",
   "errors.CONFLICT.cannot_demote_last_maintainer": "آخری پروجیکٹ منتظم کو تنزل نہیں دیا جا سکتا۔",
   "errors.CONFLICT.cannot_demote_self": "آپ خود کو تنزل نہیں دے سکتے۔",
   "errors.CONFLICT.custom_field_key_exists": "اس کلید والا حسبِ ضرورت فیلڈ پہلے سے موجود ہے۔",

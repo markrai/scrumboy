@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "Richiesta non valida",
   "errors.CONFLICT": "Conflitto",
   "errors.CONFLICT.already_member": "Questo utente è già membro del progetto.",
+  "errors.CONFLICT.attachment_duplicate_content": "Questo file è già allegato come {filename}.",
+  "errors.CONFLICT.attachment_duplicate_name": "In questo progetto esiste già un allegato chiamato {filename}.",
   "errors.CONFLICT.cannot_demote_last_maintainer": "L'ultimo responsabile del progetto non può essere retrocesso.",
   "errors.CONFLICT.cannot_demote_self": "Non puoi retrocedere te stesso.",
   "errors.CONFLICT.custom_field_key_exists": "Esiste già un campo personalizzato con questa chiave.",

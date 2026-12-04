@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "คำขอไม่ถูกต้อง",
   "errors.CONFLICT": "ขัดแย้ง",
   "errors.CONFLICT.already_member": "ผู้ใช้นี้เป็นสมาชิกของโปรเจกต์อยู่แล้ว",
+  "errors.CONFLICT.attachment_duplicate_content": "ไฟล์นี้ถูกแนบแล้วในชื่อ {filename}",
+  "errors.CONFLICT.attachment_duplicate_name": "มีไฟล์แนบชื่อ {filename} อยู่แล้วในโครงการนี้",
   "errors.CONFLICT.cannot_demote_last_maintainer": "ไม่สามารถลดระดับผู้ดูแลโปรเจกต์คนสุดท้ายได้",
   "errors.CONFLICT.cannot_demote_self": "คุณไม่สามารถลดระดับตัวเองได้",
   "errors.CONFLICT.custom_field_key_exists": "มีฟิลด์กำหนดเองที่ใช้คีย์นี้อยู่แล้ว",

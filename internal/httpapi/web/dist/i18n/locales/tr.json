@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "Geçersiz istek",
   "errors.CONFLICT": "Çakışma",
   "errors.CONFLICT.already_member": "Bu kullanıcı zaten projenin üyesi.",
+  "errors.CONFLICT.attachment_duplicate_content": "Bu dosya zaten {filename} adıyla eklenmiş.",
+  "errors.CONFLICT.attachment_duplicate_name": "Bu projede {filename} adlı bir ek zaten var.",
   "errors.CONFLICT.cannot_demote_last_maintainer": "Son sorumlu düşürülemez.",
   "errors.CONFLICT.cannot_demote_self": "Kendinizi düşüremezsiniz.",
   "errors.CONFLICT.custom_field_key_exists": "Bu anahtara sahip bir özel alan zaten var.",

@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "درخواست نامعتبر",
   "errors.CONFLICT": "تعارض",
   "errors.CONFLICT.already_member": "این کاربر از قبل عضو پروژه است.",
+  "errors.CONFLICT.attachment_duplicate_content": "این فایل قبلاً با نام {filename} پیوست شده است.",
+  "errors.CONFLICT.attachment_duplicate_name": "پیوستی با نام {filename} از قبل در این پروژه وجود دارد.",
   "errors.CONFLICT.cannot_demote_last_maintainer": "آخرین maintainer را نمی‌توان تنزل داد.",
   "errors.CONFLICT.cannot_demote_self": "نمی‌توانید خودتان را تنزل دهید.",
   "errors.CONFLICT.custom_field_key_exists": "فیلد سفارشی با این کلید از قبل وجود دارد.",

@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "잘못된 요청",
   "errors.CONFLICT": "충돌",
   "errors.CONFLICT.already_member": "이 사용자는 이미 프로젝트 멤버입니다.",
+  "errors.CONFLICT.attachment_duplicate_content": "이 파일은 이미 {filename}(으)로 첨부되어 있습니다.",
+  "errors.CONFLICT.attachment_duplicate_name": "이 프로젝트에 {filename} 이름의 첨부 파일이 이미 있습니다.",
   "errors.CONFLICT.cannot_demote_last_maintainer": "마지막 관리 담당자는 강등할 수 없습니다.",
   "errors.CONFLICT.cannot_demote_self": "자신을 강등할 수 없습니다.",
   "errors.CONFLICT.custom_field_key_exists": "이 키를 가진 사용자 정의 필드가 이미 있습니다.",

@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "طلب غير صالح",
   "errors.CONFLICT": "تعارض",
   "errors.CONFLICT.already_member": "هذا المستخدم عضو بالفعل في المشروع.",
+  "errors.CONFLICT.attachment_duplicate_content": "هذا الملف مرفق بالفعل باسم {filename}.",
+  "errors.CONFLICT.attachment_duplicate_name": "يوجد بالفعل مرفق باسم {filename} في هذا المشروع.",
   "errors.CONFLICT.cannot_demote_last_maintainer": "لا يمكن تخفيض رتبة المشرف الأخير.",
   "errors.CONFLICT.cannot_demote_self": "لا يمكنك تخفيض رتبتك بنفسك.",
   "errors.CONFLICT.custom_field_key_exists": "يوجد بالفعل حقل مخصص بهذا المفتاح.",

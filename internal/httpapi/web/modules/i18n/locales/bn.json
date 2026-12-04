@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "ভুল অনুরোধ",
   "errors.CONFLICT": "দ্বন্দ্ব",
   "errors.CONFLICT.already_member": "এই ব্যবহারকারী ইতিমধ্যে প্রোজেক্টের সদস্য।",
+  "errors.CONFLICT.attachment_duplicate_content": "এই ফাইলটি ইতিমধ্যে {filename} নামে সংযুক্ত আছে।",
+  "errors.CONFLICT.attachment_duplicate_name": "এই প্রকল্পে {filename} নামের একটি সংযুক্তি ইতিমধ্যে আছে।",
   "errors.CONFLICT.cannot_demote_last_maintainer": "শেষ maintainer-কে পদাবনত করা যায় না।",
   "errors.CONFLICT.cannot_demote_self": "আপনি নিজেকে পদাবনত করতে পারেন না।",
   "errors.CONFLICT.custom_field_key_exists": "এই কী দিয়ে একটি কাস্টম ফিল্ড ইতিমধ্যে আছে।",

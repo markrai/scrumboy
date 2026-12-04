@@ -558,6 +558,9 @@ func (a *Archive) crossCheck() error {
 		if len(p.Attachments) > store.MaxAttachmentsPerProject {
 			return invalid("project %q has too many attachments", p.Name)
 		}
+		if err := store.ValidateAttachmentProjectUniqueness(p.Attachments); err != nil {
+			return invalid("project %q: %v", p.Name, err)
+		}
 		for _, as := range p.Assets {
 			if !store.IsCanonicalAssetUUID(as.ID) {
 				return invalid("asset id %q is not canonical", as.ID)

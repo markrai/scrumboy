@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"scrumboy/internal/assetrefs"
+	attachmentfilename "scrumboy/internal/attachments/filename"
 	"scrumboy/internal/attachmentrefs"
 )
 
@@ -181,6 +182,13 @@ func (s *Store) applyImportAttachmentsTx(ctx context.Context, tx *sql.Tx, plan *
 		}); err != nil {
 			return nil, err
 		}
+		if err := checkAttachmentConflictTx(ctx, tx, projectID, 0, staged.Filename, staged.SHA256); err != nil {
+			var conflict *AttachmentConflictError
+			if errors.As(err, &conflict) {
+				return nil, fmt.Errorf("%w: duplicate attachment %q", ErrValidation, conflict.Filename)
+			}
+			return nil, err
+		}
 		if err := s.checkAttachmentCountWithCreditTx(ctx, tx, projectID, plan.InstanceReplacementAttachmentCredit); err != nil {
 			return nil, err
 		}
@@ -188,10 +196,10 @@ func (s *Store) applyImportAttachmentsTx(ctx context.Context, tx *sql.Tx, plan *
 			return nil, err
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO project_attachments(
-uuid, project_id, uploader_user_id, uploader_public_id, uploader_name, filename,
+uuid, project_id, uploader_user_id, uploader_public_id, uploader_name, filename, filename_key,
 detected_media_type, file_extension, validation_profile, size_bytes, sha256, created_at, updated_at)
-VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, staged.NewUUID, projectID,
-			staged.UploaderPublicID, staged.UploaderName, staged.Filename, staged.DetectedMediaType,
+VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, staged.NewUUID, projectID,
+			staged.UploaderPublicID, staged.UploaderName, staged.Filename, attachmentfilename.Key(staged.Filename), staged.DetectedMediaType,
 			staged.FileExtension, staged.ValidationProfile, staged.SizeBytes, staged.SHA256,
 			staged.CreatedAt.UTC().UnixMilli(), staged.UpdatedAt.UTC().UnixMilli())
 		if err != nil {

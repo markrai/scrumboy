@@ -319,6 +319,11 @@ func writeAttachmentReadError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) writeAttachmentMutationError(w http.ResponseWriter, err error) {
+	var conflict *store.AttachmentConflictError
+	if errors.As(err, &conflict) {
+		writeError(w, http.StatusConflict, "CONFLICT", "attachment already exists in this project", map[string]any{"reason": conflict.Reason, "filename": conflict.Filename})
+		return
+	}
 	switch {
 	case errors.Is(err, attachmentblob.ErrTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "attachment too large", validationDetails("attachment_too_large", nil))

@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "Permintaan tidak sah",
   "errors.CONFLICT": "Konflik",
   "errors.CONFLICT.already_member": "Pengguna ini sudah menjadi ahli projek.",
+  "errors.CONFLICT.attachment_duplicate_content": "Fail ini sudah dilampirkan sebagai {filename}.",
+  "errors.CONFLICT.attachment_duplicate_name": "Lampiran bernama {filename} sudah wujud dalam projek ini.",
   "errors.CONFLICT.cannot_demote_last_maintainer": "Maintainer terakhir tidak boleh diturunkan.",
   "errors.CONFLICT.cannot_demote_self": "Anda tidak boleh menurunkan diri sendiri.",
   "errors.CONFLICT.custom_field_key_exists": "Medan tersuai dengan kunci ini sudah wujud.",

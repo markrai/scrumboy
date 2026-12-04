@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "Неверный запрос",
   "errors.CONFLICT": "Конфликт",
   "errors.CONFLICT.already_member": "Этот пользователь уже является участником проекта.",
+  "errors.CONFLICT.attachment_duplicate_content": "Этот файл уже прикреплён под именем {filename}.",
+  "errors.CONFLICT.attachment_duplicate_name": "В этом проекте уже есть вложение с именем {filename}.",
   "errors.CONFLICT.cannot_demote_last_maintainer": "Последнего куратора нельзя понизить.",
   "errors.CONFLICT.cannot_demote_self": "Вы не можете понизить себя.",
   "errors.CONFLICT.custom_field_key_exists": "Пользовательское поле с этим ключом уже существует.",

@@ -28,6 +28,10 @@ project navigation entry, MCP/CLI command or service-account binary endpoint.
   service bounds concurrent body writes to 8 and structural validations to 2 per process. HTTP
   transport also applies global/per-user concurrency limits and per-user request rates before
   expensive work.
+- Within a project, filenames must be unique after NFC normalization and Unicode case folding, and
+  exact-content SHA-256 hashes must be unique. Uploads and renames that conflict are rejected without
+  replacing existing files or changing their UUIDs. Other projects may contain the same names and
+  bytes. The same invariants apply to archive imports.
 - Attachments persist until a Maintainer explicitly deletes them or their owning project is deleted.
   Project deletion captures blob identities inside the deleting transaction and removes files only
   after commit. A 24-hour orphan sweep recovers files left by crashes or failed post-commit cleanup.
@@ -99,6 +103,11 @@ the metadata. Such an older build can also fail to export a migrated database af
 exists. Downgrading an application binary against a newer database is unsupported; take a coordinated
 database and blob-root backup before any rollback and use the current or a newer compatible build to
 export or restore long-extension attachments.
+
+Migration 103 stores a normalized filename key and adds project-scoped unique filename and SHA-256
+indexes. It preserves UUIDs and metadata for nonconflicting rows. An unreleased development database
+containing duplicates must be resolved or reset before migration; no files are silently deleted or
+merged. The filename key is internal database metadata, not an archive-format field.
 
 Filename safety, authorization, size/concurrency limits, shared quotas, UUID generation, exact-byte
 hashing, exclusive blob creation, audit, retention, and cleanup are outside both policies. The database

@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "अमान्य अनुरोध",
   "errors.CONFLICT": "संघर्ष",
   "errors.CONFLICT.already_member": "यह उपयोगकर्ता पहले से परियोजना का सदस्य है।",
+  "errors.CONFLICT.attachment_duplicate_content": "यह फ़ाइल पहले से {filename} नाम से संलग्न है।",
+  "errors.CONFLICT.attachment_duplicate_name": "इस प्रोजेक्ट में {filename} नाम का अटैचमेंट पहले से मौजूद है।",
   "errors.CONFLICT.cannot_demote_last_maintainer": "अंतिम परियोजना व्यवस्थापक को पदावनत नहीं किया जा सकता।",
   "errors.CONFLICT.cannot_demote_self": "आप स्वयं को पदावनत नहीं कर सकते।",
   "errors.CONFLICT.custom_field_key_exists": "इस कुंजी वाला कस्टम फ़ील्ड पहले से मौजूद है।",

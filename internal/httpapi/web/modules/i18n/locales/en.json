@@ -302,6 +302,8 @@
   "errors.BAD_REQUEST": "Bad request",
   "errors.CONFLICT": "Conflict",
   "errors.CONFLICT.already_member": "This user is already a member of the project.",
+  "errors.CONFLICT.attachment_duplicate_content": "This file is already attached as {filename}.",
+  "errors.CONFLICT.attachment_duplicate_name": "An attachment named {filename} already exists in this project.",
   "errors.CONFLICT.cannot_demote_last_maintainer": "The last maintainer cannot be demoted.",
   "errors.CONFLICT.cannot_demote_self": "You cannot demote yourself.",
   "errors.CONFLICT.custom_field_key_exists": "A custom field with this key already exists.",

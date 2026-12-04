@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "Yêu cầu không hợp lệ",
   "errors.CONFLICT": "Xung đột",
   "errors.CONFLICT.already_member": "Người dùng này đã là thành viên của dự án.",
+  "errors.CONFLICT.attachment_duplicate_content": "Tệp này đã được đính kèm với tên {filename}.",
+  "errors.CONFLICT.attachment_duplicate_name": "Tệp đính kèm có tên {filename} đã tồn tại trong dự án này.",
   "errors.CONFLICT.cannot_demote_last_maintainer": "Không thể hạ cấp người duy trì cuối cùng.",
   "errors.CONFLICT.cannot_demote_self": "Bạn không thể tự hạ cấp chính mình.",
   "errors.CONFLICT.custom_field_key_exists": "Đã tồn tại trường tùy chỉnh với khóa này.",

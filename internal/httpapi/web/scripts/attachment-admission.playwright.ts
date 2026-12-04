@@ -145,6 +145,14 @@ test("restricted browser UI accepts PDF and ZIP, rejects HTML, and shows localiz
   await input.setInputFiles({ name: "rejected.html", mimeType: "text/html", buffer: HTML });
   await expect(page.locator("#toast")).toHaveText("Este tipo de archivo adjunto no se admite.");
   await expect(attachmentRow(page, "rejected.html")).toHaveCount(0);
+  await expect(page.locator("#todoAttachmentUploadButton")).toBeEnabled();
+  await input.setInputFiles({ name: "duplicate.pdf", mimeType: "application/pdf", buffer: PDF });
+  await expect(page.locator("#toast")).toHaveText("Este archivo ya está adjunto como deterministic.pdf.");
+  await expect(attachmentRow(page, "duplicate.pdf")).toHaveCount(0);
+  await expect(page.locator("#todoAttachmentUploadButton")).toBeEnabled();
+  await input.setInputFiles({ name: "DETERMINISTIC.PDF", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7\n% distinct bytes\n%%EOF\n") });
+  await expect(page.locator("#toast")).toHaveText("Ya existe un archivo adjunto llamado deterministic.pdf en este proyecto.");
+  await expect(attachmentRow(page, "deterministic.pdf")).toHaveCount(1);
 });
 
 test("unrestricted browser UI accepts opaque fixtures without a picker restriction", async ({ page }) => {

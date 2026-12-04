@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "Requête invalide",
   "errors.CONFLICT": "Conflit",
   "errors.CONFLICT.already_member": "Cet utilisateur est déjà membre du projet.",
+  "errors.CONFLICT.attachment_duplicate_content": "Ce fichier est déjà joint sous le nom {filename}.",
+  "errors.CONFLICT.attachment_duplicate_name": "Une pièce jointe nommée {filename} existe déjà dans ce projet.",
   "errors.CONFLICT.cannot_demote_last_maintainer": "Le dernier gestionnaire ne peut pas être rétrogradé.",
   "errors.CONFLICT.cannot_demote_self": "Vous ne pouvez pas vous rétrograder vous-même.",
   "errors.CONFLICT.custom_field_key_exists": "Un champ personnalisé avec cette clé existe déjà.",

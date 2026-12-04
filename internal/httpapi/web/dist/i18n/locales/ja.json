@@ -301,6 +301,8 @@
   "errors.BAD_REQUEST": "不正なリクエスト",
   "errors.CONFLICT": "競合",
   "errors.CONFLICT.already_member": "このユーザーはすでにプロジェクトのメンバーです。",
+  "errors.CONFLICT.attachment_duplicate_content": "このファイルはすでに {filename} として添付されています。",
+  "errors.CONFLICT.attachment_duplicate_name": "このプロジェクトにはすでに {filename} という名前の添付ファイルがあります。",
   "errors.CONFLICT.cannot_demote_last_maintainer": "最後のメンテナーは降格できません。",
   "errors.CONFLICT.cannot_demote_self": "自分自身を降格することはできません。",
   "errors.CONFLICT.custom_field_key_exists": "このキーのカスタムフィールドはすでに存在します。",
