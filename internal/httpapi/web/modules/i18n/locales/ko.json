@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "첨부 파일이 너무 큽니다.",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "이 첨부 파일 형식은 현재 사용할 수 없습니다.",
+  "errors.VALIDATION_ERROR.empty_attachment": "빈 첨부 파일은 지원되지 않습니다.",
+  "errors.VALIDATION_ERROR.invalid_attachment": "첨부 파일이 올바르지 않습니다.",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "이 첨부 파일 형식은 지원되지 않습니다.",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "첨부 파일",
   "todo.attachments.projectTitle": "프로젝트 첨부 파일",
   "todo.attachments.sharedHint": "이 프로젝트의 모든 스토리에서 공유됩니다. 파일 변경은 즉시 적용되며 스토리 취소로 되돌릴 수 없습니다. 삽입한 링크는 메모와 함께 저장되거나 취소됩니다.",
+  "todo.attachments.formatsRestricted": "지원 형식: {formats}.",
+  "todo.attachments.formatsUnrestricted": "모든 파일 형식을 허용합니다. 콘텐츠는 맬웨어 검사를 하지 않습니다.",
   "todo.attachments.upload": "업로드",
   "todo.attachments.loading": "프로젝트 첨부 파일을 불러오는 중…",
   "todo.attachments.empty": "아직 프로젝트 첨부 파일이 없습니다.",

@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "Ek çok büyük.",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "Bu ek türü şu anda kullanılamıyor.",
+  "errors.VALIDATION_ERROR.empty_attachment": "Boş ekler desteklenmiyor.",
+  "errors.VALIDATION_ERROR.invalid_attachment": "Ek geçersiz.",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "Bu ek türü desteklenmiyor.",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "Ekler",
   "todo.attachments.projectTitle": "Proje ekleri",
   "todo.attachments.sharedHint": "Bu projedeki tüm hikâyelerde paylaşılır. Dosya değişiklikleri hemen uygulanır ve Hikâyeyi İptal Et ile geri alınmaz; eklenen bağlantılar Notlar ile birlikte kaydedilir veya iptal edilir.",
+  "todo.attachments.formatsRestricted": "Desteklenen biçimler: {formats}.",
+  "todo.attachments.formatsUnrestricted": "Tüm dosya türleri kabul edilir. İçerik kötü amaçlı yazılımlara karşı taranmaz.",
   "todo.attachments.upload": "Yükle",
   "todo.attachments.loading": "Proje ekleri yükleniyor…",
   "todo.attachments.empty": "Henüz proje eki yok.",

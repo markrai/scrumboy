@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "L'allegato è troppo grande.",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "Questo tipo di allegato non è attualmente disponibile.",
+  "errors.VALIDATION_ERROR.empty_attachment": "Gli allegati vuoti non sono supportati.",
+  "errors.VALIDATION_ERROR.invalid_attachment": "L'allegato non è valido.",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "Questo tipo di allegato non è supportato.",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "Allegati",
   "todo.attachments.projectTitle": "Allegati del progetto",
   "todo.attachments.sharedHint": "Condivisi da tutte le storie di questo progetto. Le modifiche ai file hanno effetto immediato e non vengono annullate annullando la storia; i link inseriti vengono salvati o annullati insieme alle Note.",
+  "todo.attachments.formatsRestricted": "Formati supportati: {formats}.",
+  "todo.attachments.formatsUnrestricted": "Sono accettati tutti i tipi di file. Il contenuto non viene analizzato alla ricerca di malware.",
   "todo.attachments.upload": "Carica",
   "todo.attachments.loading": "Caricamento degli allegati del progetto…",
   "todo.attachments.empty": "Nessun allegato del progetto.",

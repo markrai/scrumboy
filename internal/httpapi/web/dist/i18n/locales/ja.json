@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "添付ファイルが大きすぎます。",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "この添付ファイル形式は現在利用できません。",
+  "errors.VALIDATION_ERROR.empty_attachment": "空の添付ファイルはサポートされていません。",
+  "errors.VALIDATION_ERROR.invalid_attachment": "添付ファイルが無効です。",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "この添付ファイル形式はサポートされていません。",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "添付ファイル",
   "todo.attachments.projectTitle": "プロジェクトの添付ファイル",
   "todo.attachments.sharedHint": "このプロジェクトのすべてのストーリーで共有されます。ファイルの変更は直ちに反映され、ストーリーをキャンセルしても元に戻りません。挿入したリンクはメモと一緒に保存またはキャンセルされます。",
+  "todo.attachments.formatsRestricted": "対応形式: {formats}。",
+  "todo.attachments.formatsUnrestricted": "すべてのファイル形式を受け付けます。コンテンツのマルウェア検査は行われません。",
   "todo.attachments.upload": "アップロード",
   "todo.attachments.loading": "プロジェクトの添付ファイルを読み込み中…",
   "todo.attachments.empty": "プロジェクトの添付ファイルはまだありません。",

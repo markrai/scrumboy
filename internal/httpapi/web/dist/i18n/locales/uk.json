@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "Вкладення завелике.",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "Цей тип вкладення наразі недоступний.",
+  "errors.VALIDATION_ERROR.empty_attachment": "Порожні вкладення не підтримуються.",
+  "errors.VALIDATION_ERROR.invalid_attachment": "Вкладення некоректне.",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "Цей тип вкладення не підтримується.",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "Вкладення",
   "todo.attachments.projectTitle": "Вкладення проєкту",
   "todo.attachments.sharedHint": "Спільні для всіх історій цього проєкту. Зміни файлів застосовуються негайно й не скасовуються після скасування історії; вставлені посилання зберігаються або скасовуються разом із Нотатками.",
+  "todo.attachments.formatsRestricted": "Підтримувані формати: {formats}.",
+  "todo.attachments.formatsUnrestricted": "Приймаються всі типи файлів. Вміст не перевіряється на наявність шкідливих програм.",
   "todo.attachments.upload": "Завантажити",
   "todo.attachments.loading": "Завантаження вкладень проєкту…",
   "todo.attachments.empty": "У проєкті ще немає вкладень.",

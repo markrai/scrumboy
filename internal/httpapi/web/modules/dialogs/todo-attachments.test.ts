@@ -38,6 +38,7 @@ function mount(): void {
     <div id="todoContentTabs"><button id="todoNotesTab"></button><button id="todoAttachmentsTab"></button></div>
     <div id="todoNotesPanel"></div><div id="todoAttachmentsPanel" hidden></div>
     <button id="todoAttachmentUploadButton" type="button">Upload</button><input id="todoAttachmentUpload" type="file" hidden />
+    <div id="todoAttachmentsFormats" hidden></div>
     <div id="todoAttachmentsStatus"></div><div id="todoAttachmentsList"></div>
     <button id="todoAttachmentsMore"></button>`;
 }
@@ -47,7 +48,8 @@ function page(filename = 'Requirements.txt', nextCursor: string | null = null, i
     items: [{ id, filename, sizeBytes: 8,
       uploadedAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
       uploader: { publicId: 'u', name: 'User' }, fileExtension: 'txt', detectedMediaType: 'text/plain' }],
-    nextCursor, canManage: true, canUpload: true,
+    nextCursor, canManage: true, canUpload: true, admissionPolicy: 'restricted' as const,
+    supportedExtensions: ['png', 'jpg', 'jpeg', 'gif', 'txt', 'md', 'csv', 'docx', 'xlsx', 'pptx', 'pdf', 'zip'],
   };
 }
 
@@ -77,6 +79,17 @@ describe('todo project attachments', () => {
     mocks.confirm.mockReset(); mocks.confirm.mockResolvedValue(true);
     mocks.prompt.mockReset(); mocks.prompt.mockResolvedValue(null);
     mocks.kind = 'browser'; mocks.slug = 'alpha'; mocks.projectId = 1; mocks.userId = 7;
+  });
+
+  it('hides attachment chrome and makes no request when the capability is disabled', async () => {
+    const mod = await setup();
+    mod.configureTodoAttachments(null);
+    expect(document.getElementById('todoContentTabs')?.hidden).toBe(true);
+    expect((document.getElementById('todoNotesPanel') as HTMLElement).hidden).toBe(false);
+    expect((document.getElementById('todoAttachmentsPanel') as HTMLElement).hidden).toBe(true);
+    expect(mocks.apiFetch).not.toHaveBeenCalled();
+    document.getElementById('todoAttachmentsTab')!.click();
+    expect(mocks.apiFetch).not.toHaveBeenCalled();
   });
 
   it('loads lazily and inserts at the supplied Notes selection', async () => {
@@ -133,9 +146,55 @@ describe('todo project attachments', () => {
     document.getElementById('todoAttachmentsTab')!.click();
     await vi.waitFor(() => expect((document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).hidden).toBe(false));
     const input = document.getElementById('todoAttachmentUpload') as HTMLInputElement;
+    expect(input.accept).toContain('.pdf');
+    expect(input.accept).toContain('.zip');
+    expect(document.getElementById('todoAttachmentsFormats')?.textContent).toBe('todo.attachments.formatsRestricted');
     const picker = vi.spyOn(input, 'click').mockImplementation(() => {});
     (document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).click();
     expect(picker).toHaveBeenCalledOnce();
+  });
+
+  it('removes picker restrictions when the server enables unrestricted admission', async () => {
+    mocks.apiFetch.mockResolvedValue({ ...page(), admissionPolicy: 'unrestricted', supportedExtensions: [] });
+    const mod = await setup();
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
+    document.getElementById('todoAttachmentsTab')!.click();
+    await vi.waitFor(() => expect((document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).hidden).toBe(false));
+    expect((document.getElementById('todoAttachmentUpload') as HTMLInputElement).hasAttribute('accept')).toBe(false);
+    expect(document.getElementById('todoAttachmentsFormats')?.textContent).toBe('todo.attachments.formatsUnrestricted');
+  });
+
+  it('fails closed when an older backend omits admission capability metadata', async () => {
+    const { admissionPolicy: _policy, supportedExtensions: _extensions, ...legacyPage } = page();
+    mocks.apiFetch.mockResolvedValue(legacyPage);
+    const mod = await setup();
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
+    document.getElementById('todoAttachmentsTab')!.click();
+    await vi.waitFor(() => expect(document.querySelector('.todo-attachment__name')?.textContent).toBe('Requirements.txt'));
+    expect((document.getElementById('todoAttachmentUpload') as HTMLInputElement).hasAttribute('accept')).toBe(false);
+    expect(document.getElementById('todoAttachmentsFormats')?.hidden).toBe(true);
+    expect(document.body.textContent).not.toContain('todo.attachments.formatsUnrestricted');
+  });
+
+  it.each([
+    ['unknown policy', { admissionPolicy: 'unknown', supportedExtensions: [] }],
+    ['unrestricted with extensions', { admissionPolicy: 'unrestricted', supportedExtensions: ['exe'] }],
+    ['unrestricted without extensions', { admissionPolicy: 'unrestricted' }],
+    ['restricted without extensions', { admissionPolicy: 'restricted', supportedExtensions: [] }],
+    ['restricted non-array extensions', { admissionPolicy: 'restricted', supportedExtensions: 'png' }],
+    ['restricted invalid extension', { admissionPolicy: 'restricted', supportedExtensions: ['png', '../exe'] }],
+  ])('does not advertise malformed admission capability metadata: %s', async (_name, capability) => {
+    mocks.apiFetch.mockResolvedValue({ ...page(), ...capability });
+    const mod = await setup();
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
+    document.getElementById('todoAttachmentsTab')!.click();
+    await vi.waitFor(() => expect(document.querySelector('.todo-attachment__name')?.textContent).toBe('Requirements.txt'));
+    expect((document.getElementById('todoAttachmentUpload') as HTMLInputElement).hasAttribute('accept')).toBe(false);
+    expect(document.getElementById('todoAttachmentsFormats')?.hidden).toBe(true);
+    expect(document.body.textContent).not.toContain('todo.attachments.formatsUnrestricted');
   });
 
   it('ignores stale responses after project and story context changes', async () => {

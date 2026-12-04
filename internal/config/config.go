@@ -93,7 +93,9 @@ type Config struct {
 	AssetInstanceBudgetBytes int64
 	// Maximum accepted attachment bytes per file. This is upload admission only; already accepted
 	// files remain readable if the operator later lowers it.
-	AttachmentMaxBytes int64
+	AttachmentsEnabled      bool
+	AttachmentMaxBytes      int64
+	AttachmentAllowAllTypes bool
 
 	// SMTP (optional). Enables self-service "forgot password" emails. Host and
 	// From are required; Port defaults to 587 when omitted. Invalid explicit
@@ -151,7 +153,9 @@ func FromEnv() Config {
 	inlineImagesEnabled := defaultOnFeatureFromEnv("SCRUMBOY_INLINE_IMAGES_ENABLED", &warnings)
 	drawingEnabled := defaultOnFeatureFromEnv("SCRUMBOY_DRAWING_ENABLED", &warnings)
 	wallDrawingEnabled := defaultOnFeatureFromEnv("SCRUMBOY_WALL_DRAWING_ENABLED", &warnings)
+	attachmentsEnabled := defaultOnFeatureFromEnv("SCRUMBOY_ATTACHMENTS_ENABLED", &warnings)
 	attachmentMaxBytes := attachmentMaxBytesFromEnv(&warnings)
+	attachmentAllowAllTypes := optInFeatureFromEnv("SCRUMBOY_ATTACHMENT_ALLOW_ALL_TYPES", &warnings) && attachmentsEnabled
 	smtpPort, smtpPortExplicit := smtpPortFromEnv()
 
 	return Config{
@@ -203,7 +207,9 @@ func FromEnv() Config {
 		WallDrawingEnabled:       wallDrawingEnabled,
 		AssetProjectBudgetBytes:  assetBudgetBytesFromEnv("SCRUMBOY_ASSET_PROJECT_BUDGET_MB", 1024),
 		AssetInstanceBudgetBytes: assetBudgetBytesFromEnv("SCRUMBOY_ASSET_INSTANCE_BUDGET_MB", 10240),
+		AttachmentsEnabled:       attachmentsEnabled,
 		AttachmentMaxBytes:       attachmentMaxBytes,
+		AttachmentAllowAllTypes:  attachmentAllowAllTypes,
 
 		SMTPHost:         strings.TrimSpace(os.Getenv("SCRUMBOY_SMTP_HOST")),
 		SMTPPort:         smtpPort,
@@ -325,6 +331,19 @@ func optInFeatureEnabledFromEnv(key string) bool {
 	case "1", "true", "on", "yes":
 		return true
 	default:
+		return false
+	}
+}
+
+func optInFeatureFromEnv(key string, warnings *[]string) bool {
+	raw := os.Getenv(key)
+	switch strings.TrimSpace(strings.ToLower(raw)) {
+	case "", "0", "false", "off", "no":
+		return false
+	case "1", "true", "on", "yes":
+		return true
+	default:
+		*warnings = append(*warnings, fmt.Sprintf("%s=%q is not recognized (use 1 or 0); feature disabled", key, raw))
 		return false
 	}
 }

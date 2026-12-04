@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "المرفق كبير جدًا.",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "نوع المرفق هذا غير متاح حاليًا.",
+  "errors.VALIDATION_ERROR.empty_attachment": "المرفقات الفارغة غير مدعومة.",
+  "errors.VALIDATION_ERROR.invalid_attachment": "المرفق غير صالح.",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "نوع المرفق هذا غير مدعوم.",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "المرفقات",
   "todo.attachments.projectTitle": "مرفقات المشروع",
   "todo.attachments.sharedHint": "تتم مشاركة هذه الملفات بين جميع القصص في هذا المشروع. تُطبَّق تغييرات الملفات فورًا ولا يؤدي إلغاء القصة إلى التراجع عنها؛ أما الروابط المدرجة فتُحفظ أو تُلغى مع الملاحظات.",
+  "todo.attachments.formatsRestricted": "التنسيقات المدعومة: {formats}.",
+  "todo.attachments.formatsUnrestricted": "تُقبل جميع أنواع الملفات. لا يتم فحص المحتوى بحثًا عن البرامج الضارة.",
   "todo.attachments.upload": "رفع",
   "todo.attachments.loading": "جارٍ تحميل مرفقات المشروع…",
   "todo.attachments.empty": "لا توجد مرفقات للمشروع بعد.",

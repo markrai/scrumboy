@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "সংযুক্তিটি খুব বড়।",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "এই ধরনের সংযুক্তি বর্তমানে উপলভ্য নয়।",
+  "errors.VALIDATION_ERROR.empty_attachment": "খালি সংযুক্তি সমর্থিত নয়।",
+  "errors.VALIDATION_ERROR.invalid_attachment": "সংযুক্তিটি অবৈধ।",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "এই ধরনের সংযুক্তি সমর্থিত নয়।",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "সংযুক্তি",
   "todo.attachments.projectTitle": "প্রজেক্টের সংযুক্তি",
   "todo.attachments.sharedHint": "এই প্রজেক্টের প্রতিটি স্টোরিতে এগুলো শেয়ার করা হয়। ফাইলের পরিবর্তন সঙ্গে সঙ্গে কার্যকর হয় এবং স্টোরি বাতিল করলে তা ফেরত যায় না; যোগ করা লিংক নোটের সঙ্গে সংরক্ষিত বা বাতিল হয়।",
+  "todo.attachments.formatsRestricted": "সমর্থিত ফরম্যাট: {formats}।",
+  "todo.attachments.formatsUnrestricted": "সব ধরনের ফাইল গ্রহণ করা হয়। ম্যালওয়্যারের জন্য বিষয়বস্তু স্ক্যান করা হয় না।",
   "todo.attachments.upload": "আপলোড",
   "todo.attachments.loading": "প্রজেক্টের সংযুক্তি লোড হচ্ছে…",
   "todo.attachments.empty": "এখনও কোনো প্রজেক্ট সংযুক্তি নেই।",

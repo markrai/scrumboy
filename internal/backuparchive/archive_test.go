@@ -41,14 +41,25 @@ func TestArchive15StreamsOpaqueAttachmentAndRejectsItIn14(t *testing.T) {
 		UploaderName: "Former User", CreatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 		UpdatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 	}
+	historicalBody := []byte("historical metadata")
+	historicalSum := sha256.Sum256(historicalBody)
+	historical := store.AttachmentExport{
+		ID: idB, Filename: "legacy-report.txt", DetectedMediaType: "application/octet-stream",
+		FileExtension: "pdf", ValidationProfile: "historical-v1", SizeBytes: int64(len(historicalBody)),
+		SHA256: hex.EncodeToString(historicalSum[:]), UploaderPublicID: "historical-user",
+		UploaderName: "Former User", CreatedAt: attachment.CreatedAt, UpdatedAt: attachment.UpdatedAt,
+	}
 	data := &store.ExportData{Version: version.ArchiveExportFormatVersion, ExportedAt: time.Now().UTC(), Mode: "full", Scope: "project",
-		Projects: []store.ProjectExport{{Slug: "one", Name: "One", Attachments: []store.AttachmentExport{attachment}}}}
+		Projects: []store.ProjectExport{{Slug: "one", Name: "One", Attachments: []store.AttachmentExport{attachment, historical}}}}
 	var buf bytes.Buffer
 	w := NewWriter(&buf)
 	if err := w.WriteManifest(data); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.WriteAttachment(attachment, bytes.NewReader(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteAttachment(historical, bytes.NewReader(historicalBody)); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Close(); err != nil {
@@ -67,12 +78,22 @@ func TestArchive15StreamsOpaqueAttachmentAndRejectsItIn14(t *testing.T) {
 	if err != nil || !bytes.Equal(got, body) {
 		t.Fatalf("read = %x, %v", got, err)
 	}
+	r, err = arch.OpenAttachment(idB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = io.ReadAll(r)
+	_ = r.Close()
+	if err != nil || !bytes.Equal(got, historicalBody) {
+		t.Fatalf("historical read = %x, %v", got, err)
+	}
 
 	data.Version = version.PreviousArchiveExportFormatVersion
 	buf.Reset()
 	w = NewWriter(&buf)
 	_ = w.WriteManifest(data)
 	_ = w.WriteAttachment(attachment, bytes.NewReader(body))
+	_ = w.WriteAttachment(historical, bytes.NewReader(historicalBody))
 	_ = w.Close()
 	if _, err := open(buf.Bytes(), DefaultLimits); !errors.Is(err, ErrInvalidArchive) {
 		t.Fatalf("1.4 attachment archive: %v", err)

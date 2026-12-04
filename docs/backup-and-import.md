@@ -147,6 +147,13 @@ A `.sbz` file is a ZIP containing:
 
 Archive formats 1.3 and 1.4 remain accepted. Drawing and Notes-ink data require 1.4 or newer; project attachments require 1.5.
 
+Migration 102 does not change the 1.5 manifest or attachment entry layout, so the archive version remains
+1.5. It expands stored attachment-extension metadata from 32 bytes to 255 bytes. Archives containing an
+extension longer than 32 bytes require a migration-102-aware build; older implementations may reject
+them during archive validation or database insertion and may be unable to export a newer database that
+already contains such a row. Use the current or a newer compatible build for those archives and take a
+coordinated database plus blob-root backup before any unsupported application downgrade.
+
 Only images embedded by an exported story (active or archived) are included; unsaved image drafts are not. In contrast, **every** project attachment is exported, including unreferenced attachments. Files are checked before streaming, and exact byte count/SHA-256 is checked while writing, so missing or changed data cannot produce a valid complete archive. In the rare case that a story changes during export, the export fails and can simply be repeated.
 
 Importing a `.sbz` (Settings → Backup accepts `.json` and `.sbz`):
@@ -155,13 +162,13 @@ Importing a `.sbz` (Settings → Backup accepts `.json` and `.sbz`):
 - The archive is uploaded twice: once for the preview and once for the import.
 - Imported images always get **new ids**. Note text is rewritten only where an image is embedded. Prose, code and ordinary links that mention an image URL are left unchanged, so such links keep the old id and will not resolve after **Create copy** or **Replace**.
 - **Merge** reuses an existing image of the target project when the bytes are identical, so merging a project's own backup does not duplicate images.
-- Image bytes are re-validated and must match the manifest checksums. Attachments are restored as opaque exact bytes after archive structure, metadata, size and checksum validation; restore does not depend on the active upload type allowlist. A failed import leaves existing projects and uploaded files unchanged.
+- Image bytes are re-validated and must match the manifest checksums. Attachments are restored as opaque exact bytes after archive structure, metadata, size and checksum validation; restore does not depend on the active interactive admission policy. A failed import leaves existing projects and uploaded files unchanged.
 - Imported attachments always get **new ids**. Only canonical relative ordinary Markdown links such as `[file](/attachments/{id})` are remapped. Code, prose, images and absolute copied URLs are unchanged. Historical uploader public-ID/name snapshots are preserved without trusting cross-instance numeric user ids.
 - Every image a story embeds must be restored. If any cannot be, the preview and the import fail before anything is written, including in **Replace**. This happens for some hand-edited archives, for a note over 1 MiB that embeds an image, and for a reference-style image whose definition is also used by an ordinary link (for example `![Shot][a]` and `[Open][a]` sharing `[a]: /api/assets/…`), because rewriting it would retarget the link. Give the link its own definition and export again.
 - One archive per user is processed at a time, two across the server, and each user may send 10 archive previews or imports per 10 minutes. Busy requests are refused before the upload is stored; retry shortly.
 - Shared image/attachment storage budgets and attachment counts are rechecked in authoritative write transactions. **Replace** receives credit only for the exact projects removed by its successful final swap; copy/merge never receive replacement credit.
 - Archive limits are configuration-aware, streaming and finite: 64 MiB manifest, 500,000 entries, a 64 MiB ZIP central directory, 10 MiB per image, 100 MiB per restored attachment, and a 10 GiB logical project payload ceiling. Entry counts and central-directory bounds are checked in a bounded pass before Go's ZIP reader allocates entry metadata. Logical imports accept the canonical single-disk classic/ZIP64 layout emitted by Scrumboy: contradictory offsets, sizes, counts, disk fields, ZIP64 placement or trailing epilogues are rejected before metadata allocation. Go's ZIP reader remains authoritative for entries and CRCs. This ceiling is not a storage quota. The exact byte, metadata-memory qualification and temporary-disk calculations are in [project-attachments.md](project-attachments.md#capacity-calculation). There is no compression-ratio rule.
-- Backup import is an authorized administrative trust boundary: structural checks and SHA-256 establish archive integrity, not that a trusted instance previously admitted the file. An importer can introduce arbitrary attachment bytes independent of the interactive allowlist; restored files remain project-isolated and forced-download-only.
+- Backup import is an authorized administrative trust boundary: structural checks and SHA-256 establish archive integrity, not that a trusted instance previously admitted the file. An importer can introduce arbitrary attachment bytes independent of the interactive admission policy; restored files remain project-isolated and forced-download-only.
 - Oversized aggregate exports fail explicitly. Use project-scoped exports or the supported full-instance disaster-recovery procedure; exports never truncate or omit data.
 - A plain JSON file labeled with an archive-only version, or a 1.1/1.2 JSON file listing archive assets, is rejected: import the `.sbz` instead.
 

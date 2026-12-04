@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "La pièce jointe est trop volumineuse.",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "Ce type de pièce jointe n’est pas disponible actuellement.",
+  "errors.VALIDATION_ERROR.empty_attachment": "Les pièces jointes vides ne sont pas prises en charge.",
+  "errors.VALIDATION_ERROR.invalid_attachment": "La pièce jointe n’est pas valide.",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "Ce type de pièce jointe n’est pas pris en charge.",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "Pièces jointes",
   "todo.attachments.projectTitle": "Pièces jointes du projet",
   "todo.attachments.sharedHint": "Partagées par toutes les stories de ce projet. Les modifications de fichiers prennent effet immédiatement et ne sont pas annulées par l’annulation de la story ; les liens insérés sont enregistrés ou annulés avec les Notes.",
+  "todo.attachments.formatsRestricted": "Formats pris en charge : {formats}.",
+  "todo.attachments.formatsUnrestricted": "Tous les types de fichiers sont acceptés. Le contenu n’est pas analysé pour détecter les logiciels malveillants.",
   "todo.attachments.upload": "Téléverser",
   "todo.attachments.loading": "Chargement des pièces jointes du projet…",
   "todo.attachments.empty": "Aucune pièce jointe de projet pour le moment.",

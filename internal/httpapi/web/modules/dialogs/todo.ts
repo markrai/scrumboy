@@ -69,7 +69,7 @@ import {
   mergeTodoTagSuggestions,
 } from './todo-tag-suggestions.js';
 import type { Todo } from '../types.js';
-import { configureTodoAttachments, resetTodoAttachments } from './todo-attachments.js';
+import { configureTodoAttachments, refreshTodoAttachmentsLocale, resetTodoAttachments } from './todo-attachments.js';
 
 export {
   getTodoFormPermissions,
@@ -1104,6 +1104,7 @@ export async function openTodoDialog(opts: {
     () => {
       if (openGeneration !== todoDialogOpenGeneration || !todoDialogBaseline || !(todoDialog as HTMLElement | null)?.isConnected) return;
       refreshTodoCreatorSelectorLocale();
+      refreshTodoAttachmentsLocale();
     },
     { signal: todoCreatorLocaleAbort.signal },
   );

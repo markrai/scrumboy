@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "Вложение слишком большое.",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "Этот тип вложения сейчас недоступен.",
+  "errors.VALIDATION_ERROR.empty_attachment": "Пустые вложения не поддерживаются.",
+  "errors.VALIDATION_ERROR.invalid_attachment": "Вложение недействительно.",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "Этот тип вложения не поддерживается.",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "Вложения",
   "todo.attachments.projectTitle": "Вложения проекта",
   "todo.attachments.sharedHint": "Доступны во всех историях этого проекта. Изменения файлов применяются сразу и не отменяются при отмене истории; вставленные ссылки сохраняются или отменяются вместе с Заметками.",
+  "todo.attachments.formatsRestricted": "Поддерживаемые форматы: {formats}.",
+  "todo.attachments.formatsUnrestricted": "Принимаются все типы файлов. Содержимое не проверяется на наличие вредоносных программ.",
   "todo.attachments.upload": "Загрузить",
   "todo.attachments.loading": "Загрузка вложений проекта…",
   "todo.attachments.empty": "В проекте пока нет вложений.",

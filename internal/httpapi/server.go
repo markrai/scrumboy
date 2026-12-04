@@ -35,6 +35,7 @@ import (
 	workflowapp "scrumboy/internal/application/workflow"
 	"scrumboy/internal/assets/blobstore"
 	attachmentblob "scrumboy/internal/attachments/blobstore"
+	attachmentvalidation "scrumboy/internal/attachments/validation"
 	"scrumboy/internal/backuparchive"
 	"scrumboy/internal/config"
 	"scrumboy/internal/eventbus"
@@ -138,6 +139,7 @@ type Options struct {
 	// in Full mode when the dedicated blob store and pending registry are configured.
 	AttachmentsEnabled             bool
 	AttachmentMaxBytes             int64
+	AttachmentAllowAllTypes        bool
 	AttachmentUploadRateLimit      *ratelimit.Limiter
 	AttachmentDownloadRateLimit    *ratelimit.Limiter
 	AttachmentUploadSlots          int
@@ -345,6 +347,7 @@ type Server struct {
 	attachmentBlobs         *attachmentblob.Store
 	attachmentPending       *attachmentblob.Pending
 	attachmentsEnabled      bool
+	attachmentAllowAllTypes bool
 	attachmentService       *attachmentapp.Service
 	attachmentUploadLimit   *ratelimit.Limiter
 	attachmentDownloadLimit *ratelimit.Limiter
@@ -925,6 +928,7 @@ func NewServer(st storeAPI, opts Options) *Server {
 		attachmentPending: opts.AttachmentPending,
 	}
 	server.drawingEnabled = opts.DrawingEnabled && server.inlineImagesEnabled
+	attachmentsConfigured := opts.AttachmentsEnabled && mode == "full" && opts.AttachmentBlobs != nil && opts.AttachmentPending != nil
 	if opts.AssetBlobs != nil && opts.AssetPending != nil {
 		server.assetService = assetapp.NewService(assetapp.ServiceOptions{
 			Store:     st,
@@ -943,16 +947,17 @@ func NewServer(st storeAPI, opts Options) *Server {
 			server.assetPublicLimit = ratelimit.New(600, time.Minute)
 		}
 	}
-	if opts.AttachmentsEnabled && mode == "full" && opts.AttachmentBlobs != nil && opts.AttachmentPending != nil {
+	if attachmentsConfigured {
 		service, err := attachmentapp.New(attachmentapp.Options{
 			Store: st, Blobs: opts.AttachmentBlobs, Pending: opts.AttachmentPending,
-			MaxBytes: opts.AttachmentMaxBytes,
+			Policy: attachmentvalidation.SelectPolicy(opts.AttachmentAllowAllTypes), MaxBytes: opts.AttachmentMaxBytes,
 		})
 		if err != nil {
 			logger.Printf("attachments: disabled: %v", err)
 		} else {
 			server.attachmentService = service
 			server.attachmentsEnabled = true
+			server.attachmentAllowAllTypes = opts.AttachmentAllowAllTypes
 			server.attachmentUploadLimit = opts.AttachmentUploadRateLimit
 			if server.attachmentUploadLimit == nil {
 				server.attachmentUploadLimit = ratelimit.New(30, 10*time.Minute)

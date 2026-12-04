@@ -41,16 +41,34 @@ service identities, nonmembers, anonymous users, and system Owners/Admins withou
 Rename and delete require project Maintainer membership. Uploader attribution grants no permission.
 Temporary, anonymous, import-staging, and archived-story mutation paths fail closed.
 
+## Interactive master switch
+
+`SCRUMBOY_ATTACHMENTS_ENABLED` is enabled by default. In Full Mode, setting it to `0`, `false`, `off`
+or `no` and restarting removes the Attachments controls and the Notes/Attachments tab chrome, prevents
+browser attachment requests, and makes every interactive attachment route unavailable. This includes
+list, upload, rename, delete, API download and stable `/attachments/{uuid}` links. Unset/empty and the
+explicit values `1`, `true`, `on` and `yes` enable the capability. An invalid value disables it and
+emits the established startup warning. `SCRUMBOY_ATTACHMENT_ALLOW_ALL_TYPES` never overrides a disabled
+master switch. Anonymous mode remains ineligible regardless of the switch.
+
+This is an interaction switch, not a retention or disaster-recovery switch. Disabling it does not
+delete or rewrite database rows, blobs, UUIDs, Markdown links, hashes, classifications or audit history.
+Shared quota accounting, project-deletion cleanup, crash cleanup and orphan protection remain active.
+Authorized `.sbz` and full-instance backup/export/import/restore paths continue to preserve attachment
+metadata and exact bytes even when both inline images and interactive attachments are disabled. Current
+interactive admission policy is not applied to archive restoration. Re-enabling the switch and restarting
+restores list, download and management access to retained files under their existing authorization rules.
+Inline images, drawings, Notes, the Wall and their feature switches remain independent.
+
 ## Admission policy versus mandatory controls
 
-The initial allowlist is implemented behind a format-admission interface. Filename safety,
-authorization, size/concurrency limits, shared quotas, UUID generation, exact-byte hashing, exclusive
-blob creation, audit, retention, and cleanup are outside that interface. The database and blob store
-do not encode the allowlist. This supports a later, opt-in opaque-file policy without making files
-accepted under that policy unreadable or unmanageable if the operator disables it again. The future
-`SCRUMBOY_ATTACHMENT_ALLOW_ALL_TYPES` option is not implemented in the current phases.
+The format-admission interface has two startup-selected policies. Restricted admission is the default.
+While the interactive master switch is enabled, setting `SCRUMBOY_ATTACHMENT_ALLOW_ALL_TYPES=true` opts
+the instance into unrestricted admission;
+unset, empty, explicit false values, and invalid values select restricted admission. Invalid values
+also produce a startup warning. Changing the setting requires a restart.
 
-Current validators accept:
+The restricted policy accepts:
 
 - PNG, JPEG, and GIF after the existing bounded image decoder validates their bytes. Its sanitized
   output is deliberately discarded; the original attachment bytes and their SHA-256 are retained.
@@ -59,23 +77,49 @@ Current validators accept:
 - A conservative DOCX/XLSX/PPTX OOXML subset: canonical bounded ZIP entries, bounded expansion,
   well-formed XML without DTD/entities, matching package type and required main part, no encryption,
   macros, ActiveX, embedded objects/executables, custom UI, executable/script parts, or external
-  relationships. General ZIP files are never admitted as OOXML.
+  relationships.
+- PDF and ordinary ZIP files through bounded signature identification only. PDF active content is not
+  inspected. Ordinary attachment ZIP identification is independent from the stricter canonical ZIP
+  admission used for `.sbz` backup imports.
 
-PDF is currently deferred and fails closed. The candidate `pdfcpu` release is Apache-2.0 and exposes
-context/resource-limit APIs, but Phase 1 did not establish an enforceable process boundary for every
-uncooperative parser path or a sufficiently narrow active-content inspection contract. A timeout by
-itself is not treated as proof of CPU interruption. PDF can be enabled later after that qualification,
-without changing the persistence model.
+The unrestricted policy accepts arbitrary non-empty regular files as opaque bytes, including scripts,
+HTML, SVG, executable formats, unknown extensions, extensionless names, and files that would fail the
+restricted parsers. It reads at most the standard MIME-sniff prefix for informational metadata and does
+not invoke the restricted content validators. Mixed-case and multiple-dot names retain their safe
+canonical filename while recording the lowercased final extension. Migration 102 expands extension
+metadata to the same 255-byte bound as the safe filename so long extensions are preserved rather than
+truncated.
 
-Structural validation and extension filtering do not prove that a document is malware-free. No AV/CDR
-service is used and no document is sent to a third party. Downloadable attachments may retain embedded
-metadata and active document semantics that sanitized inline images do not. Serving always uses
-`application/octet-stream` and `Content-Disposition: attachment`; files are never rendered inline.
+Migration 102 is forward-only operationally. It preserves every existing attachment row while replacing
+the migration 101 extension constraint of 32 bytes with the filename-wide 255-byte bound. The `.sbz`
+manifest shape does not change, so archive format 1.5 remains correct and no format bump is required.
+However, an archive containing an extension longer than 32 bytes is not guaranteed to import on a build
+that predates migration 102: its application validator or migration 101 database constraint may reject
+the metadata. Such an older build can also fail to export a migrated database after a long-extension row
+exists. Downgrading an application binary against a newer database is unsupported; take a coordinated
+database and blob-root backup before any rollback and use the current or a newer compatible build to
+export or restore long-extension attachments.
+
+Filename safety, authorization, size/concurrency limits, shared quotas, UUID generation, exact-byte
+hashing, exclusive blob creation, audit, retention, and cleanup are outside both policies. The database
+and blob store do not encode the restricted allowlist. Files accepted in unrestricted mode remain
+listable, downloadable, renameable within their original extension identity, linkable, deletable, and
+backup-compatible after the operator returns to restricted mode.
+
+Neither policy proves that a file is malware-free. Scrumboy performs no antivirus or content
+disarm-and-reconstruction scan, and no document is sent to a third party. Downloadable attachments may
+retain embedded metadata and active document semantics that sanitized inline images do not. Serving
+always uses `application/octet-stream` and `Content-Disposition: attachment`; files are never rendered
+inline within Scrumboy's origin.
 
 ## Authenticated transport and UI
 
-- `GET /api/board/{slug}/attachments` returns bounded newest-first cursor pages. `POST` to the same
-  route accepts exactly one multipart `file` and requires a saved, active eligible story through the
+- `GET /api/board/{slug}/attachments` returns bounded newest-first cursor pages plus the effective
+  `admissionPolicy` and backend-owned `supportedExtensions` capability. The browser derives its file
+  picker and format guidance from those values; absent or malformed capability metadata hides that
+  guidance and never assumes unrestricted admission, preserving cached-client compatibility with older
+  servers. Backend admission remains authoritative. `POST` to the
+  same route accepts exactly one multipart `file` and requires a saved, active eligible story through the
   `todo` query parameter. Upload parsing uses raw multipart parts: any `Content-Transfer-Encoding`
   header is rejected so the staged bytes are exactly the transmitted file-part bytes. The request
   must end at the first closing delimiter (an optional terminal CRLF is allowed); MIME epilogues,
@@ -116,7 +160,7 @@ drawing-free exports remain JSON 1.2. Any export containing an attachment is `.s
 attachment is included even when no story links it.
 
 Logical imports stream each attachment into the attachment blob root, verify its exact size and
-SHA-256, and mint a fresh UUID. They do not run the current upload admission allowlist. An authorized
+SHA-256, and mint a fresh UUID. They do not run the current interactive admission policy. An authorized
 backup importer can therefore introduce arbitrary opaque bytes even if no trusted Scrumboy instance
 previously accepted them; archive metadata and checksums prove integrity, not provenance or safety.
 Those files still receive the same project isolation, safe filename rules, resource ceilings and
@@ -127,6 +171,14 @@ authoritative swap transaction and removes them only after commit. Failed stagin
 immediately where ownership can be proven; database uncertainty fails closed and leaves blobs for the
 24-hour orphan sweep. The shared pending registries and `.removal-hold` files protect active staging
 and operator backups.
+
+Archive compatibility validates the stored filename and extension classification independently. New
+interactive uploads must record the filename's exact lowercased final extension, and later renames must
+preserve that identity with JPG/JPEG equivalence. Early 1.5 archives and restored rows could contain a
+different but individually safe historical classification, including a classification on an
+extensionless filename. Those records remain exportable and restorable; relaxing that historical
+relationship does not relax filename safety, metadata bounds, checksum verification, archive entry
+matching, authorization, quotas or forced-download handling.
 
 Only ordinary Markdown links whose decoded destination is exactly `/attachments/{canonical-uuid}`
 are remapped. The Markdown-aware pass preserves code, prose, images, raw HTML and absolute URLs.
@@ -206,6 +258,27 @@ require roughly 2 GiB of temporary disk when both default-budget workloads run. 
 must record these modeled-host results rather than judging success from TITAN's available RAM. Any
 archive-ceiling change requires the resulting measurements; the current ceilings are not changed
 merely to fit a qualification host.
+
+TITAN release qualification on 2026-12-03 passed all three workloads with two concurrent slots,
+`TargetHostMemoryMiB=4096`, and `ReservedMemoryMiB=2048`. The conservative peak combined working sets
+were 549.45 MiB for Metadata, 620.97 MiB for Aggregate, and 52.75 MiB for DefaultBudget. All six worker
+processes exited successfully, and every measured peak remained below the modeled 2,048 MiB process
+budget.
+
+The historical A–E runtime and disabled-master-switch footprint method and Windows results are recorded
+in [attachment-footprint-qualification.md](attachment-footprint-qualification.md). Those measurements
+do not replace the archive resource workloads above; TITAN was not repeated because this phase did not
+change archive ceilings, archive structure or archive validation assumptions.
+
+Real-browser acceptance on 2026-12-03 used installed Google Chrome 158.0.8127.89 and the isolated
+`attachment-admission.playwright.ts` harness. All nine cases passed: restricted and unrestricted
+admission, native picker constraints and localized guidance, forced exact-byte protected downloads,
+service-worker bypass, restricted restart persistence, `.sbz` copy restoration and link remapping,
+missing/malformed capability behavior, cached-PWA master-switch disable/re-enable, and password-login
+download continuation. The harness used clean child environments and disposable database/blob roots.
+The 3,479-test Vitest run is separate simulated-DOM/module evidence and is not described as real-browser
+coverage. Focused Go regressions separately cover OIDC attachment return preservation and password/2FA
+completion paths.
 
 Manifest generation is staged to a bounded temporary file and serialized one project at a time, so
 aggregate export does not allocate a second complete manifest. Before materialization, export also

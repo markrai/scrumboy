@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	MaxAttachmentsPerProject   = 1000
-	MaxAttachmentsPerInstance  = 100000
-	maxAttachmentFilenameBytes = 255
+	MaxAttachmentsPerProject    = 1000
+	MaxAttachmentsPerInstance   = 100000
+	maxAttachmentFilenameBytes  = 255
+	maxAttachmentExtensionBytes = maxAttachmentFilenameBytes
 )
 
 var ErrAttachmentCountLimit = errors.New("attachment count limit exceeded")
@@ -103,7 +104,7 @@ func isBidiFormatting(r rune) bool {
 }
 
 func validAttachmentExtension(ext string) bool {
-	if !utf8.ValidString(ext) || len(ext) > 32 || ext != norm.NFC.String(ext) || ext != strings.ToLower(ext) {
+	if !utf8.ValidString(ext) || len(ext) > maxAttachmentExtensionBytes || ext != norm.NFC.String(ext) || ext != strings.ToLower(ext) {
 		return false
 	}
 	for _, r := range ext {
@@ -112,6 +113,10 @@ func validAttachmentExtension(ext string) bool {
 		}
 	}
 	return true
+}
+
+func attachmentFilenameExtension(name string) string {
+	return norm.NFC.String(strings.ToLower(strings.TrimPrefix(filepath.Ext(name), ".")))
 }
 
 func equivalentAttachmentExtensions(a, b string) bool {
@@ -135,7 +140,7 @@ func validateAttachmentMetadata(in CreateProjectAttachmentInput) (string, error)
 		!validAttachmentExtension(in.FileExtension) {
 		return "", fmt.Errorf("%w: invalid attachment classification", ErrValidation)
 	}
-	if strings.ToLower(strings.TrimPrefix(filepath.Ext(name), ".")) != in.FileExtension {
+	if attachmentFilenameExtension(name) != in.FileExtension {
 		return "", fmt.Errorf("%w: attachment filename extension does not match classification", ErrValidation)
 	}
 	return name, nil
@@ -513,7 +518,7 @@ WHERE id = (SELECT project_id FROM project_attachments WHERE uuid = ?)`, uuid)
 	if err != nil {
 		return ProjectAttachment{}, err
 	}
-	if ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), ".")); !equivalentAttachmentExtensions(ext, a.FileExtension) {
+	if ext := attachmentFilenameExtension(name); !equivalentAttachmentExtensions(ext, a.FileExtension) {
 		return ProjectAttachment{}, fmt.Errorf("%w: attachment extension cannot change", ErrValidation)
 	}
 	now := nowUnixMs()

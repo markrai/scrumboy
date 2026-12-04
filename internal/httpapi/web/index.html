@@ -169,8 +169,9 @@
             <div>
               <div class="field__label" data-i18n-text="todo.attachments.projectTitle">Project attachments</div>
               <div class="field__hint" id="todoAttachmentsHint" data-i18n-text="todo.attachments.sharedHint">Shared by every story in this project. File changes happen immediately and are not undone by Story Cancel; inserted links are saved or canceled with Notes.</div>
+              <div class="field__hint" id="todoAttachmentsFormats" hidden></div>
             </div>
-            <button class="btn todo-attachments__upload" id="todoAttachmentUploadButton" type="button" aria-describedby="todoAttachmentsHint" data-i18n-text="todo.attachments.upload">Upload</button>
+            <button class="btn todo-attachments__upload" id="todoAttachmentUploadButton" type="button" aria-describedby="todoAttachmentsHint todoAttachmentsFormats" data-i18n-text="todo.attachments.upload">Upload</button>
             <input id="todoAttachmentUpload" type="file" multiple hidden />
           </div>
           <div class="todo-attachments__status" id="todoAttachmentsStatus" role="status" aria-live="polite"></div>

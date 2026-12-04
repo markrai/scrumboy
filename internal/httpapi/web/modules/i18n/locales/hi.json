@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "अटैचमेंट बहुत बड़ा है।",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "यह अटैचमेंट प्रकार फ़िलहाल उपलब्ध नहीं है।",
+  "errors.VALIDATION_ERROR.empty_attachment": "खाली अटैचमेंट समर्थित नहीं हैं।",
+  "errors.VALIDATION_ERROR.invalid_attachment": "अटैचमेंट अमान्य है।",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "यह अटैचमेंट प्रकार समर्थित नहीं है।",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "अटैचमेंट",
   "todo.attachments.projectTitle": "प्रोजेक्ट अटैचमेंट",
   "todo.attachments.sharedHint": "इस प्रोजेक्ट की हर स्टोरी में साझा किए जाते हैं। फ़ाइल में बदलाव तुरंत लागू होते हैं और स्टोरी रद्द करने पर वापस नहीं होते; डाले गए लिंक नोट्स के साथ सहेजे या रद्द किए जाते हैं।",
+  "todo.attachments.formatsRestricted": "समर्थित फ़ॉर्मैट: {formats}।",
+  "todo.attachments.formatsUnrestricted": "सभी फ़ाइल प्रकार स्वीकार किए जाते हैं। मैलवेयर के लिए सामग्री स्कैन नहीं की जाती।",
   "todo.attachments.upload": "अपलोड करें",
   "todo.attachments.loading": "प्रोजेक्ट अटैचमेंट लोड हो रहे हैं…",
   "todo.attachments.empty": "अभी कोई प्रोजेक्ट अटैचमेंट नहीं है।",

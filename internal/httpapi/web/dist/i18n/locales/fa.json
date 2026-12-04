@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "پیوست بیش از حد بزرگ است.",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "این نوع پیوست در حال حاضر در دسترس نیست.",
+  "errors.VALIDATION_ERROR.empty_attachment": "پیوست‌های خالی پشتیبانی نمی‌شوند.",
+  "errors.VALIDATION_ERROR.invalid_attachment": "پیوست نامعتبر است.",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "این نوع پیوست پشتیبانی نمی‌شود.",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "پیوست‌ها",
   "todo.attachments.projectTitle": "پیوست‌های پروژه",
   "todo.attachments.sharedHint": "این فایل‌ها میان همهٔ داستان‌های این پروژه مشترک‌اند. تغییرات فایل فوراً اعمال می‌شود و با انصراف از داستان برگردانده نمی‌شود؛ پیوندهای درج‌شده همراه با یادداشت‌ها ذخیره یا لغو می‌شوند.",
+  "todo.attachments.formatsRestricted": "قالب‌های پشتیبانی‌شده: {formats}.",
+  "todo.attachments.formatsUnrestricted": "همهٔ انواع فایل پذیرفته می‌شوند. محتوا برای بدافزار اسکن نمی‌شود.",
   "todo.attachments.upload": "بارگذاری",
   "todo.attachments.loading": "در حال بارگیری پیوست‌های پروژه…",
   "todo.attachments.empty": "هنوز پیوستی برای پروژه وجود ندارد.",

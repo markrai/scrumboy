@@ -16,7 +16,6 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -75,7 +74,7 @@ func (InitialPolicy) Validate(ctx context.Context, path, filename string, maxByt
 	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxBytes {
 		return Result{}, fmt.Errorf("%w: invalid file size", ErrInvalid)
 	}
-	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
+	ext := filenameExtension(filename)
 	switch ext {
 	case "png", "jpg", "jpeg", "gif":
 		return validateImage(ctx, path, ext, maxBytes)

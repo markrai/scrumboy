@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "ไฟล์แนบมีขนาดใหญ่เกินไป",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "ไฟล์แนบประเภทนี้ยังไม่พร้อมใช้งานในขณะนี้",
+  "errors.VALIDATION_ERROR.empty_attachment": "ไม่รองรับไฟล์แนบที่ว่างเปล่า",
+  "errors.VALIDATION_ERROR.invalid_attachment": "ไฟล์แนบไม่ถูกต้อง",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "ไม่รองรับไฟล์แนบประเภทนี้",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "ไฟล์แนบ",
   "todo.attachments.projectTitle": "ไฟล์แนบของโปรเจกต์",
   "todo.attachments.sharedHint": "ใช้ร่วมกันในทุกสตอรี่ของโปรเจกต์นี้ การเปลี่ยนแปลงไฟล์มีผลทันทีและจะไม่ถูกยกเลิกเมื่อยกเลิกสตอรี่ ส่วนลิงก์ที่แทรกจะถูกบันทึกหรือยกเลิกพร้อมกับบันทึก",
+  "todo.attachments.formatsRestricted": "รูปแบบที่รองรับ: {formats}",
+  "todo.attachments.formatsUnrestricted": "ยอมรับไฟล์ทุกประเภท เนื้อหาจะไม่ถูกสแกนหามัลแวร์",
   "todo.attachments.upload": "อัปโหลด",
   "todo.attachments.loading": "กำลังโหลดไฟล์แนบของโปรเจกต์…",
   "todo.attachments.empty": "ยังไม่มีไฟล์แนบของโปรเจกต์",

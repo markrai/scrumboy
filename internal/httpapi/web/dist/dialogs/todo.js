@@ -25,7 +25,7 @@ import { computeTodoDialogPermissions, setTodoFormPermissions, } from './todo-pe
 import { configureTodoCreatorSelector, getPendingTodoCreatorId, refreshTodoCreatorSelectorLocale, resetTodoCreatorSelector, } from './todo-creator-selector.js';
 import { getTagsFromChips, renderTagsChips, resetTodoTagAutocompleteBindings, setupTagAutocomplete, } from './todo-tags.js';
 import { defaultTodoTagSuggestions, loadAllProjectTagSuggestions, mergeTodoTagSuggestions, } from './todo-tag-suggestions.js';
-import { configureTodoAttachments, resetTodoAttachments } from './todo-attachments.js';
+import { configureTodoAttachments, refreshTodoAttachmentsLocale, resetTodoAttachments } from './todo-attachments.js';
 export { getTodoFormPermissions, } from './todo-permissions.js';
 export { getPendingTodoCreatorId } from './todo-creator-selector.js';
 export { getTagsFromChips, normalizeTagName, removeTag, renderTagAutocomplete, renderTagsChips, setupTagAutocomplete, } from './todo-tags.js';
@@ -990,6 +990,7 @@ export async function openTodoDialog(opts) {
         if (openGeneration !== todoDialogOpenGeneration || !todoDialogBaseline || !todoDialog?.isConnected)
             return;
         refreshTodoCreatorSelectorLocale();
+        refreshTodoAttachmentsLocale();
     }, { signal: todoCreatorLocaleAbort.signal });
     const overdueIndicator = document.getElementById("todoDialogOverdue");
     const syncOverdueIndicator = () => {

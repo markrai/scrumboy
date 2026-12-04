@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "منسلکہ بہت بڑا ہے۔",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "اس قسم کا منسلکہ فی الحال دستیاب نہیں ہے۔",
+  "errors.VALIDATION_ERROR.empty_attachment": "خالی منسلکات معاونت یافتہ نہیں ہیں۔",
+  "errors.VALIDATION_ERROR.invalid_attachment": "منسلکہ درست نہیں ہے۔",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "اس قسم کا منسلکہ معاونت یافتہ نہیں ہے۔",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "منسلک فائلیں",
   "todo.attachments.projectTitle": "پروجیکٹ کی منسلک فائلیں",
   "todo.attachments.sharedHint": "اس پروجیکٹ کی ہر اسٹوری میں مشترک ہیں۔ فائل کی تبدیلیاں فوراً لاگو ہوتی ہیں اور اسٹوری منسوخ کرنے سے واپس نہیں ہوتیں؛ داخل کردہ لنکس نوٹس کے ساتھ محفوظ یا منسوخ ہوتے ہیں۔",
+  "todo.attachments.formatsRestricted": "معاون فارمیٹس: {formats}۔",
+  "todo.attachments.formatsUnrestricted": "تمام فائل اقسام قبول کی جاتی ہیں۔ مواد کو میل ویئر کے لیے اسکین نہیں کیا جاتا۔",
   "todo.attachments.upload": "اپ لوڈ",
   "todo.attachments.loading": "پروجیکٹ کی منسلک فائلیں لوڈ ہو رہی ہیں…",
   "todo.attachments.empty": "ابھی پروجیکٹ کی کوئی منسلک فائل نہیں ہے۔",

@@ -286,7 +286,7 @@ func TestJSONImportRejectsArchiveVersions(t *testing.T) {
 	}
 	asset := `{"id":"11111111-1111-4111-8111-111111111111","mimeType":"image/png","sizeBytes":1,"width":1,"height":1,"sha256":"` + strings.Repeat("a", 64) + `"}`
 	v12 := `{"importMode":"merge","data":{"version":"1.2","exportedAt":"2026-01-01T00:00:00Z","mode":"full","scope":"full","projects":[{"slug":"x","name":"X","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","expiresAt":null,"priorityTiers":[],"todos":[],"tags":[],"assets":[` + asset + `]}]}}`
-	if code, body := post(v12); code != http.StatusBadRequest || !strings.Contains(body, "image assets") {
+	if code, body := post(v12); code != http.StatusBadRequest || !strings.Contains(body, "uploaded files") {
 		t.Fatalf("1.2 JSON with assets: %d %s", code, body)
 	}
 }

@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "[!! The attachment is too large. !!]",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "[!! This attachment type is not currently available. !!]",
+  "errors.VALIDATION_ERROR.empty_attachment": "[!! Empty attachments are not supported. !!]",
+  "errors.VALIDATION_ERROR.invalid_attachment": "[!! The attachment is invalid. !!]",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "[!! This attachment type is not supported. !!]",
   "todo.externalResources.title": "[!! External references !!]",
   "todo.externalResources.remove": "[!! Remove external reference !!]",
   "todo.externalResources.empty": "[!! No external references linked. !!]",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "[!! Àţţàçħmëñţş !!]",
   "todo.attachments.projectTitle": "[!! Þŕôĵëçţ àţţàçħmëñţş !!]",
   "todo.attachments.sharedHint": "[!! Şħàŕëď bý ëṽëŕý şţôŕý ïñ ţħïş þŕôĵëçţ. Fïľë çħàñğëş ħàþþëñ ïmmëďïàţëľý àñď àŕë ñôţ ûñďôñë bý Şţôŕý Çàñçëľ; ïñşëŕţëď ľïñķş àŕë şàṽëď ôŕ çàñçëľëď ŵïţħ Ñôţëş. !!]",
+  "todo.attachments.formatsRestricted": "[!! Şûþþôŕţëď ƒôŕmàţş: {formats}. !!]",
+  "todo.attachments.formatsUnrestricted": "[!! Àľľ ƒïľë ţýþëş àŕë àççëþţëď. Çôñţëñţ ïş ñôţ şçàññëď ƒôŕ màľŵàŕë. !!]",
   "todo.attachments.upload": "[!! Ûþľôàď !!]",
   "todo.attachments.loading": "[!! Ŀôàďïñğ þŕôĵëçţ àţţàçħmëñţş… !!]",
   "todo.attachments.empty": "[!! Ñô þŕôĵëçţ àţţàçħmëñţş ýëţ. !!]",

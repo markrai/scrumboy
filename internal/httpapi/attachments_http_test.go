@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -60,6 +61,170 @@ func TestAttachmentCapabilityDefaultsDisabled(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("download status = %d", resp.StatusCode)
 	}
+}
+
+func TestAttachmentAndInlineImageServiceInitialization(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		inline      bool
+		attachments bool
+		allowAll    bool
+	}{
+		{name: "both disabled", allowAll: true},
+		{name: "inline images only", inline: true},
+		{name: "attachments only", attachments: true},
+		{name: "both enabled", inline: true, attachments: true, allowAll: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAssetHTTPFixture(t, assetFixtureOptions{configure: func(opts *Options) {
+				opts.InlineImagesEnabled = tc.inline
+				opts.AttachmentsEnabled = tc.attachments
+				opts.AttachmentAllowAllTypes = tc.allowAll
+			}})
+			if f.srv.inlineImagesEnabled != tc.inline || f.srv.attachmentsEnabled != tc.attachments ||
+				f.srv.assetService == nil || f.srv.backupImports == nil {
+				t.Fatalf("capabilities: inline=%v attachments=%v assets=%v backups=%v", f.srv.inlineImagesEnabled, f.srv.attachmentsEnabled, f.srv.assetService != nil, f.srv.backupImports != nil)
+			}
+			if tc.attachments {
+				if f.srv.attachmentService == nil || f.srv.attachmentUploadLimit == nil || f.srv.attachmentDownloadLimit == nil ||
+					f.srv.attachmentUploadSlots == nil || f.srv.attachmentDownloadSlots == nil || f.srv.attachmentAllowAllTypes != tc.allowAll {
+					t.Fatalf("interactive attachment services were not fully initialized")
+				}
+			} else if f.srv.attachmentService != nil || f.srv.attachmentUploadLimit != nil || f.srv.attachmentDownloadLimit != nil ||
+				f.srv.attachmentUploadSlots != nil || f.srv.attachmentDownloadSlots != nil || f.srv.attachmentAllowAllTypes {
+				t.Fatalf("disabled attachments initialized interactive services")
+			}
+		})
+	}
+	t.Run("anonymous mode remains ineligible", func(t *testing.T) {
+		f := newAssetHTTPFixture(t, assetFixtureOptions{configure: func(opts *Options) {
+			opts.ScrumboyMode = "anonymous"
+			opts.AttachmentsEnabled = true
+			opts.AttachmentAllowAllTypes = true
+		}})
+		if f.srv.attachmentsEnabled || f.srv.attachmentService != nil || f.srv.attachmentUploadLimit != nil ||
+			f.srv.attachmentDownloadLimit != nil || f.srv.attachmentUploadSlots != nil || f.srv.attachmentDownloadSlots != nil ||
+			f.srv.attachmentAllowAllTypes || f.srv.assetService == nil || f.srv.backupImports == nil {
+			t.Fatal("anonymous mode initialized an interactive attachment service or lost recovery services")
+		}
+	})
+}
+
+func TestAttachmentAdmissionCapabilitiesAndPolicies(t *testing.T) {
+	t.Run("restricted", func(t *testing.T) {
+		f := newAssetHTTPFixture(t, assetFixtureOptions{configure: func(opts *Options) { opts.AttachmentsEnabled = true }})
+		todo := f.createTodo(t, "Active", "", nil)
+		resp := attachmentRequest(t, f, http.MethodGet, "maintainer", "/api/board/"+f.project.Slug+"/attachments?todo="+strconv.FormatInt(todo.LocalID, 10), nil, "")
+		var page struct {
+			AdmissionPolicy     string   `json:"admissionPolicy"`
+			SupportedExtensions []string `json:"supportedExtensions"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&page); err != nil {
+			t.Fatal(err)
+		}
+		if page.AdmissionPolicy != "restricted" || strings.Join(page.SupportedExtensions, ",") != "png,jpg,jpeg,gif,txt,md,csv,docx,xlsx,pptx,pdf,zip" {
+			t.Fatalf("capability = %+v", page)
+		}
+		if status, _ := uploadAttachment(t, f, "maintainer", todo.LocalID, "document.pdf", []byte("%PDF-1.7\n%%EOF\n")); status != http.StatusCreated {
+			t.Fatalf("PDF upload = %d", status)
+		}
+		var zipped bytes.Buffer
+		if err := zip.NewWriter(&zipped).Close(); err != nil {
+			t.Fatal(err)
+		}
+		if status, _ := uploadAttachment(t, f, "maintainer", todo.LocalID, "archive.zip", zipped.Bytes()); status != http.StatusCreated {
+			t.Fatalf("ZIP upload = %d", status)
+		}
+		if status, _ := uploadAttachment(t, f, "maintainer", todo.LocalID, "page.html", []byte("<!doctype html>")); status != http.StatusBadRequest {
+			t.Fatalf("HTML upload = %d", status)
+		}
+	})
+
+	t.Run("unrestricted", func(t *testing.T) {
+		f := newAssetHTTPFixture(t, assetFixtureOptions{configure: func(opts *Options) {
+			opts.AttachmentsEnabled = true
+			opts.AttachmentAllowAllTypes = true
+		}})
+		todo := f.createTodo(t, "Active", "", nil)
+		resp := attachmentRequest(t, f, http.MethodGet, "maintainer", "/api/board/"+f.project.Slug+"/attachments?todo="+strconv.FormatInt(todo.LocalID, 10), nil, "")
+		var page struct {
+			AdmissionPolicy     string   `json:"admissionPolicy"`
+			SupportedExtensions []string `json:"supportedExtensions"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&page); err != nil {
+			t.Fatal(err)
+		}
+		if page.AdmissionPolicy != "unrestricted" || len(page.SupportedExtensions) != 0 {
+			t.Fatalf("capability = %+v", page)
+		}
+		longExtension := strings.Repeat("q", 200)
+		for _, tc := range []struct {
+			name string
+			body []byte
+			ext  string
+		}{
+			{name: "page.HTML", body: []byte("<!doctype html><p>inert</p>"), ext: "html"},
+			{name: "image.SVG", body: []byte("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"), ext: "svg"},
+			{name: "script.sh", body: []byte("#!/bin/sh\nexit 0\n"), ext: "sh"},
+			{name: "program.exe", body: []byte{'M', 'Z', 0, 0}, ext: "exe"},
+			{name: "README", body: []byte{0, 1, 2, 255}, ext: ""},
+			{name: "archive.release." + longExtension, body: []byte("opaque"), ext: longExtension},
+		} {
+			status, uploaded := uploadAttachment(t, f, "maintainer", todo.LocalID, tc.name, tc.body)
+			if status != http.StatusCreated || uploaded["fileExtension"] != tc.ext {
+				t.Fatalf("%s upload = %d %+v", tc.name, status, uploaded)
+			}
+			id, _ := uploaded["id"].(string)
+			download := attachmentRequest(t, f, http.MethodGet, "viewer", "/api/attachments/"+id+"/download", nil, "")
+			got, _ := io.ReadAll(download.Body)
+			if download.StatusCode != http.StatusOK || !bytes.Equal(got, tc.body) {
+				t.Fatalf("%s download = %d %x", tc.name, download.StatusCode, got)
+			}
+			if download.Header.Get("Content-Type") != "application/octet-stream" || download.Header.Get("X-Content-Type-Options") != "nosniff" || download.Header.Get("Content-Security-Policy") != "default-src 'none'; sandbox" || !strings.HasPrefix(download.Header.Get("Content-Disposition"), "attachment;") {
+				t.Fatalf("%s download headers = %v", tc.name, download.Header)
+			}
+		}
+		if result := f.upload(t, "maintainer", "", "not-an-image.png", []byte("opaque")); result.status != http.StatusBadRequest {
+			t.Fatalf("inline image validation changed: %d %s", result.status, result.raw)
+		}
+	})
+}
+
+func TestUnrestrictedAttachmentAdmissionRetainsAuthorizationSizeAndQuotaEnforcement(t *testing.T) {
+	t.Run("authorization and size", func(t *testing.T) {
+		f := newAssetHTTPFixture(t, assetFixtureOptions{configure: func(opts *Options) {
+			opts.AttachmentsEnabled = true
+			opts.AttachmentAllowAllTypes = true
+			opts.AttachmentMaxBytes = 3
+		}})
+		todo := f.createTodo(t, "Active", "", nil)
+		if status, _ := uploadAttachment(t, f, "viewer", todo.LocalID, "opaque.bin", []byte{1}); status != http.StatusForbidden {
+			t.Fatalf("viewer upload = %d", status)
+		}
+		if status, _ := uploadAttachment(t, f, "maintainer", todo.LocalID, "opaque.bin", []byte{1, 2, 3, 4}); status != http.StatusRequestEntityTooLarge {
+			t.Fatalf("oversize upload = %d", status)
+		}
+	})
+
+	t.Run("quota", func(t *testing.T) {
+		f := newAssetHTTPFixture(t, assetFixtureOptions{budgets: store.AssetBudgets{ProjectBytes: 3}, configure: func(opts *Options) {
+			opts.AttachmentsEnabled = true
+			opts.AttachmentAllowAllTypes = true
+			opts.AttachmentMaxBytes = 10
+		}})
+		todo := f.createTodo(t, "Active", "", nil)
+		if status, _ := uploadAttachment(t, f, "maintainer", todo.LocalID, "opaque.bin", []byte{1, 2, 3, 4}); status != http.StatusInsufficientStorage {
+			t.Fatalf("over-budget upload = %d", status)
+		}
+		var rows int
+		if err := f.sqlDB.QueryRow(`SELECT COUNT(*) FROM project_attachments`).Scan(&rows); err != nil || rows != 0 {
+			t.Fatalf("rows = %d, %v", rows, err)
+		}
+		blobs := 0
+		if err := f.attachmentBlobs.Walk(context.Background(), func(string, time.Time) error { blobs++; return nil }); err != nil || blobs != 0 {
+			t.Fatalf("blobs = %d, %v", blobs, err)
+		}
+	})
 }
 
 func TestAttachmentHTTPPermissionLifecycleAndOpaqueDownload(t *testing.T) {

@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "Kiambatisho ni kikubwa mno.",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "Aina hii ya kiambatisho haipatikani kwa sasa.",
+  "errors.VALIDATION_ERROR.empty_attachment": "Viambatisho vitupu havitumiki.",
+  "errors.VALIDATION_ERROR.invalid_attachment": "Kiambatisho si halali.",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "Aina hii ya kiambatisho haitumiki.",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "Viambatisho",
   "todo.attachments.projectTitle": "Viambatisho vya mradi",
   "todo.attachments.sharedHint": "Vinashirikiwa na kila kisa katika mradi huu. Mabadiliko ya faili hutumika mara moja na hayabatilishwi kwa kughairi kisa; viungo vilivyoingizwa huhifadhiwa au kughairiwa pamoja na Maelezo.",
+  "todo.attachments.formatsRestricted": "Miundo inayotumika: {formats}.",
+  "todo.attachments.formatsUnrestricted": "Aina zote za faili zinakubaliwa. Maudhui hayachunguzwi kwa programu hasidi.",
   "todo.attachments.upload": "Pakia",
   "todo.attachments.loading": "Inapakia viambatisho vya mradi…",
   "todo.attachments.empty": "Bado hakuna viambatisho vya mradi.",

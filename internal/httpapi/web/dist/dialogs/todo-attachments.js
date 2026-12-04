@@ -16,6 +16,7 @@ let items = [];
 let nextCursor = null;
 let serverCanUpload = false;
 let serverCanManage = false;
+let admissionCapability = null;
 function el(id) {
     return document.getElementById(id);
 }
@@ -45,6 +46,51 @@ function setStatus(message) {
     const status = el('todoAttachmentsStatus');
     if (status)
         status.textContent = message;
+}
+function clearAdmissionCapability() {
+    const input = el('todoAttachmentUpload');
+    const formats = el('todoAttachmentsFormats');
+    input?.removeAttribute('accept');
+    if (formats) {
+        formats.textContent = '';
+        formats.hidden = true;
+    }
+}
+function normalizeAdmissionCapability(page) {
+    if (!Array.isArray(page.supportedExtensions))
+        return null;
+    if (page.admissionPolicy === 'unrestricted') {
+        return page.supportedExtensions.length === 0 ? { admissionPolicy: 'unrestricted', supportedExtensions: [] } : null;
+    }
+    if (page.admissionPolicy !== 'restricted' || page.supportedExtensions.length === 0 || page.supportedExtensions.length > 100)
+        return null;
+    const extensions = [];
+    const seen = new Set();
+    for (const value of page.supportedExtensions) {
+        if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9+_-]{0,31}$/.test(value) || seen.has(value))
+            return null;
+        seen.add(value);
+        extensions.push(value);
+    }
+    return { admissionPolicy: 'restricted', supportedExtensions: extensions };
+}
+function applyAdmissionCapability(capability) {
+    const input = el('todoAttachmentUpload');
+    const formats = el('todoAttachmentsFormats');
+    if (!input || !formats)
+        return;
+    if (capability.admissionPolicy === 'unrestricted') {
+        input.removeAttribute('accept');
+        formats.textContent = t('todo.attachments.formatsUnrestricted');
+    }
+    else {
+        const extensions = capability.supportedExtensions;
+        input.accept = extensions.map((extension) => `.${extension}`).join(',');
+        formats.textContent = t('todo.attachments.formatsRestricted', {
+            formats: extensions.map((extension) => extension.toUpperCase()).join(', '),
+        });
+    }
+    formats.hidden = false;
 }
 function cancelListRequest() {
     listRequestId++;
@@ -184,6 +230,11 @@ async function loadPage(ctx, append, preserveOnError = false) {
         nextCursor = page.nextCursor;
         serverCanUpload = page.canUpload;
         serverCanManage = page.canManage;
+        admissionCapability = normalizeAdmissionCapability(page);
+        if (admissionCapability)
+            applyAdmissionCapability(admissionCapability);
+        else
+            clearAdmissionCapability();
         loaded = true;
         setStatus('');
         render(ctx);
@@ -392,6 +443,7 @@ export function configureTodoAttachments(ctx) {
     nextCursor = null;
     serverCanUpload = false;
     serverCanManage = false;
+    admissionCapability = null;
     const tabs = el('todoContentTabs');
     const list = el('todoAttachmentsList');
     const upload = el('todoAttachmentUpload');
@@ -406,6 +458,7 @@ export function configureTodoAttachments(ctx) {
         uploadButton.hidden = true;
         uploadButton.disabled = true;
     }
+    clearAdmissionCapability();
     setStatus('');
     selectTab('notes');
     if (tabs)
@@ -424,4 +477,11 @@ export function configureTodoAttachments(ctx) {
 }
 export function resetTodoAttachments() {
     configureTodoAttachments(null);
+}
+export function refreshTodoAttachmentsLocale() {
+    if (!active)
+        return;
+    if (admissionCapability)
+        applyAdmissionCapability(admissionCapability);
+    render(active);
 }

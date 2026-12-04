@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -29,6 +31,10 @@ func SelectPolicy(allowAllTypes bool) Policy {
 
 func RestrictedExtensions() []string {
 	return []string{"png", "jpg", "jpeg", "gif", "txt", "md", "csv", "docx", "xlsx", "pptx", "pdf", "zip"}
+}
+
+func filenameExtension(filename string) string {
+	return norm.NFC.String(strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), ".")))
 }
 
 func openAdmissionFile(ctx context.Context, path string, maxBytes int64) (*os.File, int64, error) {
@@ -78,7 +84,7 @@ func (OpaquePolicy) Validate(ctx context.Context, path, filename string, maxByte
 	}
 	return Result{
 		DetectedMediaType: http.DetectContentType(prefix),
-		Extension:         strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), ".")),
+		Extension:         filenameExtension(filename),
 		ValidationProfile: "opaque-v1",
 	}, nil
 }

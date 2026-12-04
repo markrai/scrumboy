@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -109,6 +110,43 @@ func TestBackupExportIncludesUnreferencedProjectAttachments(t *testing.T) {
 	}
 	if !ExportHasAttachments(data) {
 		t.Fatal("attachment export was not marked archive-required")
+	}
+}
+
+func TestBackupExportPreservesHistoricallyAcceptedAttachmentClassification(t *testing.T) {
+	f := newAttachmentFixture(t, AssetBudgets{})
+	now := time.Now().UTC().UnixMilli()
+	historical := []struct {
+		filename  string
+		extension string
+	}{
+		{filename: "legacy-report.txt", extension: "pdf"},
+		{filename: "README", extension: "bin"},
+	}
+	for _, item := range historical {
+		if _, err := f.st.db.Exec(`INSERT INTO project_attachments(
+uuid, project_id, uploader_public_id, uploader_name, filename, detected_media_type,
+file_extension, validation_profile, size_bytes, sha256, created_at, updated_at)
+VALUES (?, ?, '', 'Historical uploader', ?, 'application/octet-stream', ?, 'historical-v1', 1, ?, ?, ?)`,
+			uuid.NewString(), f.project.ID, item.filename, item.extension, strings.Repeat("d", 64), now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := f.st.ExportProject(WithUserID(f.ctx, f.owner.ID), ModeFull, f.project.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Projects) != 1 || len(data.Projects[0].Attachments) != len(historical) {
+		t.Fatalf("attachments = %+v", data.Projects)
+	}
+	got := map[string]string{}
+	for _, attachment := range data.Projects[0].Attachments {
+		got[attachment.Filename] = attachment.FileExtension
+	}
+	for _, item := range historical {
+		if got[item.filename] != item.extension {
+			t.Fatalf("historical metadata %q = %q", item.filename, got[item.filename])
+		}
 	}
 }
 
@@ -392,20 +430,75 @@ func TestCanonicalAttachmentFilename(t *testing.T) {
 	}
 }
 
-func TestAttachmentMetadataKeepsFutureOpaqueExtensionsFeasible(t *testing.T) {
-	name, err := validateAttachmentMetadata(CreateProjectAttachmentInput{
-		UUID: uuid.NewString(), ProjectID: 1, TodoLocalID: 1, Filename: "source.c++",
-		DetectedMediaType: "application/octet-stream", FileExtension: "c++",
-		ValidationProfile: "opaque-test-v1", SizeBytes: 1, SHA256: strings.Repeat("a", 64),
-	})
-	if err != nil || name != "source.c++" {
-		t.Fatalf("future opaque extension rejected: name=%q err=%v", name, err)
+func TestAttachmentMetadataKeepsOpaqueFilenameExtensionsConsistent(t *testing.T) {
+	longExtension := strings.Repeat("x", 200)
+	for _, tc := range []struct {
+		filename  string
+		extension string
+	}{
+		{filename: "README", extension: ""},
+		{filename: "source.c++", extension: "c++"},
+		{filename: "archive.release.GZ", extension: "gz"},
+		{filename: "Résumé.ΔΟΚ", extension: "δοκ"},
+		{filename: "archive." + longExtension, extension: longExtension},
+	} {
+		name, err := validateAttachmentMetadata(CreateProjectAttachmentInput{
+			UUID: uuid.NewString(), ProjectID: 1, TodoLocalID: 1, Filename: tc.filename,
+			DetectedMediaType: "application/octet-stream", FileExtension: tc.extension,
+			ValidationProfile: "opaque-test-v1", SizeBytes: 1, SHA256: strings.Repeat("a", 64),
+		})
+		if err != nil || name != tc.filename {
+			t.Fatalf("%q: name=%q err=%v", tc.filename, name, err)
+		}
 	}
 	if _, err := validateAttachmentMetadata(CreateProjectAttachmentInput{
-		UUID: uuid.NewString(), ProjectID: 1, TodoLocalID: 1, Filename: "README",
-		DetectedMediaType: "application/octet-stream", FileExtension: "",
+		UUID: uuid.NewString(), ProjectID: 1, TodoLocalID: 1, Filename: "archive.TAR.GZ",
+		DetectedMediaType: "application/octet-stream", FileExtension: "tar.gz",
 		ValidationProfile: "opaque-test-v1", SizeBytes: 1, SHA256: strings.Repeat("b", 64),
-	}); err != nil {
-		t.Fatalf("extensionless future opaque file rejected: %v", err)
+	}); !errors.Is(err, ErrValidation) {
+		t.Fatalf("mismatched extension: %v", err)
+	}
+
+	f := newAttachmentFixture(t, AssetBudgets{})
+	in := attachmentInput(f, uuid.NewString(), 1, strings.Repeat("c", 64))
+	in.Filename = "release.Final." + longExtension
+	in.FileExtension = longExtension
+	in.DetectedMediaType = "application/octet-stream"
+	in.ValidationProfile = "opaque-v1"
+	a, err := f.st.CreateProjectAttachment(WithUserID(f.ctx, f.owner.ID), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed, err := f.st.RenameProjectAttachment(WithUserID(f.ctx, f.owner.ID), a.UUID, "release.Renamed."+strings.ToUpper(longExtension))
+	if err != nil || renamed.FileExtension != longExtension {
+		t.Fatalf("renamed = %+v, %v", renamed, err)
+	}
+}
+
+func TestAttachmentArchiveMetadataAcceptsHistoricalClassification(t *testing.T) {
+	for _, item := range []struct {
+		filename  string
+		extension string
+	}{
+		{filename: "photo.jpeg", extension: "jpg"},
+		{filename: "legacy-report.txt", extension: "pdf"},
+		{filename: "README", extension: "bin"},
+	} {
+		a := AttachmentExport{
+			ID: uuid.NewString(), Filename: item.filename, DetectedMediaType: "application/octet-stream",
+			FileExtension: item.extension, ValidationProfile: "historical-v1", SizeBytes: 1,
+			SHA256: strings.Repeat("a", 64), UploaderName: "Uploader", CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		}
+		if err := ValidateAttachmentArchiveMetadata(a); err != nil {
+			t.Fatalf("%s/%s: %v", item.filename, item.extension, err)
+		}
+	}
+	a := AttachmentExport{
+		ID: uuid.NewString(), Filename: "safe.txt", DetectedMediaType: "application/octet-stream",
+		FileExtension: "TXT", ValidationProfile: "historical-v1", SizeBytes: 1,
+		SHA256: strings.Repeat("a", 64), UploaderName: "Uploader", CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	if err := ValidateAttachmentArchiveMetadata(a); !errors.Is(err, ErrValidation) {
+		t.Fatalf("noncanonical classification: %v", err)
 	}
 }

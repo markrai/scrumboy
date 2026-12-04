@@ -20,6 +20,13 @@ type AttachmentPage = {
   nextCursor: string | null;
   canManage: boolean;
   canUpload: boolean;
+  admissionPolicy?: unknown;
+  supportedExtensions?: unknown;
+};
+
+type AttachmentAdmissionCapability = {
+  admissionPolicy: 'restricted' | 'unrestricted';
+  supportedExtensions: string[];
 };
 
 export type TodoAttachmentsContext = {
@@ -48,6 +55,7 @@ let items: Attachment[] = [];
 let nextCursor: string | null = null;
 let serverCanUpload = false;
 let serverCanManage = false;
+let admissionCapability: AttachmentAdmissionCapability | null = null;
 
 function el<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -78,6 +86,49 @@ function selectTab(name: 'notes' | 'attachments'): void {
 function setStatus(message: string): void {
   const status = el<HTMLElement>('todoAttachmentsStatus');
   if (status) status.textContent = message;
+}
+
+function clearAdmissionCapability(): void {
+  const input = el<HTMLInputElement>('todoAttachmentUpload');
+  const formats = el<HTMLElement>('todoAttachmentsFormats');
+  input?.removeAttribute('accept');
+  if (formats) {
+    formats.textContent = '';
+    formats.hidden = true;
+  }
+}
+
+function normalizeAdmissionCapability(page: AttachmentPage): AttachmentAdmissionCapability | null {
+  if (!Array.isArray(page.supportedExtensions)) return null;
+  if (page.admissionPolicy === 'unrestricted') {
+    return page.supportedExtensions.length === 0 ? { admissionPolicy: 'unrestricted', supportedExtensions: [] } : null;
+  }
+  if (page.admissionPolicy !== 'restricted' || page.supportedExtensions.length === 0 || page.supportedExtensions.length > 100) return null;
+  const extensions: string[] = [];
+  const seen = new Set<string>();
+  for (const value of page.supportedExtensions) {
+    if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9+_-]{0,31}$/.test(value) || seen.has(value)) return null;
+    seen.add(value);
+    extensions.push(value);
+  }
+  return { admissionPolicy: 'restricted', supportedExtensions: extensions };
+}
+
+function applyAdmissionCapability(capability: AttachmentAdmissionCapability): void {
+  const input = el<HTMLInputElement>('todoAttachmentUpload');
+  const formats = el<HTMLElement>('todoAttachmentsFormats');
+  if (!input || !formats) return;
+  if (capability.admissionPolicy === 'unrestricted') {
+    input.removeAttribute('accept');
+    formats.textContent = t('todo.attachments.formatsUnrestricted');
+  } else {
+    const extensions = capability.supportedExtensions;
+    input.accept = extensions.map((extension) => `.${extension}`).join(',');
+    formats.textContent = t('todo.attachments.formatsRestricted', {
+      formats: extensions.map((extension) => extension.toUpperCase()).join(', '),
+    });
+  }
+  formats.hidden = false;
 }
 
 function cancelListRequest(): void {
@@ -214,6 +265,9 @@ async function loadPage(ctx: TodoAttachmentsContext, append: boolean, preserveOn
     nextCursor = page.nextCursor;
     serverCanUpload = page.canUpload;
     serverCanManage = page.canManage;
+    admissionCapability = normalizeAdmissionCapability(page);
+    if (admissionCapability) applyAdmissionCapability(admissionCapability);
+    else clearAdmissionCapability();
     loaded = true;
     setStatus('');
     render(ctx);
@@ -388,6 +442,7 @@ export function configureTodoAttachments(ctx: TodoAttachmentsContext | null): vo
   nextCursor = null;
   serverCanUpload = false;
   serverCanManage = false;
+  admissionCapability = null;
   const tabs = el<HTMLElement>('todoContentTabs');
   const list = el<HTMLElement>('todoAttachmentsList');
   const upload = el<HTMLInputElement>('todoAttachmentUpload');
@@ -395,6 +450,7 @@ export function configureTodoAttachments(ctx: TodoAttachmentsContext | null): vo
   if (list) list.replaceChildren();
   if (upload) { upload.value = ''; upload.disabled = true; }
   if (uploadButton) { uploadButton.hidden = true; uploadButton.disabled = true; }
+  clearAdmissionCapability();
   setStatus('');
   selectTab('notes');
   if (tabs) tabs.hidden = !ctx;
@@ -410,4 +466,10 @@ export function configureTodoAttachments(ctx: TodoAttachmentsContext | null): vo
 
 export function resetTodoAttachments(): void {
   configureTodoAttachments(null);
+}
+
+export function refreshTodoAttachmentsLocale(): void {
+  if (!active) return;
+  if (admissionCapability) applyAdmissionCapability(admissionCapability);
+  render(active);
 }

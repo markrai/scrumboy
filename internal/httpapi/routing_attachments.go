@@ -67,6 +67,7 @@ func (s *Server) handleBoardAttachmentRoutes(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusOK, map[string]any{
 			"items": items, "nextCursor": page.NextCursor,
 			"canManage": pc.Role.HasMinimumRole(store.RoleMaintainer), "canUpload": canUpload,
+			"admissionPolicy": s.attachmentAdmissionPolicy(), "supportedExtensions": s.attachmentSupportedExtensions(),
 		})
 		return true
 	case http.MethodPost:
@@ -82,6 +83,20 @@ func (s *Server) handleBoardAttachmentRoutes(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed", nil)
 		return true
 	}
+}
+
+func (s *Server) attachmentAdmissionPolicy() string {
+	if s.attachmentAllowAllTypes {
+		return "unrestricted"
+	}
+	return "restricted"
+}
+
+func (s *Server) attachmentSupportedExtensions() []string {
+	if s.attachmentAllowAllTypes {
+		return []string{}
+	}
+	return attachmentvalidation.RestrictedExtensions()
 }
 
 func (s *Server) handleAttachmentUpload(w http.ResponseWriter, r *http.Request, projectID, todoLocalID int64) {

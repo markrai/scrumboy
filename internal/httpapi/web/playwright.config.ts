@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { defineConfig } from "@playwright/test";
 
+const browserChannel = process.env.SCRUMBOY_PLAYWRIGHT_CHANNEL;
+
 export default defineConfig({
   testDir: ".",
   testMatch: [
@@ -16,6 +18,7 @@ export default defineConfig({
     "scripts/public-board.playwright.ts",
     "scripts/public-board-phase5.playwright.ts",
     "scripts/inline-images.playwright.ts",
+    "scripts/attachment-admission.playwright.ts",
     "scripts/drawing.playwright.ts",
     "scripts/todo-creator-selector.playwright.ts",
     "scripts/todo-codepoint-dialog.playwright.ts",
@@ -25,5 +28,6 @@ export default defineConfig({
   timeout: 120_000,
   use: {
     browserName: "chromium",
+    ...(browserChannel ? { channel: browserChannel } : {}),
   },
 });

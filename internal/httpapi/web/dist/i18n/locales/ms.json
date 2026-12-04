@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "Lampiran terlalu besar.",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "Jenis lampiran ini tidak tersedia pada masa ini.",
+  "errors.VALIDATION_ERROR.empty_attachment": "Lampiran kosong tidak disokong.",
+  "errors.VALIDATION_ERROR.invalid_attachment": "Lampiran tidak sah.",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "Jenis lampiran ini tidak disokong.",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "Lampiran",
   "todo.attachments.projectTitle": "Lampiran projek",
   "todo.attachments.sharedHint": "Dikongsi oleh setiap cerita dalam projek ini. Perubahan fail berkuat kuasa serta-merta dan tidak dibatalkan apabila Cerita dibatalkan; pautan yang disisipkan disimpan atau dibatalkan bersama Catatan.",
+  "todo.attachments.formatsRestricted": "Format yang disokong: {formats}.",
+  "todo.attachments.formatsUnrestricted": "Semua jenis fail diterima. Kandungan tidak diimbas untuk perisian hasad.",
   "todo.attachments.upload": "Muat naik",
   "todo.attachments.loading": "Memuatkan lampiran projek…",
   "todo.attachments.empty": "Belum ada lampiran projek.",

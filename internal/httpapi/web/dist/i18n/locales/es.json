@@ -1,4 +1,9 @@
 {
+  "errors.PAYLOAD_TOO_LARGE.attachment_too_large": "El archivo adjunto es demasiado grande.",
+  "errors.VALIDATION_ERROR.attachment_type_deferred": "Este tipo de archivo adjunto no está disponible actualmente.",
+  "errors.VALIDATION_ERROR.empty_attachment": "No se admiten archivos adjuntos vacíos.",
+  "errors.VALIDATION_ERROR.invalid_attachment": "El archivo adjunto no es válido.",
+  "errors.VALIDATION_ERROR.unsupported_attachment_type": "Este tipo de archivo adjunto no se admite.",
   "todo.externalResources.title": "External references",
   "todo.externalResources.remove": "Remove external reference",
   "todo.externalResources.empty": "No external references linked.",
@@ -1630,6 +1635,8 @@
   "todo.attachments.attachmentsTab": "Archivos adjuntos",
   "todo.attachments.projectTitle": "Archivos adjuntos del proyecto",
   "todo.attachments.sharedHint": "Se comparten en todas las historias de este proyecto. Los cambios de archivos se aplican de inmediato y no se deshacen al cancelar la historia; los enlaces insertados se guardan o se cancelan con las Notas.",
+  "todo.attachments.formatsRestricted": "Formatos compatibles: {formats}.",
+  "todo.attachments.formatsUnrestricted": "Se aceptan todos los tipos de archivo. El contenido no se analiza en busca de malware.",
   "todo.attachments.upload": "Subir",
   "todo.attachments.loading": "Cargando archivos adjuntos del proyecto…",
   "todo.attachments.empty": "Aún no hay archivos adjuntos del proyecto.",

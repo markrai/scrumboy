@@ -25,7 +25,7 @@ func archiveDataFor(t *testing.T, st *Store, ctxProject func() (*ExportData, err
 	return data, plan, staged
 }
 
-func TestImportWithAttachmentsMintsIdentityPreservesBytesMetadataAndRemapsLinks(t *testing.T) {
+func TestImportWithHistoricalAttachmentClassificationMintsIdentityPreservesMetadataAndRemapsLinks(t *testing.T) {
 	st, sqlDB, ctx, p := setupAssetOwnedProject(t)
 	archiveID := newTestAssetUUID(t)
 	body := "[spec](/attachments/" + archiveID + ")\n\n[external](https://old.example/attachments/" + archiveID + ")"
@@ -39,7 +39,7 @@ func TestImportWithAttachmentsMintsIdentityPreservesBytesMetadataAndRemapsLinks(
 	data.Version = version.ArchiveExportFormatVersion
 	data.Scope = "project"
 	created := time.Now().UTC().Truncate(time.Millisecond).Add(-time.Hour)
-	archived := AttachmentExport{ID: archiveID, Filename: "requirements.pdf", DetectedMediaType: "application/pdf",
+	archived := AttachmentExport{ID: archiveID, Filename: "requirements.txt", DetectedMediaType: "application/pdf",
 		FileExtension: "pdf", ValidationProfile: "pdf-qualified-v1", SizeBytes: 7, SHA256: randomSHA256Hex(t),
 		UploaderPublicID: "deleted-public-id", UploaderName: "Deleted User", CreatedAt: created, UpdatedAt: created}
 	data.Projects[0].Attachments = []AttachmentExport{archived}

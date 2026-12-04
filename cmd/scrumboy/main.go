@@ -214,6 +214,17 @@ func main() {
 			logger.Printf("warning: uploaded-file storage budget disabled (SCRUMBOY_ASSET_*_BUDGET_MB=0)")
 		}
 	}
+	if cfg.ScrumboyMode == "full" {
+		if cfg.AttachmentsEnabled {
+			policy := "restricted"
+			if cfg.AttachmentAllowAllTypes {
+				policy = "unrestricted"
+			}
+			logger.Printf("attachments: enabled (%s admission; blobs in %s)", policy, attachmentBlobs.Root())
+		} else {
+			logger.Printf("attachments: interactive capability disabled; retained data remains in backup and recovery paths")
+		}
+	}
 
 	var srv *httpapi.Server
 	github, githubErr := prepareGitHub(cfg, st, logger, func(provider integration.Provider, slug string, receiver *githubwebhook.Service) error {
@@ -227,51 +238,52 @@ func main() {
 	}
 	mcpH := mcp.New(st, mcp.Options{Mode: cfg.ScrumboyMode, PublicOrigin: publicOrigin, Logger: logger, AssetFiles: assetJanitor, AttachmentFiles: attachmentJanitor})
 	srv = httpapi.NewServer(st, httpapi.Options{
-		Logger:                logger,
-		MaxRequestBody:        cfg.MaxRequestBodyBytes,
-		MaxTrelloImportBody:   cfg.MaxTrelloImportBytes,
-		ScrumboyMode:          cfg.ScrumboyMode,
-		PublicProjectsEnabled: cfg.PublicProjectsEnabled,
-		LandingPageEnabled:    cfg.LandingPageEnabled,
-		DataDir:               cfg.DataDir,
-		MCPHandler:            mcpH,
-		AgoraHandler:          agora.New(mcpH, agora.Options{MaxRequestBytes: maxB}),
-		EncryptionKey:         encKey,
-		OIDCService:           oidcSvc,
-		GitHubProvider:        github.provider,
-		GitHubAppSlug:         github.appSlug,
-		GitHubWebhook:         github.webhook,
-		GitHubManifest:        github.manifest,
-		VAPIDPublicKey:        cfg.VAPIDPublicKey,
-		VAPIDPrivateKey:       cfg.VAPIDPrivateKey,
-		VAPIDSubscriber:       cfg.VAPIDSubscriber,
-		PushDebug:             cfg.PushDebug,
-		WallEnabled:           cfg.WallEnabled,
-		DrawingEnabled:        cfg.DrawingActive(),
-		WallDrawingEnabled:    cfg.WallDrawingActive(),
-		MarkdownNotesEnabled:  cfg.MarkdownNotesEnabled,
-		MermaidNotesEnabled:   cfg.MermaidNotesEnabled,
-		InlineImagesEnabled:   cfg.InlineImagesEnabled,
-		AssetBlobs:            assetBlobs,
-		AssetPending:          assetPending,
-		AssetJanitor:          assetJanitor,
-		AttachmentFiles:       attachmentJanitor,
-		AttachmentBlobs:       attachmentBlobs,
-		AttachmentPending:     attachmentPending,
-		AttachmentsEnabled:    true,
-		AttachmentMaxBytes:    cfg.AttachmentMaxBytes,
-		ArchiveLimits:         &archiveLimits,
-		SMTPHost:              cfg.SMTPHost,
-		SMTPPort:              cfg.SMTPPort,
-		SMTPUsername:          cfg.SMTPUsername,
-		SMTPPassword:          cfg.SMTPPassword,
-		SMTPFrom:              cfg.SMTPFrom,
-		SMTPTLSMode:           cfg.SMTPTLSMode,
-		SMTPDebug:             cfg.SMTPDebug,
-		PublicBaseURL:         cfg.PublicBaseURL,
-		PublicOrigin:          publicOrigin,
-		TrustProxy:            cfg.TrustProxy,
-		AbusePolicy:           &abusePolicy,
+		Logger:                  logger,
+		MaxRequestBody:          cfg.MaxRequestBodyBytes,
+		MaxTrelloImportBody:     cfg.MaxTrelloImportBytes,
+		ScrumboyMode:            cfg.ScrumboyMode,
+		PublicProjectsEnabled:   cfg.PublicProjectsEnabled,
+		LandingPageEnabled:      cfg.LandingPageEnabled,
+		DataDir:                 cfg.DataDir,
+		MCPHandler:              mcpH,
+		AgoraHandler:            agora.New(mcpH, agora.Options{MaxRequestBytes: maxB}),
+		EncryptionKey:           encKey,
+		OIDCService:             oidcSvc,
+		GitHubProvider:          github.provider,
+		GitHubAppSlug:           github.appSlug,
+		GitHubWebhook:           github.webhook,
+		GitHubManifest:          github.manifest,
+		VAPIDPublicKey:          cfg.VAPIDPublicKey,
+		VAPIDPrivateKey:         cfg.VAPIDPrivateKey,
+		VAPIDSubscriber:         cfg.VAPIDSubscriber,
+		PushDebug:               cfg.PushDebug,
+		WallEnabled:             cfg.WallEnabled,
+		DrawingEnabled:          cfg.DrawingActive(),
+		WallDrawingEnabled:      cfg.WallDrawingActive(),
+		MarkdownNotesEnabled:    cfg.MarkdownNotesEnabled,
+		MermaidNotesEnabled:     cfg.MermaidNotesEnabled,
+		InlineImagesEnabled:     cfg.InlineImagesEnabled,
+		AssetBlobs:              assetBlobs,
+		AssetPending:            assetPending,
+		AssetJanitor:            assetJanitor,
+		AttachmentFiles:         attachmentJanitor,
+		AttachmentBlobs:         attachmentBlobs,
+		AttachmentPending:       attachmentPending,
+		AttachmentsEnabled:      cfg.AttachmentsEnabled,
+		AttachmentMaxBytes:      cfg.AttachmentMaxBytes,
+		AttachmentAllowAllTypes: cfg.AttachmentAllowAllTypes,
+		ArchiveLimits:           &archiveLimits,
+		SMTPHost:                cfg.SMTPHost,
+		SMTPPort:                cfg.SMTPPort,
+		SMTPUsername:            cfg.SMTPUsername,
+		SMTPPassword:            cfg.SMTPPassword,
+		SMTPFrom:                cfg.SMTPFrom,
+		SMTPTLSMode:             cfg.SMTPTLSMode,
+		SMTPDebug:               cfg.SMTPDebug,
+		PublicBaseURL:           cfg.PublicBaseURL,
+		PublicOrigin:            publicOrigin,
+		TrustProxy:              cfg.TrustProxy,
+		AbusePolicy:             &abusePolicy,
 	})
 	st.SetTodoAssignedPublisher(srv.PublishTodoAssigned)
 	st.SetTodoLifecyclePublisher(srv.PublishTodoLifecycle)
