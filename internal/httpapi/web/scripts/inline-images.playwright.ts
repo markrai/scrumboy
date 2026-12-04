@@ -1127,7 +1127,8 @@ test("h. with the flag off, the notes stay a textarea and image syntax stays tex
   await openStory(page, off, project.slug, "Plain story");
   await expect(page.locator("#todoBody")).toBeVisible();
   await expect(page.locator("#todoBodyEditor")).toBeHidden();
-  await expect(page.locator("#todoDialog input[type=file]")).toHaveCount(0);
+  await expect(page.locator("#todoDialog input[type=file]:not(#todoAttachmentUpload)")).toHaveCount(0);
+  await expect(page.locator("#todoBodyInsertImage")).toHaveCount(0);
   await page.locator("#todoBodyPreviewTab").click();
   await expect(page.locator("#todoBodyPreview img")).toHaveCount(0);
   await expect(page.locator("#todoBodyPreview")).toContainText("![x](/api/assets/");
