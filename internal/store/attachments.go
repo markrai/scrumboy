@@ -310,7 +310,7 @@ func (s *Store) ListProjectAttachments(ctx context.Context, projectID int64, lim
 }
 
 func (s *Store) SearchProjectAttachments(ctx context.Context, projectID int64, limit int, cursor, search, kind, order string) (AttachmentPage, error) {
-	if len(search) > maxAttachmentFilenameBytes || !utf8.ValidString(search) || strings.IndexByte(search, 0) >= 0 {
+	if len(search) > 4*maxAttachmentFilenameBytes || !utf8.ValidString(search) || strings.IndexByte(search, 0) >= 0 {
 		return AttachmentPage{}, fmt.Errorf("%w: invalid attachment search", ErrValidation)
 	}
 	if order != "" && order != "newest" && order != "oldest" {

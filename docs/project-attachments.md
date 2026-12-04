@@ -123,7 +123,14 @@ inline within Scrumboy's origin.
 
 ## Authenticated transport and UI
 
-- `GET /api/board/{slug}/attachments` returns bounded newest-first cursor pages plus the effective
+- `GET /api/board/{slug}/attachments` returns bounded cursor pages (newest first by default).
+  Optional `search` matches a literal Unicode-normalized case-folded filename substring across the
+  entire project; `type` accepts images, documents, archives or other based on stored extension,
+  and `sort` accepts newest or oldest. Each page is independently authorized. The browser starts
+  with 25 metadata-only rows on first Attachments-tab activation, never on opening the story dialog.
+  It requests later pages only when scrolling near the end, debounces search by 250 ms, resets
+  the cursor on filter/sort changes and discards stale responses. Data is scoped to the open
+  dialog, not a persistent cross-session cache. The response includes the effective
   `admissionPolicy` and backend-owned `supportedExtensions` capability. The browser derives its file
   picker and format guidance from those values; absent or malformed capability metadata hides that
   guidance and never assumes unrestricted admission, preserving cached-client compatibility with older
@@ -156,6 +163,11 @@ inline within Scrumboy's origin.
 - Upload is exposed through a native button that opens the hidden file picker, preserving standard
   keyboard focus and activation behavior. Attachment strings are localized in every shipped catalog;
   the list, actions, status updates and confirmation remain usable with RTL and responsive layouts.
+  The compact internally scrolling list has one selected-file action toolbar. At narrow container
+  widths, search spans the available width, filters sit below it, and rows show filename above
+  metadata. Hovering the date reveals the full local date/time with seconds, 12-hour clock and
+  timezone. Right-click or the row's touch/keyboard-operable ellipsis opens Copy details, which
+  copies localized filename, size, timestamp and uploader labels as plain text.
 
 ## Logical backup and recovery
 

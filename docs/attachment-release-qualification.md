@@ -21,6 +21,13 @@ The Windows resource run and footprint comparison predate uniqueness. The Linux 
 also predates the UI correction. No new footprint run is required absent a measured regression,
 but the manifest-validation resource workload must be rerun because its fixtures and checks changed.
 
+## Uniqueness and UI correction CI
+
+GitHub Actions CI [47442483948](https://github.com/markrai/scrumboy/actions/runs/47442483948)
+reported PASS for commit `764e4e94422492e7b49767d24949ed1ec435d91d`: all seven jobs completed
+successfully, including ordinary Go tests, vet, targeted race, frontend build/parity and browser
+acceptance. This predates the compact repository/search redesign and does not qualify that redesign.
+
 ## Candidate release gates
 
 Run against the exact final PR #392 head, with disposable data and a freshly rebuilt server.
@@ -31,7 +38,9 @@ the base feature branch as evidence of duplicate rejection.
 - [ ] Complete ordinary Go suite and Go vet.
 - [ ] Focused race tests for uniqueness and the new migration/HTTP/archive paths.
 - [ ] Frontend suite, all 24 locale catalogs, production build and generated-file parity.
-- [ ] Attachment Playwright acceptance with duplicate errors and responsive two-row layout.
+- [ ] Attachment Playwright acceptance with duplicate errors, lazy tab activation, server query
+  parameters, scroll pagination, single selection toolbar, timestamp tooltip, copy details and
+  responsive desktop/mobile layout.
 - [ ] Two-slot backup resource qualification with unique fixture payloads.
 - [ ] Manual desktop/mobile acceptance: repeat upload, same bytes under another name, same
   normalized name with different bytes, conflicting rename, case-only rename, same file in
@@ -63,7 +72,7 @@ git diff --exit-code -- dist vendor
 ### VEGA (isolated source checkout, never a live deployment)
 
 ```bash
-CGO_ENABLED=1 go test -race -v -p 2 ./internal/migrate ./internal/store ./internal/httpapi ./internal/backuparchive -run 'Test.*(AttachmentUniqueness|ConcurrentDuplicateUploads|DuplicateUploads|Migration103|DuplicateAttachment)' -count=1 -timeout=30m
+CGO_ENABLED=1 go test -race -v -p 2 ./internal/migrate ./internal/store ./internal/httpapi ./internal/backuparchive -run 'Test.*(AttachmentUniqueness|ConcurrentDuplicateUploads|DuplicateUploads|Migration103|DuplicateAttachment|AttachmentSearch)' -count=1 -timeout=30m
 ```
 
 Do not repeat the exhaustive race suite merely to replace its timeout label.

@@ -90,7 +90,9 @@ function selectTab(name: 'notes' | 'attachments'): void {
   if (!attachments) {
     closeMenu();
     clearSearchTimer();
-    cancelListRequest();
+    if (!mutationActive) {
+      cancelListRequest();
+    }
   }
   if (attachments && active && !loaded && !loading && !mutationActive && getAppRuntime().kind === 'browser') {
     void loadPage(active, false);
@@ -226,7 +228,7 @@ function closeMenu(): void {
   menuId = null;
   const menu = el<HTMLElement>('todoAttachmentsMenu');
   if (menu) {
-    if (typeof menu.hidePopover === 'function') {
+    if (typeof menu.hidePopover === 'function' && menu.matches(':popover-open')) {
       menu.hidePopover();
     }
     menu.hidden = true;
@@ -353,7 +355,7 @@ function render(ctx: TodoAttachmentsContext): void {
     retry.disabled = loading || mutationActive;
   }
   const activeSavedStory = ctx.mode === 'edit' && !!ctx.todoLocalId && !ctx.archived;
-  const mayOfferUpload = activeSavedStory && serverCanUpload && admissionCapability !== null;
+  const mayOfferUpload = loaded && activeSavedStory && serverCanUpload && admissionCapability !== null;
   upload.disabled = !mayOfferUpload || mutationActive;
   uploadButton.hidden = !mayOfferUpload;
   uploadButton.disabled = !mayOfferUpload || mutationActive;
@@ -380,10 +382,10 @@ function render(ctx: TodoAttachmentsContext): void {
         <button class="todo-attachment__select" type="button" aria-pressed="${selected}">
           <span class="todo-attachment__file">${fileIcon(a.fileExtension)}<span class="todo-attachment__name" title="${escapeHTML(a.filename)}">${escapeHTML(a.filename)}</span></span>
           <span class="todo-attachment__size">${escapeHTML(formatBytes(a.sizeBytes))}</span>
-          <time class="todo-attachment__date" datetime="${escapeHTML(a.uploadedAt)}" title="${escapeHTML(fullDate(a.uploadedAt))}">${escapeHTML(formatDate(a.uploadedAt, { year: 'numeric', month: 'short', day: 'numeric' }))}</time>
+          <time class="todo-attachment__date" datetime="${escapeHTML(a.uploadedAt)}" title="${escapeHTML(fullDate(a.uploadedAt))}" aria-label="${escapeHTML(fullDate(a.uploadedAt))}">${escapeHTML(formatDate(a.uploadedAt, { year: 'numeric', month: 'short', day: 'numeric' }))}</time>
           <span class="todo-attachment__uploader">${escapeHTML(uploader)}</span>
         </button>
-        <button class="todo-attachment__menu-trigger" type="button" aria-label="${escapeHTML(t('todo.attachments.copyDetails'))}" aria-haspopup="true">⋯</button>
+        <button class="todo-attachment__menu-trigger" type="button" aria-label="${escapeHTML(t('todo.attachments.copyDetails'))}" aria-haspopup="menu">⋯</button>
       </div>`;
   }).join('');
   if (scroll) {
@@ -402,9 +404,16 @@ async function loadPage(ctx: TodoAttachmentsContext, append: boolean, preserveOn
   const controller = new AbortController();
   listRequestAbort = controller;
   loading = true;
-  setStatus(t('todo.attachments.loading'));
-  render(ctx);
   retryAppend = null;
+  setStatus(t('todo.attachments.loading'));
+  if (!append) {
+    render(ctx);
+  } else {
+    const retry = el<HTMLButtonElement>('todoAttachmentsRetry');
+    if (retry) {
+      retry.hidden = true;
+    }
+  }
   const params = new URLSearchParams({ limit: '25', search, type: kind, sort });
   if (append && nextCursor) params.set('cursor', nextCursor);
   if (ctx.todoLocalId) params.set('todo', String(ctx.todoLocalId));
@@ -420,7 +429,6 @@ async function loadPage(ctx: TodoAttachmentsContext, append: boolean, preserveOn
     else clearAdmissionCapability();
     loaded = true;
     setStatus('');
-    render(ctx);
   } catch (err) {
     if (!isCurrent(ctx) || requestId !== listRequestId || (err instanceof DOMException && err.name === 'AbortError')) return;
     retryAppend = append;
@@ -452,7 +460,7 @@ async function refreshList(ctx: TodoAttachmentsContext): Promise<void> {
 }
 
 async function uploadFiles(ctx: TodoAttachmentsContext, selected: FileList): Promise<void> {
-  if (!isCurrent(ctx) || !ctx.todoLocalId || ctx.archived || !serverCanUpload || admissionCapability === null) return;
+  if (!isCurrent(ctx) || !loaded || !ctx.todoLocalId || ctx.archived || !serverCanUpload || admissionCapability === null) return;
   const operation = startMutation(ctx);
   if (operation == null) return;
   const files = Array.from(selected).slice(0, 10);
@@ -468,8 +476,8 @@ async function uploadFiles(ctx: TodoAttachmentsContext, selected: FileList): Pro
         const created = await apiFetchForm<Attachment>(`/api/board/${encodeURIComponent(ctx.slug)}/attachments?todo=${ctx.todoLocalId}`, form, { signal: requestAbort?.signal });
         if (!isCurrent(ctx) || operation !== mutationId) return;
         if (!search && !kind && sort === 'newest') {
-        items = mergeUnique([created], items);
-      }
+          items = mergeUnique([created], items);
+        }
         nextCursor = null;
         loaded = true;
         uploaded = true;
@@ -714,7 +722,11 @@ export function resetTodoAttachments(): void {
 }
 
 export function refreshTodoAttachmentsLocale(): void {
-  if (!active) return;
-  if (admissionCapability) applyAdmissionCapability(admissionCapability);
+  if (!active || getAppRuntime().kind !== 'browser' || (!loaded && !attachmentTabOpen())) {
+    return;
+  }
+  if (admissionCapability) {
+    applyAdmissionCapability(admissionCapability);
+  }
   render(active);
 }
