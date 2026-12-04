@@ -175,7 +175,8 @@ previously accepted them; archive metadata and checksums prove integrity, not pr
 Those files still receive the same project isolation, safe filename rules, resource ceilings and
 forced-download treatment. The uploader's public-ID/name snapshots
 are preserved while `uploader_user_id` remains null; a numeric identity from another instance is never
-trusted. Copy and merge add independent project-owned attachments. Replace captures old blobs in the
+trusted. Copy creates independent project-owned attachments. Merge rejects a conflicting filename or content
+hash in the target project, without replacing or silently reusing attachments. Replace captures old blobs in the
 authoritative swap transaction and removes them only after commit. Failed staging is cleaned
 immediately where ownership can be proven; database uncertainty fails closed and leaves blobs for the
 24-hour orphan sweep. The shared pending registries and `.removal-hold` files protect active staging
@@ -276,8 +277,9 @@ budget.
 
 The historical A–E runtime and disabled-master-switch footprint method and Windows results are recorded
 in [attachment-footprint-qualification.md](attachment-footprint-qualification.md). Those measurements
-do not replace the archive resource workloads above; TITAN was not repeated because this phase did not
-change archive ceilings, archive structure or archive validation assumptions.
+do not replace the archive resource workloads above. The uniqueness phase changes manifest
+validation and the successful aggregate/default-budget fixture payloads, so rerun the two-slot
+resource harness on the final candidate before release.
 
 Real-browser acceptance on 2026-12-03 used installed Google Chrome 158.0.8127.89 and the isolated
 `attachment-admission.playwright.ts` harness. All nine cases passed: restricted and unrestricted
