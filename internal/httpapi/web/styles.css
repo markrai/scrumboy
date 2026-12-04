@@ -1073,7 +1073,14 @@ html[data-wallpaper-active] #settingsDialog.dialog {
 .todo-attachments__status:empty { margin: 0; }
 .todo-attachments__selection:empty { display: none; }
 .todo-attachments__selection { border: 1px solid var(--border); border-radius: 8px; padding: 8px; margin-block-start: 8px; min-inline-size: 0; }
-.todo-attachments__selected-name { margin-block-end: 6px; overflow-wrap: anywhere; font-size: .875rem; font-weight: 600; }
+.todo-attachments__selected-summary { min-inline-size: 0; margin-block-end: 6px; }
+.todo-attachments__selected-name { overflow-wrap: anywhere; font-size: .875rem; font-weight: 600; }
+.todo-attachments__selected-meta { color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
+@container (min-width: 850px) {
+  .todo-attachments__selection { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; align-items: center; }
+  .todo-attachments__selection:empty { display: none; }
+  .todo-attachments__selected-summary { margin-block-end: 0; }
+}
 .todo-attachment__actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; min-inline-size: 0; }
 .todo-attachment__actions .btn { min-block-size: 36px; min-inline-size: 0; padding: 6px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; text-align: center; white-space: normal; overflow-wrap: anywhere; text-decoration: none; }
 .todo-attachment__actions .btn span { min-inline-size: 0; }

@@ -282,7 +282,8 @@ function renderSelection(ctx) {
     const activeSavedStory = ctx.mode === 'edit' && !!ctx.todoLocalId && !ctx.archived;
     const mayManage = activeSavedStory && serverCanManage && ctx.role.toLowerCase() === 'maintainer';
     const mayInsert = !ctx.archived && ctx.canEditNotes;
-    selection.innerHTML = `<div class="todo-attachments__selected-name">${escapeHTML(a.filename)}</div>
+    const meta = t('todo.attachments.meta', { size: formatBytes(a.sizeBytes), date: fullDate(a.uploadedAt), uploader: a.uploader?.name || t('todo.attachments.unknownUploader') });
+    selection.innerHTML = `<div class="todo-attachments__selected-summary"><div class="todo-attachments__selected-name">${escapeHTML(a.filename)}</div><div class="todo-attachments__selected-meta">${escapeHTML(meta)}</div></div>
       <div class="todo-attachment__actions">
         <a class="btn btn--ghost" href="/attachments/${escapeHTML(a.id)}" download><svg class="lucide" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/></svg><span>${escapeHTML(t('todo.attachments.download'))}</span></a>
         <button class="btn btn--ghost" type="button" data-action="copy-link"><svg class="lucide" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg><span>${escapeHTML(t('todo.attachments.copyLink'))}</span></button>

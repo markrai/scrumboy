@@ -166,7 +166,8 @@ inline within Scrumboy's origin.
   The compact internally scrolling list has one selected-file action toolbar. At narrow container
   widths, search spans the available width, filters sit below it, and rows show filename above
   metadata. Hovering the date reveals the full local date/time with seconds, 12-hour clock and
-  timezone. Right-click or the row's touch/keyboard-operable ellipsis opens Copy details, which
+  timezone. The selected-file summary also displays this timestamp, including on touchscreens
+  where hover is unavailable. Right-click or the row's touch/keyboard-operable ellipsis opens Copy details, which
   copies localized filename, size, timestamp and uploader labels as plain text.
 
 ## Logical backup and recovery
