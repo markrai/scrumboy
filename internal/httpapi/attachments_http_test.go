@@ -536,3 +536,63 @@ func TestRestoredOpaqueAttachmentRemainsDownloadableAndManageable(t *testing.T) 
 		t.Fatalf("missing opaque blob = %d", resp.StatusCode)
 	}
 }
+
+func TestAttachmentDuplicateUploadsReturnConflictWithoutResidue(t *testing.T) {
+	for _, unrestricted := range []bool{false, true} {
+		t.Run(strconv.FormatBool(unrestricted), func(t *testing.T) {
+			f := newAssetHTTPFixture(t, assetFixtureOptions{configure: func(opts *Options) {
+				opts.AttachmentsEnabled = true
+				opts.AttachmentAllowAllTypes = unrestricted
+			}})
+			todo := f.createTodo(t, "Active", "", nil)
+			status, original := uploadAttachment(t, f, "maintainer", todo.LocalID, "Résumé.txt", []byte("first"))
+			if status != http.StatusCreated {
+				t.Fatalf("original upload: %d %+v", status, original)
+			}
+			for _, tc := range []struct {
+				name   string
+				body   string
+				reason string
+			}{
+				{"different.txt", "first", store.ReasonAttachmentDuplicateContent},
+				{"RE\u0301SUME\u0301.TXT", "second", store.ReasonAttachmentDuplicateName},
+				{"Résumé.txt", "first", store.ReasonAttachmentDuplicateContent},
+			} {
+				status, result := uploadAttachment(t, f, "maintainer", todo.LocalID, tc.name, []byte(tc.body))
+				if status != http.StatusConflict {
+					t.Fatalf("duplicate upload: %d %+v", status, result)
+				}
+				envelope, ok := result["error"].(map[string]any)
+				if !ok || envelope["code"] != "CONFLICT" {
+					t.Fatalf("error envelope: %+v", result)
+				}
+				details, ok := envelope["details"].(map[string]any)
+				if !ok || details["reason"] != tc.reason || details["filename"] != "Résumé.txt" {
+					t.Fatalf("conflict details: %+v", result)
+				}
+			}
+			status, other := uploadAttachment(t, f, "maintainer", todo.LocalID, "Other.txt", []byte("second"))
+			if status != http.StatusCreated {
+				t.Fatalf("distinct upload: %d %+v", status, other)
+			}
+			id, _ := other["id"].(string)
+			resp := attachmentRequest(t, f, http.MethodPatch, "maintainer", "/api/attachments/"+id,
+				bytes.NewBufferString(`{"filename":"RÉSUMÉ.TXT"}`), "application/json")
+			var result map[string]any
+			if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || resp.StatusCode != http.StatusConflict {
+				t.Fatalf("rename conflict: %d %+v %v", resp.StatusCode, result, err)
+			}
+			var rows int
+			if err := f.sqlDB.QueryRow(`SELECT COUNT(*) FROM project_attachments`).Scan(&rows); err != nil || rows != 2 {
+				t.Fatalf("rows = %d, %v", rows, err)
+			}
+			blobs := 0
+			if err := f.attachmentBlobs.Walk(context.Background(), func(string, time.Time) error { blobs++; return nil }); err != nil || blobs != 2 {
+				t.Fatalf("blobs = %d, %v", blobs, err)
+			}
+			if project, instance, err := f.st.AssetUsage(f.ownerCtx(), f.project.ID); err != nil || project != 11 || instance != 11 {
+				t.Fatalf("usage = %d/%d, %v", project, instance, err)
+			}
+		})
+	}
+}

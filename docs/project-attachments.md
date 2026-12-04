@@ -28,6 +28,10 @@ project navigation entry, MCP/CLI command or service-account binary endpoint.
   service bounds concurrent body writes to 8 and structural validations to 2 per process. HTTP
   transport also applies global/per-user concurrency limits and per-user request rates before
   expensive work.
+- Within a project, filenames must be unique after NFC normalization and Unicode case folding, and
+  exact-content SHA-256 hashes must be unique. Uploads and renames that conflict are rejected without
+  replacing existing files or changing their UUIDs. Other projects may contain the same names and
+  bytes. The same invariants apply to archive imports.
 - Attachments persist until a Maintainer explicitly deletes them or their owning project is deleted.
   Project deletion captures blob identities inside the deleting transaction and removes files only
   after commit. A 24-hour orphan sweep recovers files left by crashes or failed post-commit cleanup.
@@ -100,6 +104,11 @@ exists. Downgrading an application binary against a newer database is unsupporte
 database and blob-root backup before any rollback and use the current or a newer compatible build to
 export or restore long-extension attachments.
 
+Migration 103 stores a normalized filename key and adds project-scoped unique filename and SHA-256
+indexes. It preserves UUIDs and metadata for nonconflicting rows. An unreleased development database
+containing duplicates must be resolved or reset before migration; no files are silently deleted or
+merged. The filename key is internal database metadata, not an archive-format field.
+
 Filename safety, authorization, size/concurrency limits, shared quotas, UUID generation, exact-byte
 hashing, exclusive blob creation, audit, retention, and cleanup are outside both policies. The database
 and blob store do not encode the restricted allowlist. Files accepted in unrestricted mode remain
@@ -114,7 +123,14 @@ inline within Scrumboy's origin.
 
 ## Authenticated transport and UI
 
-- `GET /api/board/{slug}/attachments` returns bounded newest-first cursor pages plus the effective
+- `GET /api/board/{slug}/attachments` returns bounded cursor pages (newest first by default).
+  Optional `search` matches a literal Unicode-normalized case-folded filename substring across the
+  entire project; `type` accepts images, documents, archives or other based on stored extension,
+  and `sort` accepts newest or oldest. Each page is independently authorized. The browser starts
+  with 25 metadata-only rows on first Attachments-tab activation, never on opening the story dialog.
+  It requests later pages only when scrolling near the end, debounces search by 250 ms, resets
+  the cursor on filter/sort changes and discards stale responses. Data is scoped to the open
+  dialog, not a persistent cross-session cache. The response includes the effective
   `admissionPolicy` and backend-owned `supportedExtensions` capability. The browser derives its file
   picker and format guidance from those values; absent or malformed capability metadata hides that
   guidance and never assumes unrestricted admission, preserving cached-client compatibility with older
@@ -147,6 +163,12 @@ inline within Scrumboy's origin.
 - Upload is exposed through a native button that opens the hidden file picker, preserving standard
   keyboard focus and activation behavior. Attachment strings are localized in every shipped catalog;
   the list, actions, status updates and confirmation remain usable with RTL and responsive layouts.
+  The compact internally scrolling list has one selected-file action toolbar. At narrow container
+  widths, search spans the available width, filters sit below it, and rows show filename above
+  metadata. Hovering the date reveals the full local date/time with seconds, 12-hour clock and
+  timezone. The selected-file summary also displays this timestamp, including on touchscreens
+  where hover is unavailable. Right-click or the row's touch/keyboard-operable ellipsis opens Copy details, which
+  copies localized filename, size, timestamp and uploader labels as plain text.
 
 ## Logical backup and recovery
 
@@ -166,7 +188,8 @@ previously accepted them; archive metadata and checksums prove integrity, not pr
 Those files still receive the same project isolation, safe filename rules, resource ceilings and
 forced-download treatment. The uploader's public-ID/name snapshots
 are preserved while `uploader_user_id` remains null; a numeric identity from another instance is never
-trusted. Copy and merge add independent project-owned attachments. Replace captures old blobs in the
+trusted. Copy creates independent project-owned attachments. Merge rejects a conflicting filename or content
+hash in the target project, without replacing or silently reusing attachments. Replace captures old blobs in the
 authoritative swap transaction and removes them only after commit. Failed staging is cleaned
 immediately where ownership can be proven; database uncertainty fails closed and leaves blobs for the
 24-hour orphan sweep. The shared pending registries and `.removal-hold` files protect active staging
@@ -267,8 +290,9 @@ budget.
 
 The historical A–E runtime and disabled-master-switch footprint method and Windows results are recorded
 in [attachment-footprint-qualification.md](attachment-footprint-qualification.md). Those measurements
-do not replace the archive resource workloads above; TITAN was not repeated because this phase did not
-change archive ceilings, archive structure or archive validation assumptions.
+do not replace the archive resource workloads above. The uniqueness phase changes manifest
+validation and the successful aggregate/default-budget fixture payloads, so rerun the two-slot
+resource harness on the final candidate before release.
 
 Real-browser acceptance on 2026-12-03 used installed Google Chrome 158.0.8127.89 and the isolated
 `attachment-admission.playwright.ts` harness. All nine cases passed: restricted and unrestricted

@@ -49,7 +49,8 @@ func (s *Server) handleBoardAttachmentRoutes(w http.ResponseWriter, r *http.Requ
 			}
 			limit = n
 		}
-		page, err := s.store.ListProjectAttachments(s.requestContext(r), pc.Project.ID, limit, r.URL.Query().Get("cursor"))
+		params := r.URL.Query()
+		page, err := s.store.SearchProjectAttachments(s.requestContext(r), pc.Project.ID, limit, params.Get("cursor"), params.Get("search"), params.Get("type"), params.Get("sort"))
 		if err != nil {
 			writeStoreErr(w, err, true)
 			return true
@@ -319,6 +320,11 @@ func writeAttachmentReadError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) writeAttachmentMutationError(w http.ResponseWriter, err error) {
+	var conflict *store.AttachmentConflictError
+	if errors.As(err, &conflict) {
+		writeError(w, http.StatusConflict, "CONFLICT", "attachment already exists in this project", map[string]any{"reason": conflict.Reason, "filename": conflict.Filename})
+		return
+	}
 	switch {
 	case errors.Is(err, attachmentblob.ErrTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "attachment too large", validationDetails("attachment_too_large", nil))

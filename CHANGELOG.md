@@ -2,6 +2,22 @@
 
 > **Upgrades:** No breaking changes for **3.7.0 ≤ v ≤ 3.42.x** unless noted below. Notable upgrade impact: **3.22.0** (MCP/OAuth), **3.24.0** (MCP tool names), **3.26.0** (MCP project tags), **3.29.0** (MCP JSON-RPC error/`board_get` identity), **3.30.0** (reversible per-project sprint capability), **3.31.0** (per-project priority tiers), **3.33.0** (Agenda ICS feeds need `SCRUMBOY_ENCRYPTION_KEY`), **3.33.12** (webhook destinations must be publicly routable), **3.35.0** (backup format 1.2; Trello closed-card titles), **3.41.0** (`.sbz` archive format 1.4; older versions cannot import new archives) - see those releases.
 
+## [3.46.0] - 2026-12-04
+
+### Added
+
+- **Project attachments (issue #390, PR #392)** - A project-owned attachment repository in the story Notes | Attachments tabs. Upload, download, copy links, insert Markdown links in Notes, rename and delete using existing project roles. Files are shared by all stories in the project and retained independently of story deletion. Maintainers manage files; eligible assigned Contributors can upload. Authenticated project members can download.
+- **Two attachment admission policies** - Restricted mode accepts PNG, JPEG, GIF, TXT, Markdown, CSV, DOCX, XLSX, PPTX, PDF and ZIP. Set `SCRUMBOY_ATTACHMENT_ALLOW_ALL_TYPES=true` to accept arbitrary non-empty files within the existing safety and resource limits. Neither policy scans for malware. Set `SCRUMBOY_ATTACHMENTS_ENABLED=false` to disable interactive attachment access without deleting retained data or disabling backup recovery.
+- **Compact attachment browser** - Fetch only when the Attachments tab opens; browse metadata in a bounded scrolling list with server-side filename search, type filtering, newest/oldest ordering and on-scroll pagination. A single toolbar acts on the selected attachment. Dates expose full local 12-hour timestamps; right-click or the row menu copies file details. Narrow screens use stacked controls and compact rows.
+- **Project-scoped uniqueness** - Duplicate exact bytes (SHA-256) and Unicode-normalized, case-folded filenames are rejected, including concurrent uploads and conflicting renames. Identical files may belong to different projects. Localized conflict messages identify the existing filename; no files are silently overwritten.
+- **Attachment-aware backup archives** - `.sbz` format 1.5 includes every project attachment, even unreferenced files. Logical imports verify metadata and exact bytes, mint fresh UUIDs and remap canonical relative Markdown attachment links. Versions 1.3 and 1.4 remain readable; compatible plain JSON exports stay at format 1.2.
+
+### Security and upgrade notes
+
+- Attachments are stored under extensionless UUID paths and served only as authenticated forced downloads with restrictive headers. Project ownership, size limits, shared storage quotas, integrity checks and bounded admission remain mandatory in both file-type policies.
+- Older releases cannot import 1.5 archives. Full-instance disaster recovery must preserve the database, assets and attachment blob roots together.
+- Unreleased development databases containing duplicate attachments must be cleaned up before migration 103. The migration rejects conflicts atomically rather than deleting or merging files. No previously released migration is changed.
+
 ## [3.45.0] - 2026-11-27
 
 ### Added

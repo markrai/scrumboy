@@ -639,9 +639,10 @@ func buildSuccessfulAttachmentArchive(b *testing.B, projects, attachmentCount, a
 	if projects <= 0 || attachmentCount <= 0 || attachmentCount%projects != 0 {
 		b.Fatal("invalid successful archive workload dimensions")
 	}
+	if attachmentBytes < 4 {
+		b.Fatal("unique attachment payloads need at least four bytes")
+	}
 	payload := bytes.Repeat([]byte{0xa5}, attachmentBytes)
-	sum := sha256.Sum256(payload)
-	checksum := hex.EncodeToString(sum[:])
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	data := &store.ExportData{
 		Version:    version.ArchiveExportFormatVersion,
@@ -667,13 +668,15 @@ func buildSuccessfulAttachmentArchive(b *testing.B, projects, attachmentCount, a
 	ids := make([]string, 0, attachmentCount)
 	for i := 0; i < attachmentCount; i++ {
 		id := fmt.Sprintf("00000000-0000-4000-8000-%012x", i+1)
+		binary.LittleEndian.PutUint32(payload, uint32(i+1))
+		sum := sha256.Sum256(payload)
 		attachment := store.AttachmentExport{
 			ID:                id,
-			Filename:          "opaque",
+			Filename:          fmt.Sprintf("opaque-%d", i+1),
 			DetectedMediaType: "application/octet-stream",
 			ValidationProfile: "qualification-opaque-v1",
 			SizeBytes:         int64(attachmentBytes),
-			SHA256:            checksum,
+			SHA256:            hex.EncodeToString(sum[:]),
 			UploaderPublicID:  "qualification-user",
 			UploaderName:      "Qualification User",
 			CreatedAt:         now,
@@ -693,8 +696,11 @@ func buildSuccessfulAttachmentArchive(b *testing.B, projects, attachmentCount, a
 		_ = f.Close()
 		b.Fatal(err)
 	}
+	var payloadIndex uint32
 	for _, project := range data.Projects {
 		for _, attachment := range project.Attachments {
+			payloadIndex++
+			binary.LittleEndian.PutUint32(payload, payloadIndex)
 			if err := w.WriteAttachment(attachment, bytes.NewReader(payload)); err != nil {
 				_ = f.Close()
 				b.Fatal(err)
@@ -744,7 +750,7 @@ func validateSuccessfulAttachmentArchive(b *testing.B, workload successfulArchiv
 // creates either the maximum supported attachment count or a default-budget 1 GiB project archive.
 func BenchmarkValidateScrumboyArchive(b *testing.B) {
 	b.Run("aggregate_100000_attachments", func(b *testing.B) {
-		workload := buildSuccessfulAttachmentArchive(b, 100, 100_000, 1)
+		workload := buildSuccessfulAttachmentArchive(b, 100, 100_000, 4)
 		b.ReportAllocs()
 		b.SetBytes(workload.size)
 		b.ResetTimer()
@@ -860,4 +866,37 @@ func FuzzOpen(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestArchiveRejectsDuplicateAttachmentNamesAndContent(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name string
+		body []byte
+	}{
+		{"RE\u0301SUME\u0301.TXT", []byte("distinct")},
+		{"different.txt", []byte("first")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			firstBody := []byte("first")
+			firstHash, secondHash := sha256.Sum256(firstBody), sha256.Sum256(tc.body)
+			first := store.AttachmentExport{
+				ID: idA, Filename: "Résumé.txt", FileExtension: "txt", DetectedMediaType: "text/plain",
+				ValidationProfile: "utf8-text-v1", SizeBytes: int64(len(firstBody)),
+				SHA256: hex.EncodeToString(firstHash[:]), CreatedAt: now, UpdatedAt: now,
+			}
+			second := first
+			second.ID, second.Filename, second.SizeBytes, second.SHA256 = idB, tc.name, int64(len(tc.body)), hex.EncodeToString(secondHash[:])
+			data := &store.ExportData{Version: version.ArchiveExportFormatVersion, ExportedAt: now, Mode: "full", Scope: "project",
+				Projects: []store.ProjectExport{{Slug: "one", Name: "One", Attachments: []store.AttachmentExport{first, second}}}}
+			raw := rawZip(t, []rawEntry{
+				{name: ManifestName, data: manifestJSON(t, data)},
+				{name: AttachmentEntryName(first.ID), data: firstBody},
+				{name: AttachmentEntryName(second.ID), data: tc.body},
+			})
+			if _, err := Open(bytes.NewReader(raw), int64(len(raw)), DefaultLimits); err == nil || !strings.Contains(err.Error(), "duplicate attachment") {
+				t.Fatalf("duplicate archive: %v", err)
+			}
+		})
+	}
 }

@@ -176,9 +176,32 @@
             <button class="btn todo-attachments__upload" id="todoAttachmentUploadButton" type="button" aria-describedby="todoAttachmentsHint todoAttachmentsFormats" ><svg class="lucide" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5M12 3v12"/></svg><span data-i18n-text="todo.attachments.upload">Upload</span></button>
             <input id="todoAttachmentUpload" type="file" multiple hidden />
           </div>
+          <div class="todo-attachments__filters" id="todoAttachmentsFilters" hidden>
+            <input class="input" id="todoAttachmentsSearch" type="search" maxlength="255" autocomplete="off" placeholder="Search attachments" aria-label="Search attachments" data-i18n-placeholder="todo.attachments.search" data-i18n-aria-label="todo.attachments.search" />
+            <select class="input" id="todoAttachmentsType" aria-label="File type" data-i18n-aria-label="todo.attachments.fileType">
+              <option value="" data-i18n-text="todo.attachments.allTypes">All types</option>
+              <option value="images" data-i18n-text="todo.attachments.images">Images</option>
+              <option value="documents" data-i18n-text="todo.attachments.documents">Documents</option>
+              <option value="archives" data-i18n-text="todo.attachments.archives">Archives</option>
+              <option value="other" data-i18n-text="todo.attachments.other">Other</option>
+            </select>
+            <select class="input" id="todoAttachmentsSort" aria-label="Sort" data-i18n-aria-label="board.filters.sort">
+              <option value="newest" data-i18n-text="board.filters.newestFirst">Newest first</option>
+              <option value="oldest" data-i18n-text="board.filters.oldestFirst">Oldest first</option>
+            </select>
+          </div>
+          <div class="todo-attachments__scroll" id="todoAttachmentsScroll" tabindex="0" role="region" aria-label="Project attachments" data-i18n-aria-label="todo.attachments.projectTitle">
+            <div class="todo-attachments__columns" id="todoAttachmentsColumns" hidden aria-hidden="true">
+              <span data-i18n-text="todo.attachments.filename">Filename</span><span data-i18n-text="todo.attachments.size">Size</span><span data-i18n-text="todo.attachments.date">Date</span><span data-i18n-text="todo.attachments.uploader">Uploaded by</span><span></span>
+            </div>
+            <div class="todo-attachments__list" id="todoAttachmentsList"></div>
+          </div>
           <div class="todo-attachments__status" id="todoAttachmentsStatus" role="status" aria-live="polite"></div>
-          <div class="todo-attachments__list" id="todoAttachmentsList"></div>
-          <button class="btn btn--ghost todo-attachments__more" id="todoAttachmentsMore" type="button" hidden data-i18n-text="common.loadMore">Load more</button>
+          <button class="btn btn--ghost" id="todoAttachmentsRetry" type="button" hidden data-i18n-text="common.retry">Retry</button>
+          <div class="todo-attachments__selection" id="todoAttachmentsSelection"></div>
+          <div class="todo-attachments__menu" id="todoAttachmentsMenu" popover="manual" role="menu" hidden>
+            <button class="btn btn--ghost" id="todoAttachmentsCopyDetails" type="button" role="menuitem" data-i18n-text="todo.attachments.copyDetails">Copy details</button>
+          </div>
         </div>
 
         <label class="field">

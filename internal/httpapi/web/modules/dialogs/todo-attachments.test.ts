@@ -23,7 +23,7 @@ vi.mock('../state/selectors.js', () => ({
 }));
 vi.mock('../i18n/index.js', () => ({
   t: (key: string) => key,
-  formatDate: () => 'date',
+  formatDate: (value: string, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(new Date(value)),
   apiErrorMessage: () => 'error',
 }));
 vi.mock('../utils.js', () => ({
@@ -39,8 +39,10 @@ function mount(): void {
     <div id="todoNotesPanel"></div><div id="todoAttachmentsPanel" hidden></div>
     <button id="todoAttachmentUploadButton" type="button">Upload</button><input id="todoAttachmentUpload" type="file" hidden />
     <div id="todoAttachmentsFormats" hidden></div>
-    <div id="todoAttachmentsStatus"></div><div id="todoAttachmentsList"></div>
-    <button id="todoAttachmentsMore"></button>`;
+    <div id="todoAttachmentsFilters"><input id="todoAttachmentsSearch" /><select id="todoAttachmentsType"><option value=""></option><option value="images">Images</option></select><select id="todoAttachmentsSort"><option value="newest">Newest</option><option value="oldest">Oldest</option></select></div>
+    <div id="todoAttachmentsScroll"><div id="todoAttachmentsColumns"></div><div id="todoAttachmentsList"></div></div>
+    <div id="todoAttachmentsStatus"></div><button id="todoAttachmentsRetry" hidden></button>
+    <div id="todoAttachmentsSelection"></div><div id="todoAttachmentsMenu" hidden><button id="todoAttachmentsCopyDetails"></button></div>`;
 }
 
 function page(filename = 'Requirements.txt', nextCursor: string | null = null, id = '11111111-1111-4111-8111-111111111111') {
@@ -104,6 +106,50 @@ describe('todo project attachments', () => {
     (document.querySelector('[data-action="insert"]') as HTMLButtonElement).click();
     expect(insertNotes).toHaveBeenCalledWith('[Requirements.txt](/attachments/11111111-1111-4111-8111-111111111111)');
     expect((document.getElementById('todoNotesPanel') as HTMLElement).hidden).toBe(false);
+  });
+
+  it('loads only after opening the tab and uses one action toolbar for the selected file', async () => {
+    const first = page('First.txt');
+    const second = page('Second.txt', null, '22222222-2222-4222-8222-222222222222').items[0];
+    mocks.apiFetch.mockResolvedValue({ ...first, items: [...first.items, second] });
+    const mod = await setup();
+    const insertNotes = vi.fn(() => true);
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes });
+    expect(mocks.apiFetch).not.toHaveBeenCalled();
+    document.getElementById('todoAttachmentsTab')!.click();
+    await vi.waitFor(() => expect(document.querySelectorAll('.todo-attachment')).toHaveLength(2));
+    expect(document.querySelectorAll('.todo-attachment__actions')).toHaveLength(1);
+    expect(document.querySelectorAll('.todo-attachment__date[title]')).toHaveLength(2);
+    expect(document.querySelector('.todo-attachment__date')?.getAttribute('title')).toContain('12:00:00 AM');
+    (document.querySelectorAll('.todo-attachment__select')[1] as HTMLButtonElement).click();
+    expect(document.querySelector('.todo-attachment.is-selected .todo-attachment__name')?.textContent).toBe('Second.txt');
+    expect(document.querySelector('#todoAttachmentsSelection a[download]')?.getAttribute('href')).toBe('/attachments/' + second.id);
+    (document.querySelector('[data-action="insert"]') as HTMLButtonElement).click();
+    expect(insertNotes).toHaveBeenCalledWith('[Second.txt](/attachments/' + second.id + ')');
+  });
+
+  it('debounces search and discards the old list before requesting the filtered page', async () => {
+    mocks.apiFetch.mockResolvedValueOnce(page('Original.txt', 'next')).mockResolvedValueOnce(page('Result.txt'));
+    const mod = await setup();
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'create', todoLocalId: null, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
+    expect(mocks.apiFetch).not.toHaveBeenCalled();
+    document.getElementById('todoAttachmentsTab')!.click();
+    await vi.waitFor(() => expect(document.querySelector('.todo-attachment__name')?.textContent).toBe('Original.txt'));
+    const search = document.getElementById('todoAttachmentsSearch') as HTMLInputElement;
+    for (const value of ['r', 're', 'result']) {
+      search.value = value;
+      search.dispatchEvent(new Event('input'));
+    }
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('.todo-attachment')).toBeNull();
+    await vi.waitFor(() => expect(document.querySelector('.todo-attachment__name')?.textContent).toBe('Result.txt'));
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(2);
+    const query = new URL(mocks.apiFetch.mock.calls[1][0], 'https://app.test').searchParams;
+    expect(query.get('search')).toBe('result');
+    expect(query.has('cursor')).toBe(false);
+    expect(query.has('todo')).toBe(false);
   });
 
   it('supports keyboard tab navigation and keeps one tab in the focus order', async () => {
@@ -255,7 +301,7 @@ describe('todo project attachments', () => {
       mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
     document.getElementById('todoAttachmentsTab')!.click();
     await vi.waitFor(() => expect(document.body.textContent).toContain('Original.txt'));
-    (document.getElementById('todoAttachmentsMore') as HTMLButtonElement).click();
+    document.getElementById('todoAttachmentsScroll')!.dispatchEvent(new Event('scroll'));
     await vi.waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(2));
 
     chooseFiles(new File(['new'], 'Uploaded.txt'));
@@ -282,7 +328,7 @@ describe('todo project attachments', () => {
       mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
     document.getElementById('todoAttachmentsTab')!.click();
     await vi.waitFor(() => expect(document.body.textContent).toContain('Original.txt'));
-    (document.getElementById('todoAttachmentsMore') as HTMLButtonElement).click();
+    document.getElementById('todoAttachmentsScroll')!.dispatchEvent(new Event('scroll'));
     (document.querySelector('[data-action="rename"]') as HTMLButtonElement).click();
     await vi.waitFor(() => expect(document.body.textContent).toContain('Renamed.txt'));
     stalePage.resolve(page('Stale-page.txt'));
@@ -303,7 +349,7 @@ describe('todo project attachments', () => {
       mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
     document.getElementById('todoAttachmentsTab')!.click();
     await vi.waitFor(() => expect(document.body.textContent).toContain('Delete-me.txt'));
-    (document.getElementById('todoAttachmentsMore') as HTMLButtonElement).click();
+    document.getElementById('todoAttachmentsScroll')!.dispatchEvent(new Event('scroll'));
     (document.querySelector('[data-action="delete"]') as HTMLButtonElement).click();
     await vi.waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(4));
     await vi.waitFor(() => expect(document.body.textContent).not.toContain('Delete-me.txt'));

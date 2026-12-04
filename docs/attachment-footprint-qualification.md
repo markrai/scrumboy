@@ -125,6 +125,50 @@ its workload and sampling on Linux rather than treating the PowerShell results a
    window at 580–630 seconds. Preserve raw samples and calculate D/E deltas before deleting the
    disposable root.
 
+## Linux results recorded 2026-12-04
+
+The completed VEGA run compared only D/E on the same binary from commit
+`50821311f689a05d44f07ac5821330926aae6c2e`. Historical A-C Linux rebuilds and frontend
+transfer measurements were not repeated. The isolated checkout was under a RAM-backed
+temporary directory, with clean child environments, separate databases and loopback ports.
+Each configuration used five fresh starts, five warm restarts, 30 warmed board and story
+reads, and 660 one-second idle observations after the warmup. D used restricted admission;
+E disabled interactive attachments. The harness verified the capability endpoint accordingly.
+
+Binary size: 47,217,680 bytes in both modes. SHA-256:
+`6bd455f41f3600f68d648e4bc069be82e142a9ace2230496c5ff4a8962bb9607`.
+
+| Metric | D enabled | E disabled |
+| --- | ---: | ---: |
+| Cold startup ms | 162.6529 / 175.0113 | 174.6974 / 226.2805 |
+| Warm startup ms | 59.4193 / 60.8572 | 60.5052 / 73.9336 |
+| Board read ms | 2.4269 / 5.6646 | 5.2796 / 6.2963 |
+| Story read ms | 1.7300 / 4.2621 | 4.1099 / 4.2084 |
+| Steady RSS MiB | 30.9453 / 32.6133 | 30.8242 / 32.5195 |
+| Steady anonymous MiB | 10.3633 / 12.0312 | 10.4297 / 12.1250 |
+| Steady one-core CPU % | 0 / 0 | 0 / 0 |
+| Steady threads | 11 / 11 | 12 / 12 |
+| Steady file descriptors | 10 / 10 | 10 / 10 |
+| Idle read/write bytes | 0 / 0 | 0 / 0 |
+
+Values are median / p95 except cumulative I/O. Each steady window contained 580 samples;
+the reconcile and orphan-sweep windows contained 30 and 50 samples respectively. Reconcile
+RSS p95 was 32.6133 / 32.5195 MiB (D/E), and orphan-sweep RSS p95 was 30.9453 / 30.6367 MiB.
+CPU median and p95 were zero in both windows for both configurations; this is a sampling
+resolution result, not proof of zero work.
+
+The enabled-minus-disabled median RSS was +0.1211 MiB (about 124 KiB), consistent with
+negligible observed empty-repository idle overhead. Sequential measurements on a shared
+host cannot establish a causal latency improvement. Linux RSS/anonymous memory is not
+equivalent to Windows working set/private memory. RAM-backed storage and empty blob
+roots do not establish physical disk throughput or populated-repository sweep performance.
+The evidence directory reported by the harness was
+`/tmp/scrumboy-qualification.HDhiYV/results/linux-footprint-ltc0b052`; preservation outside
+tmpfs is an operator responsibility.
+
+These are pre-uniqueness measurements, not measurements of the final 3.46.0 candidate.
+The two new unique indexes do not change the interactive master-switch model.
+
 ## Known non-blocking defect
 
 Copy restoration of a project whose slug is already at the maximum length can append `-imported` and

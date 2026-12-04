@@ -444,6 +444,7 @@ type storeAPI interface {
 	AuthorizeAttachmentUpload(ctx context.Context, projectID, todoLocalID int64) error
 	CreateProjectAttachment(ctx context.Context, in store.CreateProjectAttachmentInput) (store.ProjectAttachment, error)
 	ListProjectAttachments(ctx context.Context, projectID int64, limit int, cursor string) (store.AttachmentPage, error)
+	SearchProjectAttachments(ctx context.Context, projectID int64, limit int, cursor, search, kind, order string) (store.AttachmentPage, error)
 	GetAttachmentForServe(ctx context.Context, uuid string) (store.ProjectAttachment, error)
 	RenameProjectAttachment(ctx context.Context, uuid, filename string) (store.ProjectAttachment, error)
 	DeleteProjectAttachment(ctx context.Context, uuid string) (store.AttachmentFileRef, error)

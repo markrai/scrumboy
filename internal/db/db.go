@@ -2,13 +2,26 @@ package db
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+
+	"scrumboy/internal/attachments/filename"
 )
+
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction("scrumboy_attachment_filename_key", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		name, ok := args[0].(string)
+		if !ok {
+			return nil, fmt.Errorf("attachment filename must be text")
+		}
+		return filename.Key(name), nil
+	})
+}
 
 type Options struct {
 	BusyTimeout int

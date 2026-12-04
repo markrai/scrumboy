@@ -237,6 +237,9 @@ func validateBackupData(data *ExportData, fromArchive bool) error {
 	}
 	ceiling := time.Now().UTC().UnixMilli() + importArchivedAtFutureSlackMs
 	for _, project := range data.Projects {
+		if err := ValidateAttachmentProjectUniqueness(project.Attachments); err != nil {
+			return err
+		}
 		localIDs := make(map[int64]struct{}, len(project.Todos))
 		for _, todo := range project.Todos {
 			if todo.LocalID != 0 {

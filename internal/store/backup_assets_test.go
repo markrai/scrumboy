@@ -264,3 +264,40 @@ func TestImportWithAssetsRejectsJSONVersion(t *testing.T) {
 		t.Fatalf("1.2 data via archive path: %v", err)
 	}
 }
+
+func TestImportRejectsDuplicateAttachmentManifestBeforeStaging(t *testing.T) {
+	st, sqlDB, ctx, p := setupAssetOwnedProject(t)
+	data, err := st.ExportProject(ctx, ModeFull, p.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data.Version = version.ArchiveExportFormatVersion
+	data.Scope = "project"
+	now := time.Now().UTC()
+	first := AttachmentExport{
+		ID: newTestAssetUUID(t), Filename: "Résumé.txt", DetectedMediaType: "text/plain",
+		FileExtension: "txt", ValidationProfile: "utf8-text-v1", SizeBytes: 7,
+		SHA256: randomSHA256Hex(t), CreatedAt: now, UpdatedAt: now,
+	}
+	for _, tc := range []struct {
+		name string
+		sha  string
+	}{
+		{"RE\u0301SUME\u0301.TXT", randomSHA256Hex(t)},
+		{"different.txt", first.SHA256},
+	} {
+		second := first
+		second.ID, second.Filename, second.SHA256 = newTestAssetUUID(t), tc.name, tc.sha
+		data.Projects[0].Attachments = []AttachmentExport{first, second}
+		_, err := st.ImportProjectsWithAssets(ctx, data, ModeFull, "copy", &ImportAssetPlan{})
+		if !errors.Is(err, ErrValidation) {
+			t.Fatalf("duplicate manifest: %v", err)
+		}
+	}
+	if countRows(t, sqlDB, `SELECT COUNT(*) FROM project_attachments`) != 0 {
+		t.Fatal("duplicate manifest created attachments")
+	}
+	if countRows(t, sqlDB, `SELECT COUNT(*) FROM projects`) != 1 {
+		t.Fatal("duplicate manifest changed project count")
+	}
+}
