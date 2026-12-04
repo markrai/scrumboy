@@ -122,6 +122,26 @@ test("restricted browser UI accepts PDF and ZIP, rejects HTML, and shows localiz
   await expect(attachmentRow(page, "deterministic.pdf")).toBeVisible();
   await expect(attachmentRow(page, "empty.zip")).toBeVisible();
   await expect(page.locator("#todoAttachmentUploadButton")).toBeEnabled();
+  const help = page.locator(".todo-attachments__help");
+  await expect(help).not.toHaveAttribute("open", "");
+  await expect(page.locator("#todoAttachmentsHint")).toBeHidden();
+  await help.locator("summary").click();
+  await expect(page.locator("#todoAttachmentsHint")).toBeVisible();
+  await help.locator("summary").click();
+  const row = attachmentRow(page, "deterministic.pdf");
+  const actions = row.locator(".todo-attachment__actions > *");
+  await expect(actions).toHaveCount(6);
+  for (const width of [900, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(async () => actions.evaluateAll((elements) => {
+      const boxes = elements.map((element) => element.getBoundingClientRect());
+      return boxes[0].top === boxes[1].top && boxes[1].top === boxes[2].top
+        && boxes[3].top === boxes[4].top && boxes[4].top === boxes[5].top
+        && boxes[3].top >= boxes[0].bottom;
+    })).toBe(true);
+    expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  }
+  await page.setViewportSize({ width: 900, height: 900 });
   await input.setInputFiles({ name: "rejected.html", mimeType: "text/html", buffer: HTML });
   await expect(page.locator("#toast")).toHaveText("Este tipo de archivo adjunto no se admite.");
   await expect(attachmentRow(page, "rejected.html")).toHaveCount(0);
