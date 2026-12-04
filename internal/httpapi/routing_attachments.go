@@ -49,7 +49,8 @@ func (s *Server) handleBoardAttachmentRoutes(w http.ResponseWriter, r *http.Requ
 			}
 			limit = n
 		}
-		page, err := s.store.ListProjectAttachments(s.requestContext(r), pc.Project.ID, limit, r.URL.Query().Get("cursor"))
+		params := r.URL.Query()
+		page, err := s.store.SearchProjectAttachments(s.requestContext(r), pc.Project.ID, limit, params.Get("cursor"), params.Get("search"), params.Get("type"), params.Get("sort"))
 		if err != nil {
 			writeStoreErr(w, err, true)
 			return true

@@ -503,3 +503,35 @@ func TestAttachmentArchiveMetadataAcceptsHistoricalClassification(t *testing.T) 
 		t.Fatalf("noncanonical classification: %v", err)
 	}
 }
+
+func TestAttachmentSearchFiltersAndCursor(t *testing.T) {
+	f := newAttachmentFixture(t, AssetBudgets{})
+	ctx := WithUserID(f.ctx, f.owner.ID)
+	for i, name := range []string{"Résumé.txt", "other.txt", "RE-SUMMARY.pdf", "photo.png"} {
+		in := attachmentInput(f, uuid.NewString(), 1, strings.Repeat(string(rune('a'+i)), 64))
+		in.Filename = name
+		in.FileExtension = attachmentFilenameExtension(name)
+		if _, err := f.st.CreateProjectAttachment(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := f.st.SearchProjectAttachments(ctx, f.project.ID, 25, "", "RE\u0301SUME\u0301", "documents", "newest")
+	if err != nil || len(page.Items) != 1 || page.Items[0].Filename != "Résumé.txt" {
+		t.Fatalf("search = %+v, %v", page, err)
+	}
+	first, err := f.st.SearchProjectAttachments(ctx, f.project.ID, 1, "", "", "documents", "oldest")
+	if err != nil || len(first.Items) != 1 || first.NextCursor == nil || first.Items[0].Filename != "Résumé.txt" {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	second, err := f.st.SearchProjectAttachments(ctx, f.project.ID, 1, *first.NextCursor, "", "documents", "oldest")
+	if err != nil || len(second.Items) != 1 || second.Items[0].Filename != "other.txt" {
+		t.Fatalf("second = %+v, %v", second, err)
+	}
+	page, err = f.st.SearchProjectAttachments(ctx, f.project.ID, 25, "", "%", "", "")
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("literal search = %+v, %v", page, err)
+	}
+	if _, err := f.st.SearchProjectAttachments(ctx, f.project.ID, 25, "", "", "", "invalid"); !errors.Is(err, ErrValidation) {
+		t.Fatalf("invalid sort = %v", err)
+	}
+}

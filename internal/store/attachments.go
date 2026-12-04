@@ -306,6 +306,19 @@ func attachmentCursor(a ProjectAttachment) string {
 // ListProjectAttachments returns a bounded newest-first project repository. Authorization is
 // re-evaluated for every page and service identities are intentionally ineligible.
 func (s *Store) ListProjectAttachments(ctx context.Context, projectID int64, limit int, cursor string) (AttachmentPage, error) {
+	return s.SearchProjectAttachments(ctx, projectID, limit, cursor, "", "", "")
+}
+
+func (s *Store) SearchProjectAttachments(ctx context.Context, projectID int64, limit int, cursor, search, kind, order string) (AttachmentPage, error) {
+	if len(search) > maxAttachmentFilenameBytes || !utf8.ValidString(search) || strings.IndexByte(search, 0) >= 0 {
+		return AttachmentPage{}, fmt.Errorf("%w: invalid attachment search", ErrValidation)
+	}
+	if order != "" && order != "newest" && order != "oldest" {
+		return AttachmentPage{}, fmt.Errorf("%w: invalid attachment order", ErrValidation)
+	}
+	if kind != "" && kind != "images" && kind != "documents" && kind != "archives" && kind != "other" {
+		return AttachmentPage{}, fmt.Errorf("%w: invalid attachment type filter", ErrValidation)
+	}
 	if limit <= 0 {
 		limit = 25
 	}
@@ -322,15 +335,33 @@ func (s *Store) ListProjectAttachments(ctx context.Context, projectID int64, lim
 	}
 	query := `SELECT ` + projectAttachmentColumns + ` FROM project_attachments WHERE project_id = ?`
 	args := []any{projectID}
+	if key := attachmentfilename.Key(search); key != "" {
+		query += ` AND instr(filename_key, ?) > 0`
+		args = append(args, key)
+	}
+	switch kind {
+	case "images":
+		query += ` AND file_extension IN ('png','jpg','jpeg','gif','webp','svg','bmp','tif','tiff','avif','heic')`
+	case "documents":
+		query += ` AND file_extension IN ('txt','md','csv','pdf','doc','docx','xls','xlsx','ppt','pptx','odt','ods','odp','rtf')`
+	case "archives":
+		query += ` AND file_extension IN ('zip','7z','rar','tar','gz','bz2','xz')`
+	case "other":
+		query += ` AND file_extension NOT IN ('png','jpg','jpeg','gif','webp','svg','bmp','tif','tiff','avif','heic','txt','md','csv','pdf','doc','docx','xls','xlsx','ppt','pptx','odt','ods','odp','rtf','zip','7z','rar','tar','gz','bz2','xz')`
+	}
+	comparison, direction := "<", "DESC"
+	if order == "oldest" {
+		comparison, direction = ">", "ASC"
+	}
 	if cursor != "" {
 		created, id, err := parseAttachmentCursor(cursor)
 		if err != nil {
 			return AttachmentPage{}, err
 		}
-		query += ` AND (created_at < ? OR (created_at = ? AND id < ?))`
+		query += " AND (created_at " + comparison + " ? OR (created_at = ? AND id " + comparison + " ?))"
 		args = append(args, created, created, id)
 	}
-	query += ` ORDER BY created_at DESC, id DESC LIMIT ?`
+	query += " ORDER BY created_at " + direction + ", id " + direction + " LIMIT ?"
 	args = append(args, limit+1)
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
