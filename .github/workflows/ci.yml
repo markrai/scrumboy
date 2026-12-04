@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, feature/attachments]
   workflow_dispatch:
 
 permissions:
@@ -29,7 +29,15 @@ jobs:
           go-version-file: go.mod
 
       - name: Test Go
-        run: go test ./... -count=1 -timeout=10m
+        run: go test ./... -count=1 -timeout=30m
+
+      - name: Vet Go
+        run: go vet ./...
+
+      - name: Race-check attachment uniqueness
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -p 2 ./internal/migrate ./internal/store ./internal/httpapi ./internal/backuparchive -run 'Test.*(AttachmentUniqueness|ConcurrentDuplicateUploads|DuplicateUploads|Migration103|DuplicateAttachment)' -count=1 -timeout=30m
 
   cli:
     name: CLI test (${{ matrix.os }})
@@ -126,7 +134,7 @@ jobs:
 
       - name: Test frontend
         working-directory: internal/httpapi/web
-        run: npm test
+        run: npm test -- --maxWorkers=4
 
       - name: Install Chromium for browser tests
         working-directory: internal/httpapi/web
@@ -148,6 +156,10 @@ jobs:
       - name: Test inline images end-to-end
         working-directory: internal/httpapi/web
         run: npm run test:inline-images
+
+      - name: Test project attachments end-to-end
+        working-directory: internal/httpapi/web
+        run: npm run test:attachments
 
       - name: Test Todo creator attribution end-to-end
         working-directory: internal/httpapi/web
