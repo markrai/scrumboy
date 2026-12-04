@@ -63,13 +63,7 @@ function setStatus(message) {
         status.textContent = message;
 }
 function clearAdmissionCapability() {
-    const input = el('todoAttachmentUpload');
-    const formats = el('todoAttachmentsFormats');
-    input?.removeAttribute('accept');
-    if (formats) {
-        formats.textContent = '';
-        formats.hidden = true;
-    }
+    el('todoAttachmentUpload')?.removeAttribute('accept');
 }
 function normalizeAdmissionCapability(page) {
     if (!Array.isArray(page.supportedExtensions))
@@ -91,21 +85,14 @@ function normalizeAdmissionCapability(page) {
 }
 function applyAdmissionCapability(capability) {
     const input = el('todoAttachmentUpload');
-    const formats = el('todoAttachmentsFormats');
-    if (!input || !formats)
+    if (!input)
         return;
     if (capability.admissionPolicy === 'unrestricted') {
         input.removeAttribute('accept');
-        formats.textContent = t('todo.attachments.formatsUnrestricted');
     }
     else {
-        const extensions = capability.supportedExtensions;
-        input.accept = extensions.map((extension) => `.${extension}`).join(',');
-        formats.textContent = t('todo.attachments.formatsRestricted', {
-            formats: extensions.map((extension) => extension.toUpperCase()).join(', '),
-        });
+        input.accept = capability.supportedExtensions.map((extension) => `.${extension}`).join(',');
     }
-    formats.hidden = false;
 }
 function cancelListRequest() {
     listRequestId++;

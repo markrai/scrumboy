@@ -38,7 +38,6 @@ function mount(): void {
     <div id="todoContentTabs"><button id="todoNotesTab"></button><button id="todoAttachmentsTab"></button></div>
     <div id="todoNotesPanel"></div><div id="todoAttachmentsPanel" hidden></div>
     <button id="todoAttachmentUploadButton" type="button">Upload</button><input id="todoAttachmentUpload" type="file" hidden />
-    <div id="todoAttachmentsFormats" hidden></div>
     <div id="todoAttachmentsFilters"><input id="todoAttachmentsSearch" /><select id="todoAttachmentsType"><option value=""></option><option value="images">Images</option></select><select id="todoAttachmentsSort"><option value="newest">Newest</option><option value="oldest">Oldest</option></select></div>
     <div id="todoAttachmentsScroll"><div id="todoAttachmentsColumns"></div><div id="todoAttachmentsList"></div></div>
     <div id="todoAttachmentsStatus"></div><button id="todoAttachmentsRetry" hidden></button>
@@ -194,7 +193,7 @@ describe('todo project attachments', () => {
     const input = document.getElementById('todoAttachmentUpload') as HTMLInputElement;
     expect(input.accept).toContain('.pdf');
     expect(input.accept).toContain('.zip');
-    expect(document.getElementById('todoAttachmentsFormats')?.textContent).toBe('todo.attachments.formatsRestricted');
+    expect(document.getElementById('todoAttachmentsFormats')).toBeNull();
     const picker = vi.spyOn(input, 'click').mockImplementation(() => {});
     (document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).click();
     expect(picker).toHaveBeenCalledOnce();
@@ -208,7 +207,7 @@ describe('todo project attachments', () => {
     document.getElementById('todoAttachmentsTab')!.click();
     await vi.waitFor(() => expect((document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).hidden).toBe(false));
     expect((document.getElementById('todoAttachmentUpload') as HTMLInputElement).hasAttribute('accept')).toBe(false);
-    expect(document.getElementById('todoAttachmentsFormats')?.textContent).toBe('todo.attachments.formatsUnrestricted');
+    expect(document.getElementById('todoAttachmentsFormats')).toBeNull();
   });
 
   it('fails closed when an older backend omits admission capability metadata', async () => {
@@ -222,7 +221,7 @@ describe('todo project attachments', () => {
     expect((document.getElementById('todoAttachmentUpload') as HTMLInputElement).hasAttribute('accept')).toBe(false);
     expect((document.getElementById('todoAttachmentUpload') as HTMLInputElement).disabled).toBe(true);
     expect((document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).hidden).toBe(true);
-    expect(document.getElementById('todoAttachmentsFormats')?.hidden).toBe(true);
+    expect(document.getElementById('todoAttachmentsFormats')).toBeNull();
     expect(document.body.textContent).not.toContain('todo.attachments.formatsUnrestricted');
   });
 
@@ -243,7 +242,7 @@ describe('todo project attachments', () => {
     expect((document.getElementById('todoAttachmentUpload') as HTMLInputElement).hasAttribute('accept')).toBe(false);
     expect((document.getElementById('todoAttachmentUpload') as HTMLInputElement).disabled).toBe(true);
     expect((document.getElementById('todoAttachmentUploadButton') as HTMLButtonElement).hidden).toBe(true);
-    expect(document.getElementById('todoAttachmentsFormats')?.hidden).toBe(true);
+    expect(document.getElementById('todoAttachmentsFormats')).toBeNull();
     expect(document.body.textContent).not.toContain('todo.attachments.formatsUnrestricted');
   });
 

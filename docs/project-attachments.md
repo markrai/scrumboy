@@ -132,9 +132,9 @@ inline within Scrumboy's origin.
   the cursor on filter/sort changes and discards stale responses. Data is scoped to the open
   dialog, not a persistent cross-session cache. The response includes the effective
   `admissionPolicy` and backend-owned `supportedExtensions` capability. The browser derives its file
-  picker and format guidance from those values; absent or malformed capability metadata hides that
-  guidance and never assumes unrestricted admission, preserving cached-client compatibility with older
-  servers. Backend admission remains authoritative. `POST` to the
+  picker restrictions from those values without displaying a format list in the compact header.
+  Absent or malformed capability metadata disables upload and never assumes unrestricted admission,
+  preserving cached-client compatibility with older servers. Backend admission remains authoritative. `POST` to the
   same route accepts exactly one multipart `file` and requires a saved, active eligible story through the
   `todo` query parameter. Upload parsing uses raw multipart parts: any `Content-Transfer-Encoding`
   header is rejected so the staged bytes are exactly the transmitted file-part bytes. The request

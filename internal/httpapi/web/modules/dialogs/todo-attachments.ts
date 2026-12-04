@@ -105,13 +105,7 @@ function setStatus(message: string): void {
 }
 
 function clearAdmissionCapability(): void {
-  const input = el<HTMLInputElement>('todoAttachmentUpload');
-  const formats = el<HTMLElement>('todoAttachmentsFormats');
-  input?.removeAttribute('accept');
-  if (formats) {
-    formats.textContent = '';
-    formats.hidden = true;
-  }
+  el<HTMLInputElement>('todoAttachmentUpload')?.removeAttribute('accept');
 }
 
 function normalizeAdmissionCapability(page: AttachmentPage): AttachmentAdmissionCapability | null {
@@ -132,19 +126,12 @@ function normalizeAdmissionCapability(page: AttachmentPage): AttachmentAdmission
 
 function applyAdmissionCapability(capability: AttachmentAdmissionCapability): void {
   const input = el<HTMLInputElement>('todoAttachmentUpload');
-  const formats = el<HTMLElement>('todoAttachmentsFormats');
-  if (!input || !formats) return;
+  if (!input) return;
   if (capability.admissionPolicy === 'unrestricted') {
     input.removeAttribute('accept');
-    formats.textContent = t('todo.attachments.formatsUnrestricted');
   } else {
-    const extensions = capability.supportedExtensions;
-    input.accept = extensions.map((extension) => `.${extension}`).join(',');
-    formats.textContent = t('todo.attachments.formatsRestricted', {
-      formats: extensions.map((extension) => extension.toUpperCase()).join(', '),
-    });
+    input.accept = capability.supportedExtensions.map((extension) => `.${extension}`).join(',');
   }
-  formats.hidden = false;
 }
 
 function cancelListRequest(): void {

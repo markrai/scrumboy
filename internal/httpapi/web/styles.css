@@ -1047,10 +1047,8 @@ html[data-wallpaper-active] #settingsDialog.dialog {
 .todo-content-tabs[hidden], #todoNotesPanel[hidden], #todoAttachmentsPanel[hidden] { display: none !important; }
 
 .todo-attachments { min-block-size: 180px; margin-block-end: 14px; min-inline-size: 0; container-type: inline-size; }
-.todo-attachments__header { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-block-end: 8px; }
-.todo-attachments__intro { flex: 1 1 180px; min-inline-size: 0; }
-.todo-attachments__help summary { cursor: pointer; color: var(--text); font-size: .9375rem; font-weight: 600; margin: 0; }
-.todo-attachments__header .field__hint { margin-block-start: 4px; color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
+.todo-attachments__header { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-block-end: 8px; }
+.todo-attachments__title { flex: 1 1 0; min-inline-size: 0; color: var(--text); font-size: .9375rem; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 .todo-attachments__upload { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; }
 .todo-attachments__upload[hidden], .todo-attachments__filters[hidden], .todo-attachments__columns[hidden], .todo-attachments__menu[hidden], #todoAttachmentsRetry[hidden] { display: none; }
 .todo-attachments__filters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 6px; margin-block-end: 8px; }

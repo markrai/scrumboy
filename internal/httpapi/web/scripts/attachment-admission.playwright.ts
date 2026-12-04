@@ -104,13 +104,13 @@ test.afterAll(async () => {
   }
 });
 
-test("restricted browser UI accepts PDF and ZIP, rejects HTML, and shows localized guidance", async ({ page }) => {
+test("restricted browser UI accepts PDF and ZIP, rejects HTML, and keeps a compact header", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("scrumboy.locale", "es"));
   await signInPage(page, restrictedClient);
   await openAttachments(page, restricted, restrictedProject.slug, restrictedTodo.title);
   const input = page.locator("#todoAttachmentUpload");
   await expect(input).toHaveAttribute("accept", ".png,.jpg,.jpeg,.gif,.txt,.md,.csv,.docx,.xlsx,.pptx,.pdf,.zip");
-  await expect(page.locator("#todoAttachmentsFormats")).toHaveText("Formatos compatibles: PNG, JPG, JPEG, GIF, TXT, MD, CSV, DOCX, XLSX, PPTX, PDF, ZIP.");
+  await expect(page.locator("#todoAttachmentsFormats")).toHaveCount(0);
   const restrictedChooserPromise = page.waitForEvent("filechooser");
   await page.locator("#todoAttachmentUploadButton").click();
   const restrictedChooser = await restrictedChooserPromise;
@@ -122,12 +122,9 @@ test("restricted browser UI accepts PDF and ZIP, rejects HTML, and shows localiz
   await expect(attachmentRow(page, "deterministic.pdf")).toBeVisible();
   await expect(attachmentRow(page, "empty.zip")).toBeVisible();
   await expect(page.locator("#todoAttachmentUploadButton")).toBeEnabled();
-  const help = page.locator(".todo-attachments__help");
-  await expect(help).not.toHaveAttribute("open", "");
-  await expect(page.locator("#todoAttachmentsHint")).toBeHidden();
-  await help.locator("summary").click();
-  await expect(page.locator("#todoAttachmentsHint")).toBeVisible();
-  await help.locator("summary").click();
+  await expect(page.locator(".todo-attachments__header details")).toHaveCount(0);
+  await expect(page.locator("#todoAttachmentsHint")).toHaveCount(0);
+  await expect(page.locator(".todo-attachments__title")).toBeVisible();
   const row = attachmentRow(page, "deterministic.pdf");
   await row.locator(".todo-attachment__select").click();
   const actions = page.locator("#todoAttachmentsSelection .todo-attachment__actions > *");
@@ -225,7 +222,7 @@ test("unrestricted browser UI accepts opaque fixtures without a picker restricti
   await openAttachments(page, policyInstance, policyProject.slug, policyTodo.title);
   const input = page.locator("#todoAttachmentUpload");
   await expect(input).not.toHaveAttribute("accept", /.+/);
-  await expect(page.locator("#todoAttachmentsFormats")).toHaveText("All file types are accepted. Content is not scanned for malware.");
+  await expect(page.locator("#todoAttachmentsFormats")).toHaveCount(0);
   const unrestrictedChooserPromise = page.waitForEvent("filechooser");
   await page.locator("#todoAttachmentUploadButton").click();
   const unrestrictedChooser = await unrestrictedChooserPromise;
@@ -283,7 +280,8 @@ test("opaque files persist after a restricted restart and remain manageable", as
   policyInstance = await startInstance({}, policyInstance.dataDir, policyInstance.port);
   await signInPage(page, policyClient);
   await openAttachments(page, policyInstance, policyProject.slug, policyTodo.title);
-  await expect(page.locator("#todoAttachmentsFormats")).toContainText("Supported formats:");
+  await expect(page.locator("#todoAttachmentUpload")).toHaveAttribute("accept", ".png,.jpg,.jpeg,.gif,.txt,.md,.csv,.docx,.xlsx,.pptx,.pdf,.zip");
+  await expect(page.locator("#todoAttachmentsFormats")).toHaveCount(0);
   for (const fixture of opaqueFiles) {
     await expect(attachmentRow(page, fixture.name)).toBeVisible();
   }
@@ -366,8 +364,9 @@ for (const capabilityCase of [
     });
     await openAttachments(page, policyInstance, policyProject.slug, policyTodo.title);
     await expect(page.locator("#todoAttachmentUpload")).not.toHaveAttribute("accept", /.+/);
-    await expect(page.locator("#todoAttachmentsFormats")).toBeHidden();
-    await expect(page.locator("#todoAttachmentsFormats")).not.toContainText("All file types");
+    await expect(page.locator("#todoAttachmentsFormats")).toHaveCount(0);
+    await expect(page.locator("#todoAttachmentUploadButton")).toBeHidden();
+    await expect(page.locator("#todoAttachmentUpload")).toBeDisabled();
     await expect(attachmentRow(page, "fixture.HTML")).toBeVisible();
   });
 }
