@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "“{name}” kalıcı olarak silinsin mi? Bu eke giden mevcut bağlantılar çalışmayacak.",
   "todo.attachments.deleted": "Ek silindi.",
   "todo.attachments.deleteFailed": "Ek silinemedi.",
+  "todo.attachments.search": "Ekleri ara",
+  "todo.attachments.fileType": "Dosya türü",
+  "todo.attachments.allTypes": "Tüm türler",
+  "todo.attachments.images": "Görseller",
+  "todo.attachments.documents": "Belgeler",
+  "todo.attachments.archives": "Arşivler",
+  "todo.attachments.other": "Diğer",
+  "todo.attachments.size": "Boyut",
+  "todo.attachments.date": "Tarih",
+  "todo.attachments.uploader": "Yükleyen",
+  "todo.attachments.copyDetails": "Ayrıntıları kopyala",
+  "todo.attachments.detailsCopied": "Ek ayrıntıları kopyalandı.",
+  "todo.attachments.noMatches": "Eşleşen ek yok.",
   "todo.attachments.nativeUnsupported": "Ek aktarımları henüz yerel uygulamada kullanılamıyor. Scrumboy’u bir tarayıcıda kullanın."
 }

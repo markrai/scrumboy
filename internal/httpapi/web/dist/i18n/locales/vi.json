@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "Xóa vĩnh viễn “{name}”? Các liên kết hiện có đến tệp đính kèm này sẽ không còn hoạt động.",
   "todo.attachments.deleted": "Đã xóa tệp đính kèm.",
   "todo.attachments.deleteFailed": "Không thể xóa tệp đính kèm.",
+  "todo.attachments.search": "Tìm tệp đính kèm",
+  "todo.attachments.fileType": "Loại tệp",
+  "todo.attachments.allTypes": "Tất cả loại",
+  "todo.attachments.images": "Hình ảnh",
+  "todo.attachments.documents": "Tài liệu",
+  "todo.attachments.archives": "Tệp lưu trữ",
+  "todo.attachments.other": "Khác",
+  "todo.attachments.size": "Kích thước",
+  "todo.attachments.date": "Ngày",
+  "todo.attachments.uploader": "Người tải lên",
+  "todo.attachments.copyDetails": "Sao chép chi tiết",
+  "todo.attachments.detailsCopied": "Đã sao chép chi tiết tệp đính kèm.",
+  "todo.attachments.noMatches": "Không có tệp đính kèm phù hợp.",
   "todo.attachments.nativeUnsupported": "Tính năng truyền tệp đính kèm chưa có trong ứng dụng gốc. Hãy dùng Scrumboy trong trình duyệt."
 }

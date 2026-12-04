@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "Ufute “{name}” kabisa? Viungo vilivyopo vya kiambatisho hiki havitafanya kazi.",
   "todo.attachments.deleted": "Kiambatisho kimefutwa.",
   "todo.attachments.deleteFailed": "Imeshindwa kufuta kiambatisho.",
+  "todo.attachments.search": "Tafuta viambatisho",
+  "todo.attachments.fileType": "Aina ya faili",
+  "todo.attachments.allTypes": "Aina zote",
+  "todo.attachments.images": "Picha",
+  "todo.attachments.documents": "Hati",
+  "todo.attachments.archives": "Nyaraka zilizobanwa",
+  "todo.attachments.other": "Nyingine",
+  "todo.attachments.size": "Ukubwa",
+  "todo.attachments.date": "Tarehe",
+  "todo.attachments.uploader": "Imepakiwa na",
+  "todo.attachments.copyDetails": "Nakili maelezo",
+  "todo.attachments.detailsCopied": "Maelezo ya kiambatisho yamenakiliwa.",
+  "todo.attachments.noMatches": "Hakuna viambatisho vinavyolingana.",
   "todo.attachments.nativeUnsupported": "Uhamishaji wa viambatisho bado haupatikani katika programu asili. Tumia Scrumboy katika kivinjari."
 }

@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "\"{name}\" স্থায়ীভাবে মুছবেন? এই সংযুক্তির বিদ্যমান লিংকগুলো আর কাজ করবে না।",
   "todo.attachments.deleted": "সংযুক্তি মুছে ফেলা হয়েছে।",
   "todo.attachments.deleteFailed": "সংযুক্তি মুছতে পারেনি।",
+  "todo.attachments.search": "সংযুক্তি খুঁজুন",
+  "todo.attachments.fileType": "ফাইলের ধরন",
+  "todo.attachments.allTypes": "সব ধরন",
+  "todo.attachments.images": "ছবি",
+  "todo.attachments.documents": "নথি",
+  "todo.attachments.archives": "আর্কাইভ",
+  "todo.attachments.other": "অন্যান্য",
+  "todo.attachments.size": "আকার",
+  "todo.attachments.date": "তারিখ",
+  "todo.attachments.uploader": "আপলোড করেছেন",
+  "todo.attachments.copyDetails": "বিবরণ কপি করুন",
+  "todo.attachments.detailsCopied": "সংযুক্তির বিবরণ কপি করা হয়েছে।",
+  "todo.attachments.noMatches": "মিলে যাওয়া সংযুক্তি নেই।",
   "todo.attachments.nativeUnsupported": "নেটিভ অ্যাপে সংযুক্তি স্থানান্তর এখনও উপলভ্য নয়। ব্রাউজারে Scrumboy ব্যবহার করুন।"
 }

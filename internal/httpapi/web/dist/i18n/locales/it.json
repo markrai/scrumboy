@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "Eliminare definitivamente “{name}”? I link esistenti a questo allegato non funzioneranno più.",
   "todo.attachments.deleted": "Allegato eliminato.",
   "todo.attachments.deleteFailed": "Impossibile eliminare l’allegato.",
+  "todo.attachments.search": "Cerca allegati",
+  "todo.attachments.fileType": "Tipo di file",
+  "todo.attachments.allTypes": "Tutti i tipi",
+  "todo.attachments.images": "Immagini",
+  "todo.attachments.documents": "Documenti",
+  "todo.attachments.archives": "Archivi",
+  "todo.attachments.other": "Altro",
+  "todo.attachments.size": "Dimensione",
+  "todo.attachments.date": "Data",
+  "todo.attachments.uploader": "Caricato da",
+  "todo.attachments.copyDetails": "Copia dettagli",
+  "todo.attachments.detailsCopied": "Dettagli allegato copiati.",
+  "todo.attachments.noMatches": "Nessun allegato corrispondente.",
   "todo.attachments.nativeUnsupported": "Il trasferimento degli allegati non è ancora disponibile nell’app nativa. Usa Scrumboy in un browser."
 }

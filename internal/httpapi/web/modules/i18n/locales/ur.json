@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "کیا \"{name}\" مستقل طور پر حذف کر دیں؟ اس منسلک فائل کے موجودہ لنکس کام کرنا بند کر دیں گے۔",
   "todo.attachments.deleted": "منسلک فائل حذف ہو گئی۔",
   "todo.attachments.deleteFailed": "منسلک فائل حذف نہیں ہو سکی۔",
+  "todo.attachments.search": "منسلک فائلیں تلاش کریں",
+  "todo.attachments.fileType": "فائل کی قسم",
+  "todo.attachments.allTypes": "تمام اقسام",
+  "todo.attachments.images": "تصاویر",
+  "todo.attachments.documents": "دستاویزات",
+  "todo.attachments.archives": "آرکائیوز",
+  "todo.attachments.other": "دیگر",
+  "todo.attachments.size": "سائز",
+  "todo.attachments.date": "تاریخ",
+  "todo.attachments.uploader": "اپ لوڈ کرنے والا",
+  "todo.attachments.copyDetails": "تفصیلات کاپی کریں",
+  "todo.attachments.detailsCopied": "منسلک فائل کی تفصیلات کاپی ہو گئیں۔",
+  "todo.attachments.noMatches": "کوئی مماثل منسلک فائل نہیں۔",
   "todo.attachments.nativeUnsupported": "مقامی ایپ میں منسلک فائلوں کی منتقلی ابھی دستیاب نہیں ہے۔ Scrumboy کو براؤزر میں استعمال کریں۔"
 }

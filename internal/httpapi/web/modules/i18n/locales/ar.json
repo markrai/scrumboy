@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "هل تريد حذف \"{name}\" نهائيًا؟ ستتعطل الروابط الحالية إلى هذا المرفق.",
   "todo.attachments.deleted": "تم حذف المرفق.",
   "todo.attachments.deleteFailed": "تعذر حذف المرفق.",
+  "todo.attachments.search": "البحث في المرفقات",
+  "todo.attachments.fileType": "نوع الملف",
+  "todo.attachments.allTypes": "كل الأنواع",
+  "todo.attachments.images": "صور",
+  "todo.attachments.documents": "مستندات",
+  "todo.attachments.archives": "أرشيفات",
+  "todo.attachments.other": "أخرى",
+  "todo.attachments.size": "الحجم",
+  "todo.attachments.date": "التاريخ",
+  "todo.attachments.uploader": "رفع بواسطة",
+  "todo.attachments.copyDetails": "نسخ التفاصيل",
+  "todo.attachments.detailsCopied": "تم نسخ تفاصيل المرفق.",
+  "todo.attachments.noMatches": "لا توجد مرفقات مطابقة.",
   "todo.attachments.nativeUnsupported": "نقل المرفقات غير متاح بعد في التطبيق الأصلي. استخدم Scrumboy في متصفح."
 }

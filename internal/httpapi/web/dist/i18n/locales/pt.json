@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "Excluir “{name}” permanentemente? Os links existentes para este anexo deixarão de funcionar.",
   "todo.attachments.deleted": "Anexo excluído.",
   "todo.attachments.deleteFailed": "Não foi possível excluir o anexo.",
+  "todo.attachments.search": "Pesquisar anexos",
+  "todo.attachments.fileType": "Tipo de ficheiro",
+  "todo.attachments.allTypes": "Todos os tipos",
+  "todo.attachments.images": "Imagens",
+  "todo.attachments.documents": "Documentos",
+  "todo.attachments.archives": "Arquivos",
+  "todo.attachments.other": "Outros",
+  "todo.attachments.size": "Tamanho",
+  "todo.attachments.date": "Data",
+  "todo.attachments.uploader": "Enviado por",
+  "todo.attachments.copyDetails": "Copiar detalhes",
+  "todo.attachments.detailsCopied": "Detalhes do anexo copiados.",
+  "todo.attachments.noMatches": "Nenhum anexo correspondente.",
   "todo.attachments.nativeUnsupported": "As transferências de anexos ainda não estão disponíveis no aplicativo nativo. Use o Scrumboy em um navegador."
 }

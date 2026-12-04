@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "\"{name}\"을(를) 영구적으로 삭제하시겠습니까? 이 첨부 파일의 기존 링크가 작동하지 않게 됩니다.",
   "todo.attachments.deleted": "첨부 파일을 삭제했습니다.",
   "todo.attachments.deleteFailed": "첨부 파일을 삭제할 수 없습니다.",
+  "todo.attachments.search": "첨부 파일 검색",
+  "todo.attachments.fileType": "파일 유형",
+  "todo.attachments.allTypes": "모든 유형",
+  "todo.attachments.images": "이미지",
+  "todo.attachments.documents": "문서",
+  "todo.attachments.archives": "압축 파일",
+  "todo.attachments.other": "기타",
+  "todo.attachments.size": "크기",
+  "todo.attachments.date": "날짜",
+  "todo.attachments.uploader": "업로드한 사용자",
+  "todo.attachments.copyDetails": "세부 정보 복사",
+  "todo.attachments.detailsCopied": "첨부 파일 세부 정보가 복사되었습니다.",
+  "todo.attachments.noMatches": "일치하는 첨부 파일이 없습니다.",
   "todo.attachments.nativeUnsupported": "네이티브 앱에서는 아직 첨부 파일 전송을 사용할 수 없습니다. 브라우저에서 Scrumboy를 사용하세요."
 }

@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "ลบ “{name}” อย่างถาวรหรือไม่ ลิงก์ที่มีอยู่ไปยังไฟล์แนบนี้จะใช้งานไม่ได้",
   "todo.attachments.deleted": "ลบไฟล์แนบแล้ว",
   "todo.attachments.deleteFailed": "ไม่สามารถลบไฟล์แนบได้",
+  "todo.attachments.search": "ค้นหาไฟล์แนบ",
+  "todo.attachments.fileType": "ประเภทไฟล์",
+  "todo.attachments.allTypes": "ทุกประเภท",
+  "todo.attachments.images": "รูปภาพ",
+  "todo.attachments.documents": "เอกสาร",
+  "todo.attachments.archives": "ไฟล์บีบอัด",
+  "todo.attachments.other": "อื่น ๆ",
+  "todo.attachments.size": "ขนาด",
+  "todo.attachments.date": "วันที่",
+  "todo.attachments.uploader": "อัปโหลดโดย",
+  "todo.attachments.copyDetails": "คัดลอกรายละเอียด",
+  "todo.attachments.detailsCopied": "คัดลอกรายละเอียดไฟล์แนบแล้ว",
+  "todo.attachments.noMatches": "ไม่พบไฟล์แนบที่ตรงกัน",
   "todo.attachments.nativeUnsupported": "การรับส่งไฟล์แนบยังไม่พร้อมใช้งานในแอปแบบเนทีฟ โปรดใช้ Scrumboy ในเบราว์เซอร์"
 }

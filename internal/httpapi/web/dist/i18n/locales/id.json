@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "Hapus \"{name}\" secara permanen? Tautan yang ada ke lampiran ini tidak akan berfungsi.",
   "todo.attachments.deleted": "Lampiran dihapus.",
   "todo.attachments.deleteFailed": "Lampiran tidak dapat dihapus.",
+  "todo.attachments.search": "Cari lampiran",
+  "todo.attachments.fileType": "Jenis file",
+  "todo.attachments.allTypes": "Semua jenis",
+  "todo.attachments.images": "Gambar",
+  "todo.attachments.documents": "Dokumen",
+  "todo.attachments.archives": "Arsip",
+  "todo.attachments.other": "Lainnya",
+  "todo.attachments.size": "Ukuran",
+  "todo.attachments.date": "Tanggal",
+  "todo.attachments.uploader": "Diunggah oleh",
+  "todo.attachments.copyDetails": "Salin detail",
+  "todo.attachments.detailsCopied": "Detail lampiran disalin.",
+  "todo.attachments.noMatches": "Tidak ada lampiran yang cocok.",
   "todo.attachments.nativeUnsupported": "Transfer lampiran belum tersedia di aplikasi native. Gunakan Scrumboy di browser."
 }

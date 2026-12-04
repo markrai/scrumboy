@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "Padam “{name}” secara kekal? Pautan sedia ada ke lampiran ini tidak akan berfungsi.",
   "todo.attachments.deleted": "Lampiran dipadam.",
   "todo.attachments.deleteFailed": "Lampiran tidak dapat dipadam.",
+  "todo.attachments.search": "Cari lampiran",
+  "todo.attachments.fileType": "Jenis fail",
+  "todo.attachments.allTypes": "Semua jenis",
+  "todo.attachments.images": "Imej",
+  "todo.attachments.documents": "Dokumen",
+  "todo.attachments.archives": "Arkib",
+  "todo.attachments.other": "Lain-lain",
+  "todo.attachments.size": "Saiz",
+  "todo.attachments.date": "Tarikh",
+  "todo.attachments.uploader": "Dimuat naik oleh",
+  "todo.attachments.copyDetails": "Salin butiran",
+  "todo.attachments.detailsCopied": "Butiran lampiran disalin.",
+  "todo.attachments.noMatches": "Tiada lampiran yang sepadan.",
   "todo.attachments.nativeUnsupported": "Pemindahan lampiran belum tersedia dalam aplikasi natif. Gunakan Scrumboy dalam pelayar."
 }

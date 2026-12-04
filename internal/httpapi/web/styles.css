@@ -1078,7 +1078,7 @@ html[data-wallpaper-active] #settingsDialog.dialog {
 .todo-attachment__actions .btn { min-block-size: 36px; min-inline-size: 0; padding: 6px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; text-align: center; white-space: normal; overflow-wrap: anywhere; text-decoration: none; }
 .todo-attachment__actions .btn span { min-inline-size: 0; }
 .todo-attachments__upload .lucide, .todo-attachment__actions .lucide { inline-size: 16px; block-size: 16px; flex: 0 0 16px; }
-.todo-attachments__menu { position: fixed; z-index: 100; border: 1px solid var(--border); border-radius: 8px; padding: 4px; background: var(--panel); box-shadow: 0 4px 16px #0006; max-inline-size: calc(100vw - 16px); }
+.todo-attachments__menu { position: fixed; inset: auto; margin: 0; color: var(--text); z-index: 100; border: 1px solid var(--border); border-radius: 8px; padding: 4px; background: var(--panel); box-shadow: 0 4px 16px #0006; max-inline-size: calc(100vw - 16px); }
 .todo-attachments__menu .btn { min-block-size: 36px; inline-size: 100%; }
 .todo-attachments__empty, .todo-attachments__error { padding: 16px; text-align: center; color: var(--muted); }
 .todo-attachments__error { color: var(--danger); }

@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "Supprimer définitivement « {name} » ? Les liens existants vers cette pièce jointe ne fonctionneront plus.",
   "todo.attachments.deleted": "Pièce jointe supprimée.",
   "todo.attachments.deleteFailed": "Impossible de supprimer la pièce jointe.",
+  "todo.attachments.search": "Rechercher des pièces jointes",
+  "todo.attachments.fileType": "Type de fichier",
+  "todo.attachments.allTypes": "Tous les types",
+  "todo.attachments.images": "Images",
+  "todo.attachments.documents": "Documents",
+  "todo.attachments.archives": "Archives",
+  "todo.attachments.other": "Autres",
+  "todo.attachments.size": "Taille",
+  "todo.attachments.date": "Date",
+  "todo.attachments.uploader": "Ajouté par",
+  "todo.attachments.copyDetails": "Copier les détails",
+  "todo.attachments.detailsCopied": "Détails de la pièce jointe copiés.",
+  "todo.attachments.noMatches": "Aucune pièce jointe correspondante.",
   "todo.attachments.nativeUnsupported": "Le transfert de pièces jointes n’est pas encore disponible dans l’application native. Utilisez Scrumboy dans un navigateur."
 }

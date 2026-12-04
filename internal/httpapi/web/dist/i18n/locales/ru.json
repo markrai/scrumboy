@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "Удалить «{name}» без возможности восстановления? Существующие ссылки на это вложение перестанут работать.",
   "todo.attachments.deleted": "Вложение удалено.",
   "todo.attachments.deleteFailed": "Не удалось удалить вложение.",
+  "todo.attachments.search": "Поиск вложений",
+  "todo.attachments.fileType": "Тип файла",
+  "todo.attachments.allTypes": "Все типы",
+  "todo.attachments.images": "Изображения",
+  "todo.attachments.documents": "Документы",
+  "todo.attachments.archives": "Архивы",
+  "todo.attachments.other": "Другие",
+  "todo.attachments.size": "Размер",
+  "todo.attachments.date": "Дата",
+  "todo.attachments.uploader": "Загрузил",
+  "todo.attachments.copyDetails": "Копировать сведения",
+  "todo.attachments.detailsCopied": "Сведения о вложении скопированы.",
+  "todo.attachments.noMatches": "Подходящих вложений нет.",
   "todo.attachments.nativeUnsupported": "Передача вложений пока недоступна в нативном приложении. Используйте Scrumboy в браузере."
 }

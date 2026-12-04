@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "„{name}“ dauerhaft löschen? Bestehende Links zu diesem Anhang funktionieren danach nicht mehr.",
   "todo.attachments.deleted": "Anhang gelöscht.",
   "todo.attachments.deleteFailed": "Anhang konnte nicht gelöscht werden.",
+  "todo.attachments.search": "Anhänge suchen",
+  "todo.attachments.fileType": "Dateityp",
+  "todo.attachments.allTypes": "Alle Typen",
+  "todo.attachments.images": "Bilder",
+  "todo.attachments.documents": "Dokumente",
+  "todo.attachments.archives": "Archive",
+  "todo.attachments.other": "Sonstige",
+  "todo.attachments.size": "Größe",
+  "todo.attachments.date": "Datum",
+  "todo.attachments.uploader": "Hochgeladen von",
+  "todo.attachments.copyDetails": "Details kopieren",
+  "todo.attachments.detailsCopied": "Anhangdetails kopiert.",
+  "todo.attachments.noMatches": "Keine passenden Anhänge.",
   "todo.attachments.nativeUnsupported": "Anhangsübertragungen sind in der nativen App noch nicht verfügbar. Verwende Scrumboy in einem Browser."
 }

@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "Trwale usunąć „{name}”? Istniejące linki do tego załącznika przestaną działać.",
   "todo.attachments.deleted": "Usunięto załącznik.",
   "todo.attachments.deleteFailed": "Nie udało się usunąć załącznika.",
+  "todo.attachments.search": "Szukaj załączników",
+  "todo.attachments.fileType": "Typ pliku",
+  "todo.attachments.allTypes": "Wszystkie typy",
+  "todo.attachments.images": "Obrazy",
+  "todo.attachments.documents": "Dokumenty",
+  "todo.attachments.archives": "Archiwa",
+  "todo.attachments.other": "Inne",
+  "todo.attachments.size": "Rozmiar",
+  "todo.attachments.date": "Data",
+  "todo.attachments.uploader": "Przesłane przez",
+  "todo.attachments.copyDetails": "Kopiuj szczegóły",
+  "todo.attachments.detailsCopied": "Skopiowano szczegóły załącznika.",
+  "todo.attachments.noMatches": "Brak pasujących załączników.",
   "todo.attachments.nativeUnsupported": "Przesyłanie załączników nie jest jeszcze dostępne w aplikacji natywnej. Użyj Scrumboy w przeglądarce."
 }

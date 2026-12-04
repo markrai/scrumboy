@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "Видалити «{name}» назавжди? Наявні посилання на це вкладення перестануть працювати.",
   "todo.attachments.deleted": "Вкладення видалено.",
   "todo.attachments.deleteFailed": "Не вдалося видалити вкладення.",
+  "todo.attachments.search": "Пошук вкладень",
+  "todo.attachments.fileType": "Тип файлу",
+  "todo.attachments.allTypes": "Усі типи",
+  "todo.attachments.images": "Зображення",
+  "todo.attachments.documents": "Документи",
+  "todo.attachments.archives": "Архіви",
+  "todo.attachments.other": "Інші",
+  "todo.attachments.size": "Розмір",
+  "todo.attachments.date": "Дата",
+  "todo.attachments.uploader": "Завантажив",
+  "todo.attachments.copyDetails": "Копіювати відомості",
+  "todo.attachments.detailsCopied": "Відомості про вкладення скопійовано.",
+  "todo.attachments.noMatches": "Відповідних вкладень немає.",
   "todo.attachments.nativeUnsupported": "Передавання вкладень поки недоступне в нативному застосунку. Використовуйте Scrumboy у браузері."
 }

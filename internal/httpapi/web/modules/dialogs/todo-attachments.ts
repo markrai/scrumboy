@@ -226,6 +226,9 @@ function closeMenu(): void {
   menuId = null;
   const menu = el<HTMLElement>('todoAttachmentsMenu');
   if (menu) {
+    if (typeof menu.hidePopover === 'function') {
+      menu.hidePopover();
+    }
     menu.hidden = true;
   }
 }
@@ -251,6 +254,9 @@ function openMenu(id: string, x: number, y: number): void {
   }
   menuId = id;
   menu.hidden = false;
+  if (typeof menu.showPopover === 'function') {
+    menu.showPopover();
+  }
   menu.style.left = '0px';
   menu.style.top = '0px';
   const rect = menu.getBoundingClientRect();

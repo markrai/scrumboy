@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "¿Eliminar \"{name}\" de forma permanente? Los enlaces existentes a este archivo adjunto dejarán de funcionar.",
   "todo.attachments.deleted": "Archivo adjunto eliminado.",
   "todo.attachments.deleteFailed": "No se pudo eliminar el archivo adjunto.",
+  "todo.attachments.search": "Buscar archivos adjuntos",
+  "todo.attachments.fileType": "Tipo de archivo",
+  "todo.attachments.allTypes": "Todos los tipos",
+  "todo.attachments.images": "Imágenes",
+  "todo.attachments.documents": "Documentos",
+  "todo.attachments.archives": "Archivos comprimidos",
+  "todo.attachments.other": "Otros",
+  "todo.attachments.size": "Tamaño",
+  "todo.attachments.date": "Fecha",
+  "todo.attachments.uploader": "Subido por",
+  "todo.attachments.copyDetails": "Copiar detalles",
+  "todo.attachments.detailsCopied": "Detalles del archivo adjunto copiados.",
+  "todo.attachments.noMatches": "No hay archivos adjuntos que coincidan.",
   "todo.attachments.nativeUnsupported": "Las transferencias de archivos adjuntos aún no están disponibles en la aplicación nativa. Usa Scrumboy en un navegador."
 }

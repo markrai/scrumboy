@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "\"{name}\" को स्थायी रूप से हटाएँ? इस अटैचमेंट के मौजूदा लिंक काम करना बंद कर देंगे।",
   "todo.attachments.deleted": "अटैचमेंट हटा दिया गया।",
   "todo.attachments.deleteFailed": "अटैचमेंट नहीं हटाया जा सका।",
+  "todo.attachments.search": "अटैचमेंट खोजें",
+  "todo.attachments.fileType": "फ़ाइल प्रकार",
+  "todo.attachments.allTypes": "सभी प्रकार",
+  "todo.attachments.images": "छवियाँ",
+  "todo.attachments.documents": "दस्तावेज़",
+  "todo.attachments.archives": "आर्काइव",
+  "todo.attachments.other": "अन्य",
+  "todo.attachments.size": "आकार",
+  "todo.attachments.date": "तारीख",
+  "todo.attachments.uploader": "अपलोडकर्ता",
+  "todo.attachments.copyDetails": "विवरण कॉपी करें",
+  "todo.attachments.detailsCopied": "अटैचमेंट का विवरण कॉपी हो गया।",
+  "todo.attachments.noMatches": "कोई मेल खाता अटैचमेंट नहीं है।",
   "todo.attachments.nativeUnsupported": "नेटिव ऐप में अटैचमेंट ट्रांसफ़र अभी उपलब्ध नहीं है। ब्राउज़र में Scrumboy का उपयोग करें।"
 }

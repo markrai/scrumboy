@@ -129,7 +129,9 @@ test("restricted browser UI accepts PDF and ZIP, rejects HTML, and shows localiz
   await expect(page.locator("#todoAttachmentsHint")).toBeVisible();
   await help.locator("summary").click();
   const row = attachmentRow(page, "deterministic.pdf");
-  const actions = row.locator(".todo-attachment__actions > *");
+  await row.locator(".todo-attachment__select").click();
+  const actions = page.locator("#todoAttachmentsSelection .todo-attachment__actions > *");
+  await expect(page.locator(".todo-attachment__actions")).toHaveCount(1);
   await expect(actions).toHaveCount(6);
   for (const width of [900, 390]) {
     await page.setViewportSize({ width, height: 900 });
@@ -153,6 +155,68 @@ test("restricted browser UI accepts PDF and ZIP, rejects HTML, and shows localiz
   await input.setInputFiles({ name: "DETERMINISTIC.PDF", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7\n% distinct bytes\n%%EOF\n") });
   await expect(page.locator("#toast")).toHaveText("Ya existe un archivo adjunto llamado deterministic.pdf en este proyecto.");
   await expect(attachmentRow(page, "deterministic.pdf")).toHaveCount(1);
+});
+
+test("compact repository loads only on tab activation, scrolls, searches and copies selected details on desktop and mobile", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("scrumboy.locale", "en"));
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await signInPage(page, restrictedClient);
+  const endpoint = `**/api/board/${restrictedProject.slug}/attachments*`;
+  const requests: URLSearchParams[] = [];
+  const items = Array.from({ length: 26 }, (_, index) => ({
+    id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    filename: `file-${index + 1}.txt`, sizeBytes: index + 1, fileExtension: "txt",
+    detectedMediaType: "text/plain", uploadedAt: "2026-12-04T17:31:00Z",
+    updatedAt: "2026-12-04T17:31:00Z", uploader: { publicId: "owner", name: "Uploader" },
+  }));
+  await page.route(endpoint, async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    requests.push(params);
+    const filtered = items.filter((item) => item.filename.includes(params.get("search") || "") && params.get("type") !== "images");
+    const ordered = params.get("sort") === "oldest" ? [...filtered].reverse() : filtered;
+    const offset = params.has("cursor") ? 25 : 0;
+    await route.fulfill({ json: { items: ordered.slice(offset, offset + 25), nextCursor: ordered.length > offset + 25 ? "next" : null,
+      canManage: true, canUpload: true, admissionPolicy: "restricted", supportedExtensions: ["txt"] } });
+  });
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.goto(`${restricted.url}/${restrictedProject.slug}`);
+  await page.locator(".card[data-todo-local-id]", { hasText: restrictedTodo.title }).first().click();
+  await expect(page.locator("#todoDialog")).toBeVisible();
+  expect(requests).toHaveLength(0);
+  await page.locator("#todoAttachmentsTab").click();
+  const list = page.locator("#todoAttachmentsScroll");
+  await expect(list.locator(".todo-attachment")).toHaveCount(25);
+  expect(requests).toHaveLength(1);
+  await expect(page.locator(".todo-attachment__actions")).toHaveCount(1);
+  await list.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await expect(list.locator(".todo-attachment")).toHaveCount(26);
+  expect(requests).toHaveLength(2);
+  expect(requests[1].get("cursor")).toBe("next");
+  await page.locator("#todoAttachmentsSearch").fill("file-26.txt");
+  await expect(list.locator(".todo-attachment")).toHaveCount(1);
+  await expect(list.locator(".todo-attachment__name")).toHaveText("file-26.txt");
+  expect(requests[2].get("search")).toBe("file-26.txt");
+  expect(requests[2].has("cursor")).toBe(false);
+  const row = list.locator(".todo-attachment");
+  await expect(row.locator("time")).toHaveAttribute("title", /\b(AM|PM)\b/);
+  await row.locator(".todo-attachment__select").click({ button: "right" });
+  await expect(page.locator("#todoAttachmentsMenu")).toBeVisible();
+  await page.locator("#todoAttachmentsCopyDetails").click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/Filename: file-26\.txt\nSize: 26 B\nDate: .*\b(?:AM|PM)\b.*\nUploaded by: Uploader/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await row.locator(".todo-attachment__menu-trigger").click();
+  await expect(page.locator("#todoAttachmentsMenu")).toBeVisible();
+  await page.locator("#todoAttachmentsCopyDetails").click();
+  expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  expect(await list.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await page.locator("#todoAttachmentsType").selectOption("images");
+  await expect(list.locator(".todo-attachment")).toHaveCount(0);
+  await expect(list).toContainText("No matching attachments.");
+  expect(requests.at(-1)?.get("type")).toBe("images");
+  await page.locator("#todoAttachmentsType").selectOption("");
+  await expect(list.locator(".todo-attachment")).toHaveCount(1);
+  await page.locator("#todoAttachmentsSort").selectOption("oldest");
+  await expect.poll(() => requests.at(-1)?.get("sort")).toBe("oldest");
 });
 
 test("unrestricted browser UI accepts opaque fixtures without a picker restriction", async ({ page }) => {
@@ -206,7 +270,8 @@ test("controlled browser download is exact, forced, protected, and bypasses the 
   await openAttachments(page, policyInstance, policyProject.slug, policyTodo.title);
   const row = page.locator(`[data-attachment-id="${attachment.id}"]`);
   const downloadPromise = page.waitForEvent("download");
-  await row.locator("a[download]").click();
+  await row.locator(".todo-attachment__select").click();
+  await page.locator("#todoAttachmentsSelection a[download]").click();
   const download = await downloadPromise;
   const downloadPath = await download.path();
   expect(download.suggestedFilename()).toBe("fixture.HTML");
@@ -224,12 +289,14 @@ test("opaque files persist after a restricted restart and remain manageable", as
   }
   const photo = policyAttachments.get("photo.jpg")!;
   const photoRow = page.locator(`[data-attachment-id="${photo.id}"]`);
-  await photoRow.locator('[data-action="rename"]').click();
+  await photoRow.locator(".todo-attachment__select").click();
+  await page.locator('#todoAttachmentsSelection [data-action="rename"]').click();
   await page.locator("#promptDialogInput").fill("photo.JPEG");
   await page.locator("#promptDialogConfirm").click();
   await expect(page.locator(`[data-attachment-id="${photo.id}"] .todo-attachment__name`)).toHaveText("photo.JPEG");
   const deleted = policyAttachments.get("delete.opaque")!;
-  await page.locator(`[data-attachment-id="${deleted.id}"] [data-action="delete"]`).click();
+  await page.locator(`[data-attachment-id="${deleted.id}"] .todo-attachment__select`).click();
+  await page.locator('#todoAttachmentsSelection [data-action="delete"]').click();
   await page.locator("#confirmDialogConfirm").click();
   await expect(page.locator(`[data-attachment-id="${deleted.id}"]`)).toHaveCount(0);
   const pageData = await listAttachments(policyInstance, policyClient, policyProject.slug);

@@ -1667,5 +1667,18 @@
   "todo.attachments.deleteMessage": "«{name}» برای همیشه حذف شود؟ پیوندهای موجود به این پیوست از کار خواهند افتاد.",
   "todo.attachments.deleted": "پیوست حذف شد.",
   "todo.attachments.deleteFailed": "پیوست حذف نشد.",
+  "todo.attachments.search": "جستجوی پیوست‌ها",
+  "todo.attachments.fileType": "نوع فایل",
+  "todo.attachments.allTypes": "همه انواع",
+  "todo.attachments.images": "تصاویر",
+  "todo.attachments.documents": "اسناد",
+  "todo.attachments.archives": "آرشیوها",
+  "todo.attachments.other": "سایر",
+  "todo.attachments.size": "اندازه",
+  "todo.attachments.date": "تاریخ",
+  "todo.attachments.uploader": "بارگذاری توسط",
+  "todo.attachments.copyDetails": "کپی جزئیات",
+  "todo.attachments.detailsCopied": "جزئیات پیوست کپی شد.",
+  "todo.attachments.noMatches": "پیوست مطابقی یافت نشد.",
   "todo.attachments.nativeUnsupported": "انتقال پیوست هنوز در برنامهٔ بومی در دسترس نیست. از Scrumboy در مرورگر استفاده کنید."
 }
