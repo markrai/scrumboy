@@ -126,8 +126,15 @@ test("restricted browser UI accepts PDF and ZIP, rejects HTML, and keeps a compa
   await expect(page.locator("#todoAttachmentsHint")).toHaveCount(0);
   await expect(page.locator(".todo-attachments__title")).toBeVisible();
   const row = attachmentRow(page, "deterministic.pdf");
-  await row.locator(".todo-attachment__select").click();
-  const actions = page.locator("#todoAttachmentsSelection .todo-attachment__actions > *");
+  const rowButton = row.locator(".todo-attachment__select");
+  await expect(rowButton).toHaveAttribute("aria-expanded", "false");
+  await rowButton.focus();
+  await rowButton.press("Enter");
+  await expect(rowButton).toBeFocused();
+  await expect(rowButton).toHaveAttribute("aria-expanded", "true");
+  const panel = row.locator(":scope > .todo-attachment__panel");
+  await expect(panel).toHaveCount(1);
+  const actions = panel.locator(".todo-attachment__actions > *");
   await expect(page.locator(".todo-attachment__actions")).toHaveCount(1);
   await expect(actions).toHaveCount(6);
   for (const width of [900, 390]) {
@@ -140,6 +147,11 @@ test("restricted browser UI accepts PDF and ZIP, rejects HTML, and keeps a compa
     })).toBe(true);
     expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   }
+  await rowButton.press("Enter");
+  await expect(rowButton).toBeFocused();
+  await expect(rowButton).toHaveAttribute("aria-expanded", "false");
+  await expect(panel).toHaveCount(0);
+  await rowButton.click();
   await page.setViewportSize({ width: 900, height: 900 });
   await input.setInputFiles({ name: "rejected.html", mimeType: "text/html", buffer: HTML });
   await expect(page.locator("#toast")).toHaveText("Este tipo de archivo adjunto no se admite.");
@@ -179,12 +191,16 @@ test("compact repository loads only on tab activation, scrolls, searches and cop
   await page.goto(`${restricted.url}/${restrictedProject.slug}`);
   await page.locator(".card[data-todo-local-id]", { hasText: restrictedTodo.title }).first().click();
   await expect(page.locator("#todoDialog")).toBeVisible();
+  await expect(page.locator("#todoDialogTabs > [role=tab]")).toHaveText(["Details", "Attachments", "References"]);
   expect(requests).toHaveLength(0);
-  await page.locator("#todoAttachmentsTab").click();
+  await page.locator("#todoDetailsTab").focus();
+  await page.locator("#todoDetailsTab").press("ArrowRight");
+  await expect(page.locator("#todoAttachmentsTab")).toBeFocused();
+  await expect(page.locator("#todoAttachmentsTab")).toHaveAttribute("aria-selected", "true");
   const list = page.locator("#todoAttachmentsScroll");
   await expect(list.locator(".todo-attachment")).toHaveCount(25);
   expect(requests).toHaveLength(1);
-  await expect(page.locator(".todo-attachment__actions")).toHaveCount(1);
+  await expect(page.locator(".todo-attachment__actions")).toHaveCount(0);
   await list.evaluate((element) => { element.scrollTop = element.scrollHeight; });
   await expect(list.locator(".todo-attachment")).toHaveCount(26);
   expect(requests).toHaveLength(2);
@@ -192,14 +208,13 @@ test("compact repository loads only on tab activation, scrolls, searches and cop
   await page.locator("#todoAttachmentsSearch").fill("file-26.txt");
   await expect(list.locator(".todo-attachment")).toHaveCount(1);
   await expect(list.locator(".todo-attachment__name")).toHaveText("file-26.txt");
-  expect(requests[2].get("search")).toBe("file-26.txt");
-  expect(requests[2].has("cursor")).toBe(false);
+  expect(requests).toHaveLength(2);
   const row = list.locator(".todo-attachment");
   await expect(row.locator("time")).toHaveAttribute("title", /\b(AM|PM)\b/);
   await row.locator(".todo-attachment__select").click({ button: "right" });
   await expect(page.locator("#todoAttachmentsMenu")).toBeVisible();
   await page.locator("#todoAttachmentsCopyDetails").click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/Filename: file-26\.txt\nSize: 26 B\nDate: .*\b(?:AM|PM)\b.*\nUploaded by: Uploader/);
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/Filename: file-26\.txt\r?\nSize: 26 B\r?\nDate: .*\b(?:AM|PM)\b.*\r?\nUploaded by: Uploader/);
   await page.setViewportSize({ width: 390, height: 844 });
   await row.locator(".todo-attachment__menu-trigger").click();
   await expect(page.locator("#todoAttachmentsMenu")).toBeVisible();
@@ -209,11 +224,50 @@ test("compact repository loads only on tab activation, scrolls, searches and cop
   await page.locator("#todoAttachmentsType").selectOption("images");
   await expect(list.locator(".todo-attachment")).toHaveCount(0);
   await expect(list).toContainText("No matching attachments.");
-  expect(requests.at(-1)?.get("type")).toBe("images");
+  expect(requests).toHaveLength(2);
   await page.locator("#todoAttachmentsType").selectOption("");
   await expect(list.locator(".todo-attachment")).toHaveCount(1);
   await page.locator("#todoAttachmentsSort").selectOption("oldest");
-  await expect.poll(() => requests.at(-1)?.get("sort")).toBe("oldest");
+  await expect(list.locator(".todo-attachment__name")).toHaveText("file-26.txt");
+  expect(requests).toHaveLength(2);
+});
+
+test("deleting the only visible row continues pagination when the list is too short to scroll", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("scrumboy.locale", "en"));
+  await signInPage(page, restrictedClient);
+  const endpoint = `**/api/board/${restrictedProject.slug}/attachments*`;
+  const first = {
+    id: "00000000-0000-4000-8000-000000000101", filename: "delete-visible.txt", sizeBytes: 1,
+    fileExtension: "txt", detectedMediaType: "text/plain", uploadedAt: "2026-12-04T17:31:00Z",
+    updatedAt: "2026-12-04T17:31:00Z", uploader: { publicId: "owner", name: "Uploader" },
+  };
+  const second = { ...first, id: "00000000-0000-4000-8000-000000000102", filename: "remaining.txt" };
+  const requests: URLSearchParams[] = [];
+  await page.route(endpoint, async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    requests.push(params);
+    await route.fulfill({ json: {
+      items: params.get("cursor") === "next" ? [second] : [first],
+      nextCursor: params.get("cursor") === "next" ? null : "next",
+      canManage: true, canUpload: true, admissionPolicy: "restricted", supportedExtensions: ["txt"],
+    } });
+  });
+  await page.route(`**/api/attachments/${first.id}`, async (route) => {
+    if (route.request().method() === "DELETE") await route.fulfill({ status: 204, body: "" });
+    else await route.continue();
+  });
+  await page.setViewportSize({ width: 900, height: 900 });
+  await openAttachments(page, restricted, restrictedProject.slug, restrictedTodo.title);
+  const firstRow = attachmentRow(page, first.filename);
+  await expect(firstRow).toBeVisible();
+  await expect.poll(() => page.locator("#todoAttachmentsScroll").evaluate((element) => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
+  await firstRow.locator(".todo-attachment__select").click();
+  await firstRow.locator('[data-action="delete"]').click();
+  await page.locator("#confirmDialogConfirm").click();
+
+  await expect(attachmentRow(page, second.filename)).toBeVisible();
+  await expect(firstRow).toHaveCount(0);
+  expect(requests.some((params) => params.get("cursor") === "next")).toBe(true);
 });
 
 test("unrestricted browser UI accepts opaque fixtures without a picker restriction", async ({ page }) => {
@@ -268,7 +322,7 @@ test("controlled browser download is exact, forced, protected, and bypasses the 
   const row = page.locator(`[data-attachment-id="${attachment.id}"]`);
   const downloadPromise = page.waitForEvent("download");
   await row.locator(".todo-attachment__select").click();
-  await page.locator("#todoAttachmentsSelection a[download]").click();
+  await row.locator("a[download]").click();
   const download = await downloadPromise;
   const downloadPath = await download.path();
   expect(download.suggestedFilename()).toBe("fixture.HTML");
@@ -288,13 +342,14 @@ test("opaque files persist after a restricted restart and remain manageable", as
   const photo = policyAttachments.get("photo.jpg")!;
   const photoRow = page.locator(`[data-attachment-id="${photo.id}"]`);
   await photoRow.locator(".todo-attachment__select").click();
-  await page.locator('#todoAttachmentsSelection [data-action="rename"]').click();
+  await photoRow.locator('[data-action="rename"]').click();
   await page.locator("#promptDialogInput").fill("photo.JPEG");
   await page.locator("#promptDialogConfirm").click();
   await expect(page.locator(`[data-attachment-id="${photo.id}"] .todo-attachment__name`)).toHaveText("photo.JPEG");
   const deleted = policyAttachments.get("delete.opaque")!;
-  await page.locator(`[data-attachment-id="${deleted.id}"] .todo-attachment__select`).click();
-  await page.locator('#todoAttachmentsSelection [data-action="delete"]').click();
+  const deletedRow = page.locator(`[data-attachment-id="${deleted.id}"]`);
+  await deletedRow.locator(".todo-attachment__select").click();
+  await deletedRow.locator('[data-action="delete"]').click();
   await page.locator("#confirmDialogConfirm").click();
   await expect(page.locator(`[data-attachment-id="${deleted.id}"]`)).toHaveCount(0);
   const pageData = await listAttachments(policyInstance, policyClient, policyProject.slug);
@@ -398,8 +453,8 @@ test("cached PWA disables every interactive attachment surface and re-enables pr
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
   await page.locator(".card[data-todo-local-id]", { hasText: policyTodo.title }).first().click();
   await expect(page.locator("#todoDialog")).toBeVisible();
-  await expect(page.locator("#todoContentTabs")).toBeHidden();
   await expect(page.locator("#todoAttachmentsTab")).toBeHidden();
+  await expect(page.locator("#todoDetailsTab")).toHaveAttribute("aria-selected", "true");
   await page.waitForTimeout(250);
   expect(requests).toEqual([]);
   expect((await policyClient.raw("GET", `/api/board/${policyProject.slug}/attachments`)).status).toBe(404);

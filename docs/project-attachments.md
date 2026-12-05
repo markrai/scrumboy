@@ -1,8 +1,8 @@
 # Project attachments architecture
 
-Project attachments are a project-owned repository exposed from the existing story dialog through
-inner **Notes | Attachments** tabs. Notes remains the default and stays mounted while the attachment
-tab is open, preserving unsaved text, selection and undo history. There is no Wall integration,
+Project attachments are a project-owned repository exposed from the existing story dialog as a
+top-level **Details | Attachments | References** tab. Notes remains directly within Details and stays
+mounted while the Attachments tab is open, preserving unsaved text, selection and undo history. There is no Wall integration,
 project navigation entry, MCP/CLI command or service-account binary endpoint.
 
 ## Locked model
@@ -48,7 +48,7 @@ Temporary, anonymous, import-staging, and archived-story mutation paths fail clo
 ## Interactive master switch
 
 `SCRUMBOY_ATTACHMENTS_ENABLED` is enabled by default. In Full Mode, setting it to `0`, `false`, `off`
-or `no` and restarting removes the Attachments controls and the Notes/Attachments tab chrome, prevents
+or `no` and restarting removes the Attachments tab and controls, prevents
 browser attachment requests, and makes every interactive attachment route unavailable. This includes
 list, upload, rename, delete, API download and stable `/attachments/{uuid}` links. Unset/empty and the
 explicit values `1`, `true`, `on` and `yes` enable the capability. An invalid value disables it and
@@ -60,7 +60,9 @@ delete or rewrite database rows, blobs, UUIDs, Markdown links, hashes, classific
 Shared quota accounting, project-deletion cleanup, crash cleanup and orphan protection remain active.
 Authorized `.sbz` and full-instance backup/export/import/restore paths continue to preserve attachment
 metadata and exact bytes even when both inline images and interactive attachments are disabled. Current
-interactive admission policy is not applied to archive restoration. Re-enabling the switch and restarting
+interactive admission policy is not applied to archive restoration. The switch is startup-only; the browser
+does not poll or monitor it. When the normal application lifecycle refreshes a disabled capability, any
+dialog-scoped attachment state is discarded and the open story dialog returns to Details. Re-enabling the switch and restarting
 restores list, download and management access to retained files under their existing authorization rules.
 Inline images, drawings, Notes, the Wall and their feature switches remain independent.
 
@@ -128,9 +130,22 @@ inline within Scrumboy's origin.
   entire project; `type` accepts images, documents, archives or other based on stored extension,
   and `sort` accepts newest or oldest. Each page is independently authorized. The browser starts
   with 25 metadata-only rows on first Attachments-tab activation, never on opening the story dialog.
-  It requests later pages only when scrolling near the end, debounces search by 250 ms, resets
-  the cursor on filter/sort changes and discards stale responses. Data is scoped to the open
-  dialog, not a persistent cross-session cache. The response includes the effective
+  It requests later pages only when scrolling near the end. A bounded, dialog-scoped metadata and
+  query cache reuses fetched pages with query-specific cursors. Once the unfiltered repository is complete,
+  type filtering and deterministic ordering are local, as is ASCII search when exact backend-equivalent
+  matching can be guaranteed. Otherwise the browser immediately shows cached candidates while running a
+  debounced authoritative search, and never presents incomplete candidates as exhaustive. Clearing search
+  restores a cached unfiltered result without refetching. Every query entry retains its own authoritative
+  cursor and is valid only while all referenced metadata remains cached; metadata eviction invalidates its
+  dependent queries. Only an authoritative null cursor marks a complete repository. Repeated or non-progressing
+  cursors stop pagination without claiming completeness and expose an authoritative restart. Stale responses are
+  discarded; uploads, renames and deletes update safe cached views, retain usable cursors after failures,
+  and reconcile searches or incomplete oldest-first ordering when local updates cannot be exact. Authoritative
+  responses invalidate cached search/type membership when observed metadata changes, and a newly observed ID
+  invalidates an older complete-repository claim; unobserved external changes retain ordinary snapshot semantics.
+  After deletion, a bounded continuation keeps later pages reachable if the remaining list is too short to scroll.
+  Data is discarded when the dialog closes
+  or its security context changes; there is no persistent cross-session cache. The response includes the effective
   `admissionPolicy` and backend-owned `supportedExtensions` capability. The browser derives its file
   picker restrictions from those values without displaying a format list in the compact header.
   Absent or malformed capability metadata disables upload and never assumes unrestricted admission,
@@ -163,12 +178,16 @@ inline within Scrumboy's origin.
 - Upload is exposed through a native button that opens the hidden file picker, preserving standard
   keyboard focus and activation behavior. Attachment strings are localized in every shipped catalog;
   the list, actions, status updates and confirmation remain usable with RTL and responsive layouts.
-  The compact internally scrolling list has one selected-file action toolbar. At narrow container
+  Rows start collapsed. Activating one row expands the single selected-file action toolbar immediately
+  underneath it inside the scrolling list; activating it again collapses the toolbar, and selecting another
+  row relocates it. Keyboard activation leaves focus on the row so the next Tab reaches its actions. At narrow container
   widths, search spans the available width, filters sit below it, and rows show filename above
   metadata. Hovering the date reveals the full local date/time with seconds, 12-hour clock and
-  timezone. The selected-file summary also displays this timestamp, including on touchscreens
+  timezone. The inline metadata also displays this timestamp, including on touchscreens
   where hover is unavailable. Right-click or the row's touch/keyboard-operable ellipsis opens Copy details, which
   copies localized filename, size, timestamp and uploader labels as plain text.
+- Insert in Notes switches back to Details, inserts the Markdown link into the mounted Notes editor,
+  and focuses it without discarding any unsaved story fields.
 
 ## Logical backup and recovery
 
