@@ -507,7 +507,7 @@ func TestAttachmentArchiveMetadataAcceptsHistoricalClassification(t *testing.T) 
 func TestAttachmentSearchFiltersAndCursor(t *testing.T) {
 	f := newAttachmentFixture(t, AssetBudgets{})
 	ctx := WithUserID(f.ctx, f.owner.ID)
-	for i, name := range []string{"Résumé.txt", "other.txt", "RE-SUMMARY.pdf", "photo.png"} {
+	for i, name := range []string{"Résumé.txt", "other.txt", "RE-SUMMARY.pdf", "photo.png", "Straße.txt"} {
 		in := attachmentInput(f, uuid.NewString(), 1, strings.Repeat(string(rune('a'+i)), 64))
 		in.Filename = name
 		in.FileExtension = attachmentFilenameExtension(name)
@@ -518,6 +518,10 @@ func TestAttachmentSearchFiltersAndCursor(t *testing.T) {
 	page, err := f.st.SearchProjectAttachments(ctx, f.project.ID, 25, "", "RE\u0301SUME\u0301", "documents", "newest")
 	if err != nil || len(page.Items) != 1 || page.Items[0].Filename != "Résumé.txt" {
 		t.Fatalf("search = %+v, %v", page, err)
+	}
+	page, err = f.st.SearchProjectAttachments(ctx, f.project.ID, 25, "", "STRASSE", "documents", "newest")
+	if err != nil || len(page.Items) != 1 || page.Items[0].Filename != "Straße.txt" {
+		t.Fatalf("full-fold search = %+v, %v", page, err)
 	}
 	first, err := f.st.SearchProjectAttachments(ctx, f.project.ID, 1, "", "", "documents", "oldest")
 	if err != nil || len(first.Items) != 1 || first.NextCursor == nil || first.Items[0].Filename != "Résumé.txt" {

@@ -1021,31 +1021,6 @@ html[data-wallpaper-active] #settingsDialog.dialog {
   align-items: center;
 }
 
-.todo-content-tabs {
-  display: flex;
-  gap: 4px;
-  margin-block: 14px 8px;
-  border-bottom: 1px solid var(--border);
-}
-
-.todo-content-tab {
-  appearance: none;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  padding: 8px 10px;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.todo-content-tab:hover,
-.todo-content-tab:focus-visible { color: var(--text); }
-.todo-content-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.todo-content-tab.is-active { color: var(--text); border-bottom-color: var(--accent); }
-.todo-content-tabs[hidden], #todoNotesPanel[hidden], #todoAttachmentsPanel[hidden] { display: none !important; }
-
 .todo-attachments { min-block-size: 180px; margin-block-end: 14px; min-inline-size: 0; container-type: inline-size; }
 .todo-attachments__header { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-block-end: 8px; }
 .todo-attachments__title { flex: 1 1 0; min-inline-size: 0; color: var(--text); font-size: .9375rem; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
@@ -1057,9 +1032,10 @@ html[data-wallpaper-active] #settingsDialog.dialog {
 .todo-attachments__columns, .todo-attachment__select { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, .8fr) minmax(0, 1.1fr) minmax(0, 1fr); gap: 8px; align-items: center; text-align: start; }
 .todo-attachments__columns { grid-template-columns: minmax(0, 2fr) minmax(0, .8fr) minmax(0, 1.1fr) minmax(0, 1fr) 32px; padding: 8px; color: var(--muted); font-size: .75rem; border-block-end: 1px solid var(--border); background: var(--panel); position: sticky; inset-block-start: 0; z-index: 1; }
 .todo-attachments__list { min-inline-size: 0; }
-.todo-attachment { display: flex; align-items: stretch; border-block-end: 1px solid var(--border); min-inline-size: 0; }
+.todo-attachment { display: grid; border-block-end: 1px solid var(--border); min-inline-size: 0; }
 .todo-attachment:last-child { border-block-end: 0; }
 .todo-attachment.is-selected { background: color-mix(in srgb, var(--accent) 13%, transparent); box-shadow: inset 0 0 0 1px var(--accent); }
+.todo-attachment__row { display: flex; align-items: stretch; min-inline-size: 0; }
 .todo-attachment__select { flex: 1; min-inline-size: 0; padding: 8px; border: 0; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
 .todo-attachment__select:focus-visible, .todo-attachment__menu-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .todo-attachment__file { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
@@ -1069,16 +1045,8 @@ html[data-wallpaper-active] #settingsDialog.dialog {
 .todo-attachment__menu-trigger { flex: 0 0 32px; border: 0; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
 .todo-attachments__status { margin-block: 6px; color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
 .todo-attachments__status:empty { margin: 0; }
-.todo-attachments__selection:empty { display: none; }
-.todo-attachments__selection { border: 1px solid var(--border); border-radius: 8px; padding: 8px; margin-block-start: 8px; min-inline-size: 0; }
-.todo-attachments__selected-summary { min-inline-size: 0; margin-block-end: 6px; }
-.todo-attachments__selected-name { overflow-wrap: anywhere; font-size: .875rem; font-weight: 600; }
 .todo-attachments__selected-meta { color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
-@container (min-width: 850px) {
-  .todo-attachments__selection { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; align-items: center; }
-  .todo-attachments__selection:empty { display: none; }
-  .todo-attachments__selected-summary { margin-block-end: 0; }
-}
+.todo-attachment__panel { display: grid; gap: 6px; padding: 8px; border-block-start: 1px solid var(--border); min-inline-size: 0; }
 .todo-attachment__actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; min-inline-size: 0; }
 .todo-attachment__actions .btn { min-block-size: 36px; min-inline-size: 0; padding: 6px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; text-align: center; white-space: normal; overflow-wrap: anywhere; text-decoration: none; }
 .todo-attachment__actions .btn span { min-inline-size: 0; }
@@ -9032,6 +9000,7 @@ button.omni-tag-pill:focus-visible {
 .todo-dialog__panel { min-width: 0; }
 #todoReferencesPanel { display: flex; flex-direction: column; gap: 16px; }
 #todoDetailsPanel { display: block; }
+#todoAttachmentsPanel { display: block; }
 .github-items__browse { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 160px); gap: 8px; }
 .github-items__browse .input, .github-items__browse .select { width: 100%; min-width: 0; }
 .github-items__filters { display: flex; gap: 8px; flex-wrap: wrap; }

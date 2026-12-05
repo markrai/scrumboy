@@ -29,6 +29,22 @@ type AttachmentAdmissionCapability = {
   supportedExtensions: string[];
 };
 
+type AttachmentQuery = {
+  search: string;
+  kind: string;
+  sort: string;
+};
+
+type AttachmentQueryEntry = {
+  query: AttachmentQuery;
+  ids: string[];
+  nextCursor: string | null;
+  complete: boolean;
+  seenCursors: string[];
+  restartRequired: boolean;
+  mutationEpoch: number;
+};
+
 export type TodoAttachmentsContext = {
   generation: number;
   slug: string;
@@ -63,6 +79,21 @@ let sort = 'newest';
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let retryAppend: boolean | null = null;
 let menuId: string | null = null;
+let tabActive = false;
+let provisional = false;
+let mutationEpoch = 0;
+let revealSelectedPanel = false;
+let requiredReconciliation = false;
+let mutationNeedsReconciliation = false;
+
+const MAX_METADATA_ENTRIES = 1000;
+const MAX_QUERY_ENTRIES = 24;
+const MAX_POST_DELETE_CONTINUATIONS = 2;
+const metadataCache = new Map<string, Attachment>();
+const queryCache = new Map<string, AttachmentQueryEntry>();
+const imageExtensions = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'tif', 'tiff', 'avif', 'heic']);
+const documentExtensions = new Set(['txt', 'md', 'csv', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf']);
+const archiveExtensions = new Set(['zip', '7z', 'rar', 'tar', 'gz', 'bz2', 'xz']);
 
 function el<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -72,31 +103,187 @@ function isCurrent(ctx: TodoAttachmentsContext): boolean {
   return active === ctx && getSlug() === ctx.slug && Number(getBoard()?.project?.id) === ctx.projectId && Number(getUser()?.id) === ctx.userId;
 }
 
-function selectTab(name: 'notes' | 'attachments'): void {
-  const notesTab = el<HTMLButtonElement>('todoNotesTab');
-  const attachmentsTab = el<HTMLButtonElement>('todoAttachmentsTab');
-  const notesPanel = el<HTMLElement>('todoNotesPanel');
-  const attachmentsPanel = el<HTMLElement>('todoAttachmentsPanel');
-  if (!notesTab || !attachmentsTab || !notesPanel || !attachmentsPanel) return;
-  const attachments = name === 'attachments';
-  notesTab.classList.toggle('is-active', !attachments);
-  attachmentsTab.classList.toggle('is-active', attachments);
-  notesTab.setAttribute('aria-selected', String(!attachments));
-  attachmentsTab.setAttribute('aria-selected', String(attachments));
-  notesTab.tabIndex = attachments ? -1 : 0;
-  attachmentsTab.tabIndex = attachments ? 0 : -1;
-  notesPanel.hidden = attachments;
-  attachmentsPanel.hidden = !attachments;
-  if (!attachments) {
-    closeMenu();
-    clearSearchTimer();
-    if (!mutationActive) {
-      cancelListRequest();
+function currentQuery(): AttachmentQuery {
+  return { search, kind, sort };
+}
+
+function queryKey(query = currentQuery()): string {
+  return JSON.stringify([query.search, query.kind, query.sort]);
+}
+
+function touchQueryEntry(key: string, entry: AttachmentQueryEntry): void {
+  queryCache.delete(key);
+  queryCache.set(key, entry);
+  while (queryCache.size > MAX_QUERY_ENTRIES) {
+    const oldest = queryCache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    invalidateQueryEntry(oldest);
+  }
+}
+
+function entryHasMetadata(entry: AttachmentQueryEntry): boolean {
+  return entry.ids.every((id) => metadataCache.has(id));
+}
+
+function invalidateQueryEntry(key: string): void {
+  if (!queryCache.delete(key)) return;
+  if (active && key === queryKey()) requiredReconciliation = true;
+}
+
+function cachedQuery(key: string): AttachmentQueryEntry | null {
+  const entry = queryCache.get(key);
+  if (!entry) return null;
+  if (entry.mutationEpoch !== mutationEpoch || !entryHasMetadata(entry)) {
+    invalidateQueryEntry(key);
+    return null;
+  }
+  touchQueryEntry(key, entry);
+  return entry;
+}
+
+function resetCache(): void {
+  metadataCache.clear();
+  queryCache.clear();
+  mutationEpoch = 0;
+  requiredReconciliation = false;
+}
+
+function advanceMutationEpoch(): void {
+  mutationEpoch++;
+  for (const entry of queryCache.values()) entry.mutationEpoch = mutationEpoch;
+}
+
+function evictMetadata(id: string): void {
+  metadataCache.delete(id);
+  for (const [key, entry] of Array.from(queryCache.entries())) {
+    if (entry.ids.includes(id)) invalidateQueryEntry(key);
+  }
+}
+
+function reconcileObservedAuthoritativeMetadata(values: Attachment[]): void {
+  const canonicalKey = queryKey({ search: '', kind: '', sort: 'newest' });
+  const canonical = queryCache.get(canonicalKey);
+  if (canonical?.complete && values.some((attachment) => !canonical.ids.includes(attachment.id))) {
+    for (const key of Array.from(queryCache.keys())) invalidateQueryEntry(key);
+    return;
+  }
+
+  let filenameChanged = false;
+  let classificationChanged = false;
+  let orderingChanged = false;
+  for (const attachment of values) {
+    const previous = metadataCache.get(attachment.id);
+    if (!previous) continue;
+    filenameChanged ||= previous.filename !== attachment.filename;
+    classificationChanged ||= previous.fileExtension !== attachment.fileExtension;
+    orderingChanged ||= previous.uploadedAt !== attachment.uploadedAt;
+  }
+  if (!filenameChanged && !classificationChanged && !orderingChanged) return;
+  for (const [key, entry] of Array.from(queryCache.entries())) {
+    if (orderingChanged || (filenameChanged && entry.query.search) || (classificationChanged && entry.query.kind)) {
+      invalidateQueryEntry(key);
     }
   }
-  if (attachments && active && !loaded && !loading && !mutationActive && getAppRuntime().kind === 'browser') {
-    void loadPage(active, false);
+}
+
+function cacheMetadata(values: Attachment[], protectedIds: Iterable<string> = []): void {
+  const protectedSet = new Set(protectedIds);
+  for (const attachment of values) {
+    metadataCache.delete(attachment.id);
+    metadataCache.set(attachment.id, attachment);
+    protectedSet.add(attachment.id);
   }
+  while (metadataCache.size > MAX_METADATA_ENTRIES) {
+    let oldest = Array.from(metadataCache.keys()).find((id) => !protectedSet.has(id));
+    if (oldest === undefined) oldest = metadataCache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    evictMetadata(oldest);
+  }
+}
+
+function itemsForEntry(entry: AttachmentQueryEntry): Attachment[] | null {
+  const resolved: Attachment[] = [];
+  for (const id of entry.ids) {
+    const attachment = metadataCache.get(id);
+    if (!attachment) return null;
+    resolved.push(attachment);
+  }
+  return resolved;
+}
+
+function mergeIds(first: string[], second: string[]): string[] {
+  return Array.from(new Set([...first, ...second]));
+}
+
+function isASCII(value: string): boolean {
+  return /^[\x00-\x7f]*$/.test(value);
+}
+
+function matchesKind(attachment: Attachment, filter: string): boolean {
+  const extension = attachment.fileExtension.toLowerCase();
+  if (filter === 'images') return imageExtensions.has(extension);
+  if (filter === 'documents') return documentExtensions.has(extension);
+  if (filter === 'archives') return archiveExtensions.has(extension);
+  if (filter === 'other') return !imageExtensions.has(extension) && !documentExtensions.has(extension) && !archiveExtensions.has(extension);
+  return true;
+}
+
+function compareAttachments(a: Attachment, b: Attachment, order: string): number {
+  const aTime = Date.parse(a.uploadedAt);
+  const bTime = Date.parse(b.uploadedAt);
+  let comparison = Number.isFinite(aTime) && Number.isFinite(bTime)
+    ? Math.sign(aTime - bTime)
+    : (a.uploadedAt < b.uploadedAt ? -1 : a.uploadedAt > b.uploadedAt ? 1 : 0);
+  if (comparison === 0) comparison = a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  return order === 'oldest' ? comparison : -comparison;
+}
+
+function safelyMatchesSearch(attachment: Attachment, value: string): boolean {
+  if (!value) return true;
+  if (!isASCII(value) || !isASCII(attachment.filename)) return false;
+  return attachment.filename.trim().toLowerCase().includes(value.toLowerCase());
+}
+
+function derivedIds(query: AttachmentQuery, values: Iterable<Attachment>): string[] {
+  return Array.from(values)
+    .filter((attachment) => matchesKind(attachment, query.kind) && safelyMatchesSearch(attachment, query.search))
+    .sort((a, b) => compareAttachments(a, b, query.sort))
+    .map((attachment) => attachment.id);
+}
+
+function completeUnfilteredEntry(): AttachmentQueryEntry | null {
+  return cachedQuery(queryKey({ search: '', kind: '', sort: 'newest' }));
+}
+
+function localCompleteEntry(query: AttachmentQuery): AttachmentQueryEntry | null {
+  const canonical = completeUnfilteredEntry();
+  if (!canonical?.complete) return null;
+  const canonicalItems = itemsForEntry(canonical);
+  if (!canonicalItems) return null;
+  if (query.search && (!isASCII(query.search) || canonicalItems.some((attachment) => !isASCII(attachment.filename)))) return null;
+  const authoritativeOrder = query.sort === 'oldest' ? [...canonical.ids].reverse() : canonical.ids;
+  const ids = authoritativeOrder.filter((id) => {
+    const attachment = metadataCache.get(id);
+    return attachment && matchesKind(attachment, query.kind) && safelyMatchesSearch(attachment, query.search);
+  });
+  return { query, ids, nextCursor: null, complete: true, seenCursors: [], restartRequired: false, mutationEpoch };
+}
+
+function applyEntry(entry: AttachmentQueryEntry, isProvisional = false): boolean {
+  const resolved = itemsForEntry(entry);
+  if (!resolved) {
+    requiredReconciliation = true;
+    loaded = false;
+    provisional = true;
+    return false;
+  }
+  items = resolved;
+  nextCursor = entry.nextCursor;
+  loaded = !isProvisional;
+  provisional = isProvisional;
+  retryAppend = entry.restartRequired ? false : null;
+  if (selectedId && !entry.ids.includes(selectedId)) selectedId = null;
+  return true;
 }
 
 function setStatus(message: string): void {
@@ -143,9 +330,12 @@ function cancelListRequest(): void {
 
 function startMutation(ctx: TodoAttachmentsContext): number | null {
   if (!isCurrent(ctx) || mutationActive) return null;
+  const current = cachedQuery(queryKey());
+  mutationNeedsReconciliation = provisional || requiredReconciliation || !current || current.restartRequired;
   clearSearchTimer();
   closeMenu();
   cancelListRequest();
+  advanceMutationEpoch();
   setStatus('');
   mutationActive = true;
   const id = ++mutationId;
@@ -156,16 +346,75 @@ function startMutation(ctx: TodoAttachmentsContext): number | null {
 function finishMutation(ctx: TodoAttachmentsContext, id: number): void {
   if (!isCurrent(ctx) || id !== mutationId) return;
   mutationActive = false;
+  const reconcile = mutationNeedsReconciliation || requiredReconciliation;
+  mutationNeedsReconciliation = false;
+  render(ctx);
+  if (reconcile) requestAuthoritativeReconciliation(ctx);
+}
+
+function requestAuthoritativeReconciliation(ctx: TodoAttachmentsContext): void {
+  if (!isCurrent(ctx)) return;
+  requiredReconciliation = true;
+  if (!attachmentTabOpen() || mutationActive || loading) return;
+  queryCache.delete(queryKey());
+  loaded = false;
+  provisional = true;
+  retryAppend = null;
+  setStatus(t('todo.attachments.loading'));
+  render(ctx);
+  void loadPage(ctx, false, true);
+}
+
+function applyCurrentCachedEntry(ctx: TodoAttachmentsContext): void {
+  const entry = cachedQuery(queryKey());
+  if (!entry || !applyEntry(entry)) {
+    requestAuthoritativeReconciliation(ctx);
+    return;
+  }
+  setStatus(entry.restartRequired ? t('todo.attachments.loadFailed') : '');
   render(ctx);
 }
 
-function mergeUnique(first: Attachment[], second: Attachment[]): Attachment[] {
-  const seen = new Set<string>();
-  return [...first, ...second].filter((item) => {
-    if (seen.has(item.id)) return false;
-    seen.add(item.id);
-    return true;
-  });
+function reconcileUploadedAttachment(ctx: TodoAttachmentsContext, attachment: Attachment): void {
+  const current = cachedQuery(queryKey());
+  cacheMetadata([attachment], current?.ids ?? []);
+  for (const [key, entry] of Array.from(queryCache.entries())) {
+    if (entry.query.search) {
+      invalidateQueryEntry(key);
+      continue;
+    }
+    if (!matchesKind(attachment, entry.query.kind) || entry.ids.includes(attachment.id)) continue;
+    if (entry.query.sort === 'oldest' && !entry.complete) {
+      invalidateQueryEntry(key);
+      continue;
+    }
+    const ids = entry.query.sort === 'oldest'
+      ? [...entry.ids, attachment.id]
+      : [attachment.id, ...entry.ids];
+    touchQueryEntry(key, { ...entry, ids });
+  }
+  if (!currentQuery().search) applyCurrentCachedEntry(ctx);
+}
+
+function reconcileRenamedAttachment(ctx: TodoAttachmentsContext, attachment: Attachment): void {
+  const current = cachedQuery(queryKey());
+  cacheMetadata([attachment], current?.ids ?? []);
+  for (const [key, entry] of Array.from(queryCache.entries())) {
+    if (entry.query.search) invalidateQueryEntry(key);
+  }
+  items = items.map((item) => item.id === attachment.id ? attachment : item);
+  if (!currentQuery().search) applyCurrentCachedEntry(ctx);
+}
+
+function reconcileDeletedAttachment(ctx: TodoAttachmentsContext, id: string): void {
+  for (const [key, entry] of Array.from(queryCache.entries())) {
+    if (!entry.ids.includes(id)) continue;
+    touchQueryEntry(key, { ...entry, ids: entry.ids.filter((entryId) => entryId !== id) });
+  }
+  metadataCache.delete(id);
+  items = items.filter((item) => item.id !== id);
+  if (selectedId === id) selectedId = null;
+  applyCurrentCachedEntry(ctx);
 }
 
 function formatBytes(value: number): string {
@@ -221,22 +470,15 @@ function closeMenu(): void {
     menu.hidden = true;
   }
 }
-function selectAttachment(id: string): void {
-  if (!active || !isCurrent(active) || !items.some((item) => item.id === id)) {
-    return;
-  }
+function selectAttachment(id: string, toggle: boolean): void {
+  if (!active || !isCurrent(active) || !items.some((item) => item.id === id)) return;
   closeMenu();
-  selectedId = id;
-  const list = el<HTMLElement>('todoAttachmentsList');
-  list?.querySelectorAll<HTMLElement>('[data-attachment-id]').forEach((row) => {
-    const selected = row.dataset.attachmentId === id;
-    row.classList.toggle('is-selected', selected);
-    row.querySelector('.todo-attachment__select')?.setAttribute('aria-pressed', String(selected));
-  });
-  renderSelection(active);
+  selectedId = toggle && selectedId === id ? null : id;
+  revealSelectedPanel = selectedId === id;
+  render(active);
 }
 function openMenu(id: string, x: number, y: number): void {
-  selectAttachment(id);
+  selectAttachment(id, false);
   const menu = el<HTMLElement>('todoAttachmentsMenu');
   if (!menu || selectedId !== id) {
     return;
@@ -254,7 +496,7 @@ function openMenu(id: string, x: number, y: number): void {
   el<HTMLButtonElement>('todoAttachmentsCopyDetails')?.focus();
 }
 function attachmentTabOpen(): boolean {
-  return el<HTMLElement>('todoAttachmentsPanel')?.hidden === false;
+  return tabActive;
 }
 function clearSearchTimer(): void {
   if (searchTimer !== null) {
@@ -273,15 +515,35 @@ function changeQuery(debounce: boolean): void {
   search = el<HTMLInputElement>('todoAttachmentsSearch')?.value.trim() || '';
   kind = el<HTMLSelectElement>('todoAttachmentsType')?.value || '';
   sort = el<HTMLSelectElement>('todoAttachmentsSort')?.value || 'newest';
-  items = [];
-  selectedId = null;
-  nextCursor = null;
   retryAppend = null;
-  loaded = false;
   const scroll = el<HTMLElement>('todoAttachmentsScroll');
   if (scroll) {
     scroll.scrollTop = 0;
   }
+  const query = currentQuery();
+  const key = queryKey(query);
+  const exact = cachedQuery(key);
+  if (exact) {
+    if (!applyEntry(exact)) {
+      requestAuthoritativeReconciliation(ctx);
+      return;
+    }
+    requiredReconciliation = exact.restartRequired;
+    setStatus(exact.restartRequired ? t('todo.attachments.loadFailed') : '');
+    render(ctx);
+    return;
+  }
+  const local = localCompleteEntry(query);
+  if (local) {
+    touchQueryEntry(key, local);
+    applyEntry(local);
+    requiredReconciliation = false;
+    setStatus('');
+    render(ctx);
+    return;
+  }
+  applyEntry({ query, ids: derivedIds(query, metadataCache.values()), nextCursor: null, complete: false, seenCursors: [], restartRequired: false, mutationEpoch }, true);
+  requiredReconciliation = true;
   setStatus(t('todo.attachments.loading'));
   render(ctx);
   if (debounce) {
@@ -295,28 +557,21 @@ function changeQuery(debounce: boolean): void {
     void loadPage(ctx, false);
   }
 }
-function renderSelection(ctx: TodoAttachmentsContext): void {
-  const selection = el<HTMLElement>('todoAttachmentsSelection');
-  if (!selection) {
-    return;
-  }
-  const a = items.find((item) => item.id === selectedId);
-  if (!a) {
-    selection.replaceChildren();
-    return;
-  }
+function renderActions(ctx: TodoAttachmentsContext, a: Attachment): string {
   const activeSavedStory = ctx.mode === 'edit' && !!ctx.todoLocalId && !ctx.archived;
-  const mayManage = activeSavedStory && serverCanManage && ctx.role.toLowerCase() === 'maintainer';
+  const mayManage = !provisional && activeSavedStory && serverCanManage && ctx.role.toLowerCase() === 'maintainer';
   const mayInsert = !ctx.archived && ctx.canEditNotes;
   const meta = t('todo.attachments.meta', { size: formatBytes(a.sizeBytes), date: fullDate(a.uploadedAt), uploader: a.uploader?.name || t('todo.attachments.unknownUploader') });
-  selection.innerHTML = `<div class="todo-attachments__selected-summary"><div class="todo-attachments__selected-name">${escapeHTML(a.filename)}</div><div class="todo-attachments__selected-meta">${escapeHTML(meta)}</div></div>
+  return `<div class="todo-attachment__panel" id="todoAttachmentActions-${escapeHTML(a.id)}">
+      <div class="todo-attachments__selected-meta">${escapeHTML(meta)}</div>
       <div class="todo-attachment__actions">
         <a class="btn btn--ghost" href="/attachments/${escapeHTML(a.id)}" download><svg class="lucide" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/></svg><span>${escapeHTML(t('todo.attachments.download'))}</span></a>
         <button class="btn btn--ghost" type="button" data-action="copy-link"><svg class="lucide" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg><span>${escapeHTML(t('todo.attachments.copyLink'))}</span></button>
         <button class="btn btn--ghost" type="button" data-action="copy-markdown"><svg class="lucide" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-14-4 16"/></svg><span>${escapeHTML(t('todo.attachments.copyMarkdown'))}</span></button>
         ${mayInsert ? `<button class="btn btn--ghost" type="button" data-action="insert"><svg class="lucide" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h8M8 8h8M8 12h4m5 1 4 4-4 4m-5-4h9"/></svg><span>${escapeHTML(t('todo.attachments.insert'))}</span></button>` : ''}
         ${mayManage ? `<button class="btn btn--ghost" type="button" data-action="rename"${mutationActive ? ' disabled' : ''}><svg class="lucide" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5M4 20l4-1L21 6l-3-3L5 16z"/></svg><span>${escapeHTML(t('todo.attachments.rename'))}</span></button><button class="btn btn--danger" type="button" data-action="delete"${mutationActive ? ' disabled' : ''}><svg class="lucide" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M5 6l1 14h12l1-14M10 10v6m4-6v6"/></svg><span>${escapeHTML(t('todo.attachments.delete'))}</span></button>` : ''}
-      </div>`;
+      </div>
+    </div>`;
 }
 function render(ctx: TodoAttachmentsContext): void {
   if (!isCurrent(ctx)) {
@@ -351,12 +606,9 @@ function render(ctx: TodoAttachmentsContext): void {
   if (columns) {
     columns.hidden = items.length === 0;
   }
-  if (!items.some((item) => item.id === selectedId)) {
-    selectedId = items[0]?.id || null;
-  }
+  if (selectedId && !items.some((item) => item.id === selectedId)) selectedId = null;
   if (items.length === 0) {
-    list.innerHTML = loading || searchTimer !== null || retryAppend !== null || !loaded ? '' : `<div class="todo-attachments__empty">${escapeHTML(t(search || kind ? 'todo.attachments.noMatches' : 'todo.attachments.empty'))}</div>`;
-    renderSelection(ctx);
+    list.innerHTML = loading || searchTimer !== null || retryAppend !== null || !loaded || provisional ? '' : `<div class="todo-attachments__empty">${escapeHTML(t(search || kind ? 'todo.attachments.noMatches' : 'todo.attachments.empty'))}</div>`;
     return;
   }
   const scroll = el<HTMLElement>('todoAttachmentsScroll');
@@ -367,13 +619,16 @@ function render(ctx: TodoAttachmentsContext): void {
     const selected = a.id === selectedId;
     const uploader = a.uploader?.name || t('todo.attachments.unknownUploader');
     return `<div class="todo-attachment${selected ? ' is-selected' : ''}" data-attachment-id="${escapeHTML(a.id)}">
-        <button class="todo-attachment__select" type="button" aria-pressed="${selected}">
-          <span class="todo-attachment__file">${fileIcon(a.fileExtension)}<span class="todo-attachment__name" title="${escapeHTML(a.filename)}">${escapeHTML(a.filename)}</span></span>
-          <span class="todo-attachment__size">${escapeHTML(formatBytes(a.sizeBytes))}</span>
-          <time class="todo-attachment__date" datetime="${escapeHTML(a.uploadedAt)}" title="${escapeHTML(fullDate(a.uploadedAt))}" aria-label="${escapeHTML(fullDate(a.uploadedAt))}">${escapeHTML(formatDate(a.uploadedAt, { year: 'numeric', month: 'short', day: 'numeric' }))}</time>
-          <span class="todo-attachment__uploader">${escapeHTML(uploader)}</span>
-        </button>
-        <button class="todo-attachment__menu-trigger" type="button" aria-label="${escapeHTML(t('todo.attachments.copyDetails'))}" aria-haspopup="menu">⋯</button>
+        <div class="todo-attachment__row">
+          <button class="todo-attachment__select" type="button" aria-expanded="${selected}" aria-controls="todoAttachmentActions-${escapeHTML(a.id)}">
+            <span class="todo-attachment__file">${fileIcon(a.fileExtension)}<span class="todo-attachment__name" title="${escapeHTML(a.filename)}">${escapeHTML(a.filename)}</span></span>
+            <span class="todo-attachment__size">${escapeHTML(formatBytes(a.sizeBytes))}</span>
+            <time class="todo-attachment__date" datetime="${escapeHTML(a.uploadedAt)}" title="${escapeHTML(fullDate(a.uploadedAt))}" aria-label="${escapeHTML(fullDate(a.uploadedAt))}">${escapeHTML(formatDate(a.uploadedAt, { year: 'numeric', month: 'short', day: 'numeric' }))}</time>
+            <span class="todo-attachment__uploader">${escapeHTML(uploader)}</span>
+          </button>
+          <button class="todo-attachment__menu-trigger" type="button" aria-label="${escapeHTML(t('todo.attachments.copyDetails'))}" aria-haspopup="menu">⋯</button>
+        </div>
+        ${selected ? renderActions(ctx, a) : ''}
       </div>`;
   }).join('');
   if (scroll) {
@@ -383,12 +638,32 @@ function render(ctx: TodoAttachmentsContext): void {
     const row = Array.from(list.querySelectorAll<HTMLElement>('[data-attachment-id]')).find((element) => element.dataset.attachmentId === focusedId);
     row?.querySelector<HTMLButtonElement>('.todo-attachment__select')?.focus({ preventScroll: true });
   }
-  renderSelection(ctx);
+  if (revealSelectedPanel && selectedId && scroll) {
+    revealSelectedPanel = false;
+    const panel = document.getElementById(`todoAttachmentActions-${selectedId}`);
+    if (panel) {
+      const panelRect = panel.getBoundingClientRect();
+      const scrollRect = scroll.getBoundingClientRect();
+      if (panelRect.top < scrollRect.top || panelRect.bottom > scrollRect.bottom) {
+        panel.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  }
 }
-async function loadPage(ctx: TodoAttachmentsContext, append: boolean, preserveOnError = false): Promise<void> {
+async function loadPage(ctx: TodoAttachmentsContext, append: boolean, preserveOnError = false, allowDuringMutation = false): Promise<void> {
   if (!isCurrent(ctx) || loading) return;
-  if (append && (!nextCursor || mutationActive)) return;
+  const query = currentQuery();
+  const key = queryKey(query);
+  const existing = cachedQuery(key);
+  if (append && ((!allowDuringMutation && mutationActive) || existing?.restartRequired)) return;
+  if (append && !existing) {
+    requestAuthoritativeReconciliation(ctx);
+    return;
+  }
+  const cursor = append ? existing?.nextCursor ?? null : null;
+  if (append && !cursor) return;
   const requestId = ++listRequestId;
+  const requestEpoch = mutationEpoch;
   const controller = new AbortController();
   listRequestAbort = controller;
   loading = true;
@@ -402,26 +677,76 @@ async function loadPage(ctx: TodoAttachmentsContext, append: boolean, preserveOn
       retry.hidden = true;
     }
   }
-  const params = new URLSearchParams({ limit: '25', search, type: kind, sort });
-  if (append && nextCursor) params.set('cursor', nextCursor);
+  const params = new URLSearchParams({ limit: '25', search: query.search, type: query.kind, sort: query.sort });
+  if (append && cursor) params.set('cursor', cursor);
   if (ctx.todoLocalId) params.set('todo', String(ctx.todoLocalId));
   try {
     const page = await apiFetch<AttachmentPage>(`/api/board/${encodeURIComponent(ctx.slug)}/attachments?${params.toString()}`, { signal: controller.signal });
-    if (!isCurrent(ctx) || requestId !== listRequestId) return;
-    items = append ? mergeUnique(items, page.items) : page.items;
-    nextCursor = append && page.nextCursor === nextCursor ? null : page.nextCursor;
+    if (!isCurrent(ctx) || requestId !== listRequestId || requestEpoch !== mutationEpoch || key !== queryKey()) return;
+    reconcileObservedAuthoritativeMetadata(page.items);
+    cacheMetadata(page.items, append ? existing?.ids ?? [] : []);
+    if (append && !queryCache.has(key)) {
+      requiredReconciliation = true;
+      provisional = true;
+      retryAppend = false;
+      setStatus(t('todo.attachments.loadFailed'));
+      return;
+    }
+    const pageIds = page.items.map((attachment) => attachment.id);
+    const ids = append ? mergeIds(existing?.ids ?? [], pageIds) : pageIds;
+    if (!ids.every((id) => metadataCache.has(id))) {
+      invalidateQueryEntry(key);
+      requiredReconciliation = true;
+      provisional = true;
+      retryAppend = false;
+      setStatus(t('todo.attachments.loadFailed'));
+      return;
+    }
+    const seenCursors = append && cursor
+      ? Array.from(new Set([...(existing?.seenCursors ?? []), cursor]))
+      : [];
+    const noProgress = !!(append && page.nextCursor && (
+      page.nextCursor === cursor ||
+      seenCursors.includes(page.nextCursor) ||
+      ids.length === (existing?.ids.length ?? 0)
+    ));
+    const entry: AttachmentQueryEntry = {
+      query,
+      ids,
+      nextCursor: page.nextCursor,
+      complete: page.nextCursor === null && !noProgress,
+      seenCursors,
+      restartRequired: noProgress,
+      mutationEpoch,
+    };
+    touchQueryEntry(key, entry);
+    if (!query.search && !query.kind && entry.complete) {
+      const canonicalQuery = { search: '', kind: '', sort: 'newest' };
+      const canonicalKey = queryKey(canonicalQuery);
+      const canonical = query.sort === 'oldest'
+        ? { ...entry, query: canonicalQuery, ids: [...entry.ids].reverse(), seenCursors: [] }
+        : entry;
+      touchQueryEntry(canonicalKey, canonical);
+    }
+    if (!applyEntry(entry)) {
+      retryAppend = false;
+      setStatus(t('todo.attachments.loadFailed'));
+      return;
+    }
     serverCanUpload = page.canUpload;
     serverCanManage = page.canManage;
     admissionCapability = normalizeAdmissionCapability(page);
     if (admissionCapability) applyAdmissionCapability(admissionCapability);
     else clearAdmissionCapability();
-    loaded = true;
-    setStatus('');
+    if (!append) requiredReconciliation = false;
+    if (noProgress) requiredReconciliation = true;
+    setStatus(noProgress ? t('todo.attachments.loadFailed') : '');
   } catch (err) {
-    if (!isCurrent(ctx) || requestId !== listRequestId || (err instanceof DOMException && err.name === 'AbortError')) return;
+    if (!isCurrent(ctx) || requestId !== listRequestId || requestEpoch !== mutationEpoch || key !== queryKey() || (err instanceof DOMException && err.name === 'AbortError')) return;
     retryAppend = append;
+    if (!append) requiredReconciliation = true;
     const message = apiErrorMessage(err, { fallbackKey: 'todo.attachments.loadFailed' });
-    if (!append && !preserveOnError) {
+    if (!append && !preserveOnError && !provisional) {
       items = [];
       selectedId = null;
       nextCursor = null;
@@ -440,20 +765,12 @@ async function loadPage(ctx: TodoAttachmentsContext, append: boolean, preserveOn
   }
 }
 
-async function refreshList(ctx: TodoAttachmentsContext): Promise<void> {
-  if (!isCurrent(ctx)) return;
-  cancelListRequest();
-  nextCursor = null;
-  await loadPage(ctx, false, true);
-}
-
 async function uploadFiles(ctx: TodoAttachmentsContext, selected: FileList): Promise<void> {
   if (!isCurrent(ctx) || !loaded || !ctx.todoLocalId || ctx.archived || !serverCanUpload || admissionCapability === null) return;
   const operation = startMutation(ctx);
   if (operation == null) return;
   const files = Array.from(selected).slice(0, 10);
   if (selected.length > files.length) showToast(t('todo.attachments.tooManyFiles', { count: files.length }));
-  let uploaded = false;
   try {
     for (let i = 0; i < files.length; i++) {
       if (!isCurrent(ctx) || operation !== mutationId) return;
@@ -463,25 +780,34 @@ async function uploadFiles(ctx: TodoAttachmentsContext, selected: FileList): Pro
       try {
         const created = await apiFetchForm<Attachment>(`/api/board/${encodeURIComponent(ctx.slug)}/attachments?todo=${ctx.todoLocalId}`, form, { signal: requestAbort?.signal });
         if (!isCurrent(ctx) || operation !== mutationId) return;
-        if (!search && !kind && sort === 'newest') {
-          items = mergeUnique([created], items);
-        }
-        nextCursor = null;
-        loaded = true;
-        uploaded = true;
-        render(ctx);
+        reconcileUploadedAttachment(ctx, created);
       } catch (err) {
         if (!isCurrent(ctx) || operation !== mutationId || (err instanceof DOMException && err.name === 'AbortError')) return;
         showToast(apiErrorMessage(err, { fallbackKey: 'todo.attachments.uploadFailed' }));
       }
     }
-    if (uploaded && isCurrent(ctx) && operation === mutationId) {
-      await refreshList(ctx);
-    } else if (isCurrent(ctx) && operation === mutationId) {
+    if (isCurrent(ctx) && operation === mutationId) {
       setStatus('');
     }
   } finally {
     finishMutation(ctx, operation);
+  }
+}
+
+async function ensureAccessiblePaginationAfterDelete(ctx: TodoAttachmentsContext, operation: number): Promise<void> {
+  const scroll = el<HTMLElement>('todoAttachmentsScroll');
+  if (!scroll || !attachmentTabOpen()) return;
+  for (let remaining = MAX_POST_DELETE_CONTINUATIONS; remaining > 0; remaining--) {
+    if (!isCurrent(ctx) || operation !== mutationId || !nextCursor || retryAppend !== null) return;
+    if (scroll.scrollHeight > scroll.clientHeight + 1) return;
+    const cursor = nextCursor;
+    const count = items.length;
+    await loadPage(ctx, true, true, true);
+    if (nextCursor === cursor && items.length === count) return;
+  }
+  if (isCurrent(ctx) && operation === mutationId && nextCursor && retryAppend === null && scroll.scrollHeight <= scroll.clientHeight + 1) {
+    retryAppend = true;
+    render(ctx);
   }
 }
 
@@ -496,7 +822,6 @@ async function handleAction(ctx: TodoAttachmentsContext, target: HTMLElement): P
   } else if (action === 'copy-markdown') {
     await copyText(markdownFor(a), t('todo.attachments.markdownCopied'));
   } else if (action === 'insert') {
-    selectTab('notes');
     if (ctx.insertNotes(markdownFor(a))) {
       showToast(t('todo.attachments.inserted'));
     } else {
@@ -513,12 +838,8 @@ async function handleAction(ctx: TodoAttachmentsContext, target: HTMLElement): P
     try {
       const updated = await apiFetch<Attachment>(`/api/attachments/${a.id}`, { method: 'PATCH', body: JSON.stringify({ filename }), signal: requestAbort?.signal });
       if (!isCurrent(ctx) || operation !== mutationId) return;
-      items = items.map((item) => item.id === updated.id ? updated : item);
-      render(ctx);
+      reconcileRenamedAttachment(ctx, updated);
       showToast(t('todo.attachments.renamed'));
-      if (search || kind) {
-        await refreshList(ctx);
-      }
     } catch (err) {
       if (isCurrent(ctx)) showToast(apiErrorMessage(err, { fallbackKey: 'todo.attachments.renameFailed' }));
     } finally {
@@ -535,10 +856,9 @@ async function handleAction(ctx: TodoAttachmentsContext, target: HTMLElement): P
     try {
       await apiFetch(`/api/attachments/${a.id}`, { method: 'DELETE', signal: requestAbort?.signal });
       if (!isCurrent(ctx) || operation !== mutationId) return;
-      items = items.filter((item) => item.id !== a.id);
-      render(ctx);
+      reconcileDeletedAttachment(ctx, a.id);
       showToast(t('todo.attachments.deleted'));
-      await refreshList(ctx);
+      await ensureAccessiblePaginationAfterDelete(ctx, operation);
     } catch (err) {
       if (isCurrent(ctx)) showToast(apiErrorMessage(err, { fallbackKey: 'todo.attachments.deleteFailed' }));
     } finally {
@@ -550,19 +870,6 @@ async function handleAction(ctx: TodoAttachmentsContext, target: HTMLElement): P
 function bind(): void {
   if (bound) return;
   bound = true;
-  el<HTMLButtonElement>('todoNotesTab')?.addEventListener('click', () => selectTab('notes'));
-  el<HTMLButtonElement>('todoAttachmentsTab')?.addEventListener('click', () => selectTab('attachments'));
-  el<HTMLElement>('todoContentTabs')?.addEventListener('keydown', (event) => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    const notes = el<HTMLButtonElement>('todoNotesTab');
-    const attachments = el<HTMLButtonElement>('todoAttachmentsTab');
-    if (!notes || !attachments) return;
-    event.preventDefault();
-    const notesNext = event.key === 'Home' || (event.key !== 'End' && document.activeElement === attachments);
-    const target = notesNext ? notes : attachments;
-    selectTab(target === notes ? 'notes' : 'attachments');
-    target.focus();
-  });
   el<HTMLInputElement>('todoAttachmentsSearch')?.addEventListener('input', () => changeQuery(true));
   el<HTMLSelectElement>('todoAttachmentsType')?.addEventListener('change', () => changeQuery(false));
   el<HTMLSelectElement>('todoAttachmentsSort')?.addEventListener('change', () => changeQuery(false));
@@ -588,31 +895,34 @@ function bind(): void {
     input.value = '';
   });
   el<HTMLElement>('todoAttachmentsList')?.addEventListener('click', (event) => {
-    const row = (event.target as HTMLElement).closest<HTMLElement>('[data-attachment-id]');
+    const eventTarget = event.target as HTMLElement;
+    const action = eventTarget.closest<HTMLElement>('[data-action]');
+    if (active && action) {
+      void handleAction(active, action);
+      return;
+    }
+    if (eventTarget.closest('.todo-attachment__panel')) return;
+    const row = eventTarget.closest<HTMLElement>('[data-attachment-id]');
     const id = row?.dataset.attachmentId;
     if (!id) {
       return;
     }
-    const trigger = (event.target as HTMLElement).closest('.todo-attachment__menu-trigger');
+    const trigger = eventTarget.closest<HTMLElement>('.todo-attachment__menu-trigger');
     if (trigger) {
       const rect = trigger.getBoundingClientRect();
       openMenu(id, rect.left, rect.bottom);
     } else {
-      selectAttachment(id);
+      selectAttachment(id, true);
     }
   });
   el<HTMLElement>('todoAttachmentsList')?.addEventListener('contextmenu', (event) => {
-    const row = (event.target as HTMLElement).closest<HTMLElement>('[data-attachment-id]');
+    const eventTarget = event.target as HTMLElement;
+    if (eventTarget.closest('.todo-attachment__panel')) return;
+    const row = eventTarget.closest<HTMLElement>('[data-attachment-id]');
     const id = row?.dataset.attachmentId;
     if (id) {
       event.preventDefault();
       openMenu(id, event.clientX, event.clientY);
-    }
-  });
-  el<HTMLElement>('todoAttachmentsSelection')?.addEventListener('click', (event) => {
-    const target = (event.target as HTMLElement).closest<HTMLElement>('[data-action]');
-    if (active && target) {
-      void handleAction(active, target);
     }
   });
   el<HTMLButtonElement>('todoAttachmentsCopyDetails')?.addEventListener('click', () => {
@@ -652,9 +962,13 @@ export function configureTodoAttachments(ctx: TodoAttachmentsContext | null): vo
   requestAbort = new AbortController();
   mutationId++;
   mutationActive = false;
+  mutationNeedsReconciliation = false;
   active = ctx;
+  tabActive = false;
   loaded = false;
   loading = false;
+  provisional = false;
+  revealSelectedPanel = false;
   items = [];
   selectedId = null;
   search = '';
@@ -665,14 +979,13 @@ export function configureTodoAttachments(ctx: TodoAttachmentsContext | null): vo
   serverCanUpload = false;
   serverCanManage = false;
   admissionCapability = null;
-  const tabs = el<HTMLElement>('todoContentTabs');
+  resetCache();
   const list = el<HTMLElement>('todoAttachmentsList');
   const upload = el<HTMLInputElement>('todoAttachmentUpload');
   const uploadButton = el<HTMLButtonElement>('todoAttachmentUploadButton');
   if (list) {
     list.replaceChildren();
   }
-  el<HTMLElement>('todoAttachmentsSelection')?.replaceChildren();
   for (const id of ['todoAttachmentsFilters', 'todoAttachmentsColumns', 'todoAttachmentsRetry']) {
     const node = el(id);
     if (node) {
@@ -693,8 +1006,6 @@ export function configureTodoAttachments(ctx: TodoAttachmentsContext | null): vo
   if (uploadButton) { uploadButton.hidden = true; uploadButton.disabled = true; }
   clearAdmissionCapability();
   setStatus('');
-  selectTab('notes');
-  if (tabs) tabs.hidden = !ctx;
   if (!ctx) return;
   if (getAppRuntime().kind !== 'browser') {
     const panel = el<HTMLElement>('todoAttachmentsPanel');
@@ -703,6 +1014,45 @@ export function configureTodoAttachments(ctx: TodoAttachmentsContext | null): vo
     loaded = true;
     return;
   }
+}
+
+export function setTodoAttachmentsActive(isActive: boolean): void {
+  tabActive = isActive;
+  if (!active || !isCurrent(active)) return;
+  if (!isActive) {
+    closeMenu();
+    clearSearchTimer();
+    if (!mutationActive) {
+      if (loading && (!loaded || provisional || requiredReconciliation)) requiredReconciliation = true;
+      cancelListRequest();
+    }
+    return;
+  }
+  if (getAppRuntime().kind !== 'browser' || loading || mutationActive) return;
+  if (requiredReconciliation) {
+    requestAuthoritativeReconciliation(active);
+    return;
+  }
+  const exact = cachedQuery(queryKey());
+  if (exact) {
+    if (exact.restartRequired || !applyEntry(exact)) {
+      requestAuthoritativeReconciliation(active);
+      return;
+    }
+    setStatus('');
+    render(active);
+    return;
+  }
+  const local = localCompleteEntry(currentQuery());
+  if (local) {
+    touchQueryEntry(queryKey(), local);
+    applyEntry(local);
+    requiredReconciliation = false;
+    setStatus('');
+    render(active);
+    return;
+  }
+  requestAuthoritativeReconciliation(active);
 }
 
 export function resetTodoAttachments(): void {
