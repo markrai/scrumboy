@@ -159,10 +159,23 @@ func validateTZID(params map[string][]string) error {
 	if len(tzids) == 0 {
 		return nil
 	}
-	if _, err := time.LoadLocation(tzids[0]); err != nil {
+	if _, err := loadTZID(tzids[0]); err != nil {
 		return ErrUnknownTimezone
 	}
 	return nil
+}
+
+// loadTZID loads an IANA zone, or the IANA zone for a Windows zone name such
+// as "Pacific Standard Time", which Outlook and Exchange feeds use.
+func loadTZID(name string) (*time.Location, error) {
+	loc, err := time.LoadLocation(name)
+	if err == nil {
+		return loc, nil
+	}
+	if iana, ok := windowsZones[name]; ok {
+		return time.LoadLocation(iana)
+	}
+	return nil, err
 }
 
 func expandEvent(event *ical.VEvent, boardLoc *time.Location, windowStart, windowEnd time.Time, overrides map[overrideKey]*ical.VEvent, consumed map[overrideKey]struct{}) ([]Event, error) {
@@ -484,7 +497,7 @@ func parseEventTime(prop *ical.IANAProperty, boardLoc *time.Location, allDay boo
 	value := strings.TrimSpace(prop.Value)
 	loc := boardLoc
 	if tzids := prop.ICalParameters["TZID"]; len(tzids) == 1 {
-		loaded, err := time.LoadLocation(tzids[0])
+		loaded, err := loadTZID(tzids[0])
 		if err != nil {
 			return time.Time{}, false, ErrUnknownTimezone
 		}
