@@ -14,6 +14,7 @@ Published beside it:
 
 - `scrumboy-<tag>-windows-amd64.exe.sha256`
 - `scrumboy-<tag>-windows-amd64.exe.intoto.jsonl`
+- `scrumboy-<tag>-windows-amd64.THIRD_PARTY_NOTICES.md` (version-matched Unicode CLDR attribution; documentation only, not required at runtime)
 
 Replace `<tag>` with the release tag (for example `v1.2.3`).
 
@@ -53,6 +54,8 @@ Beside each archive:
 
 - `scrumboy-<tag>-darwin-<arch>.tar.gz.sha256`
 - `scrumboy-<tag>-darwin-<arch>.tar.gz.intoto.jsonl`
+
+Each current archive contains both `scrumboy` and `THIRD_PARTY_NOTICES.md` (Unicode CLDR attribution; documentation only, not required at runtime).
 
 Replace `<tag>` with the release tag and `<arch>` with `arm64` or `amd64`.
 

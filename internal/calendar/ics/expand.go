@@ -160,11 +160,22 @@ func validateTZID(params map[string][]string) error {
 }
 
 func locationFromTZID(params map[string][]string) (*time.Location, bool, error) {
-	tzids := params["TZID"]
-	if len(tzids) == 0 {
+	var tzids []string
+	found := false
+	for name, values := range params {
+		if !strings.EqualFold(name, "TZID") {
+			continue
+		}
+		if found {
+			return nil, true, ErrUnknownTimezone
+		}
+		found = true
+		tzids = values
+	}
+	if !found {
 		return nil, false, nil
 	}
-	if len(tzids) != 1 || strings.TrimSpace(tzids[0]) == "" {
+	if len(tzids) != 1 || tzids[0] == "" {
 		return nil, true, ErrUnknownTimezone
 	}
 	loc, err := loadTZID(tzids[0])

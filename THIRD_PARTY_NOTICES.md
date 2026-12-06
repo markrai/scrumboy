@@ -11,12 +11,15 @@ The source data file contains the following notice:
 > Copyright © 1991-2013 Unicode, Inc.
 >
 > CLDR data files are interpreted according to the LDML specification
-> (http://unicode.org/reports/tr35/).
+> (http://unicode.org/reports/tr35/)
 >
-> For terms of use, see http://www.unicode.org/copyright.html.
+> For terms of use, see http://www.unicode.org/copyright.html
 
-The CLDR repository applies the following Unicode License v3 notice to its data
-and software:
+The CLDR repository states:
+
+> All other content in this repo is released under UNICODE LICENSE V3
+
+It applies the following notice to its data and software:
 
 > Copyright © 2001-2026 Unicode, Inc.
 >
@@ -53,3 +56,12 @@ and software:
 > copyright holder.
 >
 > SPDX-License-Identifier: Unicode-3.0
+
+## Distribution
+
+This notice is included at `/THIRD_PARTY_NOTICES.md` in the server container,
+inside standalone macOS server archives, and as a version-matched companion
+asset beside the standalone Windows server executable. Source distributions and
+release documentation link to this file from the README. The server remains a
+single executable; the companion notice is documentation and is not required at
+runtime.

@@ -11,6 +11,7 @@ nas_deploy.bat
 
 # Docs and scripts not needed in image
 *.md
+!THIRD_PARTY_NOTICES.md
 *.bat
 .github/
 

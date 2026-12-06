@@ -75,10 +75,13 @@ jobs:
 
           $exePath = Join-Path $artifactDir "$artifactStem.exe"
           $shaPath = "$exePath.sha256"
+          $noticePath = Join-Path $artifactDir "$artifactStem.THIRD_PARTY_NOTICES.md"
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "THIRD_PARTY_NOTICES.md") -Destination $noticePath
 
           "artifact_stem=$artifactStem" >> $env:GITHUB_OUTPUT
           "exe_path=$exePath" >> $env:GITHUB_OUTPUT
           "sha_path=$shaPath" >> $env:GITHUB_OUTPUT
+          "notice_path=$noticePath" >> $env:GITHUB_OUTPUT
 
       - name: Build Windows executable
         shell: pwsh
@@ -194,6 +197,14 @@ jobs:
           if-no-files-found: error
           archive: false
 
+      - name: Upload third-party notice artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.names.outputs.artifact_stem }}.THIRD_PARTY_NOTICES.md
+          path: ${{ steps.names.outputs.notice_path }}
+          if-no-files-found: error
+          archive: false
+
   upload-release-assets:
     name: Attach assets to GitHub Release
     if: github.event_name == 'release'
@@ -222,6 +233,7 @@ jobs:
           $assetDir = Join-Path $env:RUNNER_TEMP "release-assets"
           $exeFiles = @(Get-ChildItem -LiteralPath $assetDir -Recurse -File | Where-Object { $_.Name -like "scrumboy-*-windows-amd64.exe" })
           $shaFiles = @(Get-ChildItem -LiteralPath $assetDir -Recurse -File | Where-Object { $_.Name -like "scrumboy-*-windows-amd64.exe.sha256" })
+          $noticeFiles = @(Get-ChildItem -LiteralPath $assetDir -Recurse -File | Where-Object { $_.Name -like "scrumboy-*-windows-amd64.THIRD_PARTY_NOTICES.md" })
 
           if ($exeFiles.Count -ne 1) {
             throw "Expected exactly one Windows executable artifact, found $($exeFiles.Count)."
@@ -229,13 +241,28 @@ jobs:
           if ($shaFiles.Count -ne 1) {
             throw "Expected exactly one checksum artifact, found $($shaFiles.Count)."
           }
+          if ($noticeFiles.Count -ne 1) {
+            throw "Expected exactly one third-party notice artifact, found $($noticeFiles.Count)."
+          }
 
           $exePath = $exeFiles[0].FullName
           $shaPath = $shaFiles[0].FullName
+          $noticePath = $noticeFiles[0].FullName
           $provenancePath = "$exePath.intoto.jsonl"
+
+          $exeStem = [System.IO.Path]::GetFileNameWithoutExtension($exePath)
+          $expectedShaName = "$exeStem.exe.sha256"
+          $expectedNoticeName = "$exeStem.THIRD_PARTY_NOTICES.md"
+          if ([System.IO.Path]::GetFileName($shaPath) -ne $expectedShaName) {
+            throw "Checksum asset '$([System.IO.Path]::GetFileName($shaPath))' does not match executable stem '$exeStem' (expected '$expectedShaName')."
+          }
+          if ([System.IO.Path]::GetFileName($noticePath) -ne $expectedNoticeName) {
+            throw "Third-party notice asset '$([System.IO.Path]::GetFileName($noticePath))' does not match executable stem '$exeStem' (expected '$expectedNoticeName')."
+          }
 
           "exe_path=$exePath" >> $env:GITHUB_OUTPUT
           "sha_path=$shaPath" >> $env:GITHUB_OUTPUT
+          "notice_path=$noticePath" >> $env:GITHUB_OUTPUT
           "provenance_path=$provenancePath" >> $env:GITHUB_OUTPUT
 
       - name: Attest Windows executable
@@ -301,11 +328,12 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           EXE_PATH: ${{ steps.resolve.outputs.exe_path }}
           SHA_PATH: ${{ steps.resolve.outputs.sha_path }}
+          NOTICE_PATH: ${{ steps.resolve.outputs.notice_path }}
           PROVENANCE_PATH: ${{ steps.resolve.outputs.provenance_path }}
         run: |
           $ErrorActionPreference = "Stop"
 
-          foreach ($path in @($env:EXE_PATH, $env:SHA_PATH, $env:PROVENANCE_PATH)) {
+          foreach ($path in @($env:EXE_PATH, $env:SHA_PATH, $env:NOTICE_PATH, $env:PROVENANCE_PATH)) {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
               throw "Required release asset missing: '$path'."
             }
@@ -321,5 +349,6 @@ jobs:
           gh release upload "$env:RELEASE_TAG" `
             "$env:EXE_PATH" `
             "$env:SHA_PATH" `
+            "$env:NOTICE_PATH" `
             "$env:PROVENANCE_PATH" `
             --clobber
