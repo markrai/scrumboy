@@ -23,6 +23,7 @@
     "test:attachments": "playwright test --config=playwright.config.ts scripts/attachment-admission.playwright.ts",
     "test:drawing": "playwright test --config=playwright.config.ts scripts/drawing.playwright.ts",
     "test:todo-creator": "playwright test --config=playwright.config.ts scripts/todo-creator-selector.playwright.ts",
+    "test:logout-return-to": "playwright test --config=playwright.config.ts scripts/logout-return-to-origin.playwright.ts",
     "test:e2e": "playwright test --config=playwright.config.ts",
     "copy:i18n": "node scripts/copy-i18n-locales.mjs",
     "build:capacitor-web": "node scripts/build-capacitor-web.mjs",

@@ -21,6 +21,11 @@ func FuzzSanitizeReturnTo(f *testing.F) {
 		"/foo/./bar",
 		"/foo\nbar",
 		"/foo\x00bar",
+		"/foo\tbar",
+		"/foo%09bar",
+		"\t/dashboard",
+		"/foo\x7fbar",
+		"/%2f%2fevil.example/path",
 		"/foo#bar",
 		"dashboard",
 	}
@@ -40,8 +45,22 @@ func FuzzSanitizeReturnTo(f *testing.F) {
 		if strings.HasPrefix(got, "//") {
 			t.Fatalf("SanitizeReturnTo(%q) = %q is scheme-relative", raw, got)
 		}
-		if strings.ContainsAny(got, "\\\r\n\x00") || strings.Contains(got, "#") {
+		if hasProhibitedReturnToRune(got) || strings.Contains(got, "#") {
 			t.Fatalf("SanitizeReturnTo(%q) = %q retained a rejected character", raw, got)
+		}
+
+		stripped := strings.Map(func(r rune) rune {
+			if r <= 0x1F || r == 0x7F {
+				return -1
+			}
+			return r
+		}, got)
+		strippedPath := stripped
+		if idx := strings.IndexByte(stripped, '?'); idx >= 0 {
+			strippedPath = stripped[:idx]
+		}
+		if strings.HasPrefix(stripped, "//") || strings.HasPrefix(strippedPath, "//") || strings.Contains(strippedPath, "://") {
+			t.Fatalf("SanitizeReturnTo(%q) = %q becomes external after control stripping (%q)", raw, got, stripped)
 		}
 
 		path := got

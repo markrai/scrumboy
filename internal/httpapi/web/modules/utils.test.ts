@@ -444,14 +444,33 @@ describe("sanitizePostAuthNext", () => {
     expect(sanitizePostAuthNext("/foo\nbar")).toBe("/");
     expect(sanitizePostAuthNext("/foo\rbar")).toBe("/");
     expect(sanitizePostAuthNext("/foo\0bar")).toBe("/");
+    expect(sanitizePostAuthNext("/foo\tbar")).toBe("/");
+    expect(sanitizePostAuthNext("/foo%09bar")).toBe("/");
+    expect(sanitizePostAuthNext("\t/dashboard")).toBe("/");
+    expect(sanitizePostAuthNext("/dashboard\t")).toBe("/");
+    expect(sanitizePostAuthNext("/foo\x7fbar")).toBe("/");
+    expect(sanitizePostAuthNext("/foo%7Fbar")).toBe("/");
+    expect(sanitizePostAuthNext("/board?q=foo\tbar")).toBe("/");
+    expect(sanitizePostAuthNext("/foo%5cbar")).toBe("/");
     expect(sanitizePostAuthNext("/foo#bar")).toBe("/");
     expect(sanitizePostAuthNext("%2f%2f")).toBe("/");
     expect(sanitizePostAuthNext("/%2f%2fevil.example/path")).toBe("/");
+    expect(sanitizePostAuthNext("/%2F%2Fevil.example/path")).toBe("/");
     expect(sanitizePostAuthNext("%2e%2e")).toBe("/");
     expect(sanitizePostAuthNext("/../../etc/passwd")).toBe("/");
     expect(sanitizePostAuthNext("/foo/./bar")).toBe("/");
     expect(sanitizePostAuthNext("/foo/../bar")).toBe("/");
     expect(sanitizePostAuthNext("/foo://bar")).toBe("/");
+    expect(sanitizePostAuthNext("/foo%")).toBe("/");
+  });
+
+  it("rejects every C0 control in literal and percent-encoded path form", async () => {
+    const { sanitizePostAuthNext } = await import("./utils.js");
+    for (let code = 0; code <= 0x1f; code += 1) {
+      expect(sanitizePostAuthNext(`/foo${String.fromCharCode(code)}bar`)).toBe("/");
+      const hex = code.toString(16).toUpperCase().padStart(2, "0");
+      expect(sanitizePostAuthNext(`/foo%${hex}bar`)).toBe("/");
+    }
   });
 
   it("preserves encoded query values that look external without treating them as the destination", async () => {
@@ -459,6 +478,12 @@ describe("sanitizePostAuthNext", () => {
     const oauthNext =
       "/oauth/authorize?response_type=code&redirect_uri=https%3A%2F%2Fclient.example%2Fcallback&return_to=https://attacker.example&state=a%2Bb";
     expect(sanitizePostAuthNext(oauthNext)).toBe(oauthNext);
+    expect(sanitizePostAuthNext(sanitizePostAuthNext(oauthNext))).toBe(oauthNext);
+    expect(sanitizePostAuthNext("/board?q=a%09b")).toBe("/board?q=a%09b");
+    expect(sanitizePostAuthNext("/search?q=100%25+done")).toBe("/search?q=100%25+done");
+    expect(sanitizePostAuthNext("/attachments/11111111-1111-4111-8111-111111111111")).toBe(
+      "/attachments/11111111-1111-4111-8111-111111111111",
+    );
   });
 });
 

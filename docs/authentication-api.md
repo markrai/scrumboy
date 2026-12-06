@@ -8,8 +8,8 @@ When OIDC is configured in full mode, `/api/auth/status` also reports `oidcEnabl
 
 ## Browser OIDC login
 
-- `GET /api/auth/oidc/login?return_to=/...`: browser/PWA redirect into the IdP. Unchanged by mobile handoff.
-- `GET /api/auth/oidc/callback`: existing HTTPS provider callback. Browser flows still create a normal session cookie and redirect to a safe local `return_to`. Mobile-marked flows instead mint a one-time handoff and redirect to `com.markrai.scrumboy://oidc/callback`.
+- `GET /api/auth/oidc/login?return_to=/...`: browser/PWA redirect into the IdP. Unchanged by mobile handoff. Untrusted `return_to` values are sanitized to a relative same-origin path; unsafe values, including ASCII controls and encoded path tabs, collapse to `/`.
+- `GET /api/auth/oidc/callback`: existing HTTPS provider callback. Browser flows still create a normal session cookie and redirect to a safe local `return_to`. Stored destinations are checked again before emission so a pre-fix persisted control character cannot leave the application origin. Mobile-marked flows instead mint a one-time handoff and redirect to `com.markrai.scrumboy://oidc/callback`.
 
 ## Android native OIDC handoff
 

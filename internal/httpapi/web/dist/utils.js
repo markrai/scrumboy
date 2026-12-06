@@ -294,6 +294,8 @@ export function renderUserAvatar(user, options) {
 export function sanitizePostAuthNext(raw) {
     if (typeof raw !== "string")
         return "/";
+    if (hasProhibitedReturnToChar(raw))
+        return "/";
     const trimmed = raw.trim();
     if (!trimmed)
         return "/";
@@ -311,18 +313,10 @@ export function sanitizePostAuthNext(raw) {
     catch {
         return "/";
     }
+    if (hasProhibitedReturnToChar(decodedPath))
+        return "/";
     decodedPath = decodedPath.trim();
     if (!decodedPath)
-        return "/";
-    const hasRejectedChar = (s) => {
-        for (let i = 0; i < s.length; i++) {
-            const code = s.charCodeAt(i);
-            if (code === 0 || code === 0x0a || code === 0x0d || s[i] === "\\")
-                return true;
-        }
-        return false;
-    };
-    if (hasRejectedChar(trimmed) || hasRejectedChar(decodedPath))
         return "/";
     if (!decodedPath.startsWith("/"))
         return "/";
@@ -337,6 +331,14 @@ export function sanitizePostAuthNext(raw) {
             return "/";
     }
     return decodedPath + queryPart;
+}
+function hasProhibitedReturnToChar(s) {
+    for (let i = 0; i < s.length; i++) {
+        const code = s.charCodeAt(i);
+        if (code <= 0x1f || code === 0x7f || code === 0x5c)
+            return true;
+    }
+    return false;
 }
 /**
  * Redirect to a path with a cache-busting query param so the browser always does a fresh load.

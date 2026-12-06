@@ -2,6 +2,16 @@
 
 > **Upgrades:** No breaking changes for **3.7.0 ≤ v ≤ 3.42.x** unless noted below. Notable upgrade impact: **3.22.0** (MCP/OAuth), **3.24.0** (MCP tool names), **3.26.0** (MCP project tags), **3.29.0** (MCP JSON-RPC error/`board_get` identity), **3.30.0** (reversible per-project sprint capability), **3.31.0** (per-project priority tiers), **3.33.0** (Agenda ICS feeds need `SCRUMBOY_ENCRYPTION_KEY`), **3.33.12** (webhook destinations must be publicly routable), **3.35.0** (backup format 1.2; Trello closed-card titles), **3.41.0** (`.sbz` archive format 1.4; older versions cannot import new archives) - see those releases.
 
+## [3.46.2] - 2026-12-06
+
+### Fixed
+
+- **Windows GitHub App credential storage** - Resolve intermittent credential publication failures caused by transient filesystem access errors during directory rename. Preserve protected ACLs, existing credential bundles, and fail-closed behavior while improving diagnostic error reporting.
+
+### Security
+
+- **Open redirect in post-auth and logout return destinations (GHSA-2x9j-wpgv-c82c)** - Return-to sanitizers now reject ASCII C0 controls, DEL, and backslashes in the literal input before trimming and in the percent-decoded path, so encoded TAB and similar values cannot become off-origin navigation. Reported by Zachariah Mithani (AploSec, GitHub `zachariah-mithani`).
+
 ## [3.46.1] - 2026-12-06
 
 ### Fixed

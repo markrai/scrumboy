@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"unsafe"
 
@@ -73,6 +74,21 @@ func assertCredentialACL(t *testing.T, path string, directory bool) {
 		if !ok {
 			t.Fatalf("missing required trustee: %s", sd)
 		}
+	}
+}
+
+func TestRenameRetryableDetectsWindowsSharingErrors(t *testing.T) {
+	access := &os.PathError{Op: "rename", Path: "stage", Err: syscall.Errno(windows.ERROR_ACCESS_DENIED)}
+	sharing := &os.PathError{Op: "rename", Path: "stage", Err: syscall.Errno(windows.ERROR_SHARING_VIOLATION)}
+	exists := &os.PathError{Op: "rename", Path: "stage", Err: syscall.Errno(windows.ERROR_ALREADY_EXISTS)}
+	if !renameRetryable(access) || !renameRetryable(windows.ERROR_ACCESS_DENIED) {
+		t.Fatal("ERROR_ACCESS_DENIED must be retryable for staging publish")
+	}
+	if !renameRetryable(sharing) || !renameRetryable(windows.ERROR_SHARING_VIOLATION) {
+		t.Fatal("ERROR_SHARING_VIOLATION must be retryable for staging publish")
+	}
+	if renameRetryable(exists) || renameRetryable(windows.ERROR_ALREADY_EXISTS) || renameRetryable(nil) {
+		t.Fatal("existing destination and unrelated errors must not be retried")
 	}
 }
 

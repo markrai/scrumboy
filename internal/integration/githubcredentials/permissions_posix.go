@@ -19,6 +19,8 @@ func validateCredentialPath(_ string, info os.FileInfo, _ bool) error {
 	return nil
 }
 
+func platformErrorDetail(error) string { return "" }
+
 func syncDirectory(path string) error {
 	dir, err := os.Open(path)
 	if err != nil {
