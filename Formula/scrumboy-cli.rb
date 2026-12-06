@@ -2,27 +2,27 @@ class ScrumboyCli < Formula
   desc "Command-line client for the Scrumboy project board"
   homepage "https://github.com/markrai/scrumboy"
   license "AGPL-3.0-only"
-  version "3.42.0"
+  version "3.46.1"
 
   on_macos do
     on_arm do
-      url "https://github.com/markrai/scrumboy/releases/download/v3.42.0/scrumboy-cli_v3.42.0_darwin_arm64.tar.gz"
-      sha256 "0d8ca8e9af47ba156cc75a3517b4a098cbb51aa4e85768a5a883f0622a378c74"
+      url "https://github.com/markrai/scrumboy/releases/download/v3.46.1/scrumboy-cli_v3.46.1_darwin_arm64.tar.gz"
+      sha256 "f8f607467c2ae639b7b20e6c08569139486a06e3b3b0ff6a6b1a3c3e4dbef4c5"
     end
     on_intel do
-      url "https://github.com/markrai/scrumboy/releases/download/v3.42.0/scrumboy-cli_v3.42.0_darwin_amd64.tar.gz"
-      sha256 "d97267250bc3c4ec4e84f2cace8b6812cc21d731feec7b5cdc730a1eb2193ae7"
+      url "https://github.com/markrai/scrumboy/releases/download/v3.46.1/scrumboy-cli_v3.46.1_darwin_amd64.tar.gz"
+      sha256 "f8aa16344a7e606e9443ae5560dde4fa2b9e4b7cf73c33df3b0b117ad0d60e02"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/markrai/scrumboy/releases/download/v3.42.0/scrumboy-cli_v3.42.0_linux_arm64.tar.gz"
-      sha256 "55343e2a491972c740c4a1fafe7d3526af83ad72c9336a500da20f3796cc966e"
+      url "https://github.com/markrai/scrumboy/releases/download/v3.46.1/scrumboy-cli_v3.46.1_linux_arm64.tar.gz"
+      sha256 "b972d110e5d953f2f0df63643e708728ccdd12c2e1d5829ae55a26fcf947c21d"
     end
     on_intel do
-      url "https://github.com/markrai/scrumboy/releases/download/v3.42.0/scrumboy-cli_v3.42.0_linux_amd64.tar.gz"
-      sha256 "a7f4445f6cfe3d1baac78da7c84adde512c0d04cd5c2f81592c38a4c56d3905f"
+      url "https://github.com/markrai/scrumboy/releases/download/v3.46.1/scrumboy-cli_v3.46.1_linux_amd64.tar.gz"
+      sha256 "25be28df5c8f9d9b054d0f3e107025b44ae7c28c6b86e128cd7803b16c0a76ed"
     end
   end
 
