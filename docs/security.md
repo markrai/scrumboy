@@ -359,6 +359,7 @@ Verified in this repository:
 - Workflow `permissions` generally start restrictive and escalate per job (`contents: read`, `packages: write`, `security-events: write`, `attestations: write` as needed).
 - `persist-credentials: false` on Scorecard checkout; **not** set on every workflow’s checkout.
 - Dependabot for Go, npm, and Actions (see above).
+- Capacitor keeps an npm override of `tar@8.1.3` because `@capacitor/cli` still declares `tar@^7.5.3`; drop that override when the CLI depends on `tar >= 8.0.2` (or otherwise pulls a patched 8.x).
 - DCO check workflow (`.github/workflows/dco.yml`); contributors sign off via `git commit -s` (`[CONTRIBUTING.md](../CONTRIBUTING.md)`).
 - OpenSSF Scorecard workflow + published results.
 - Multi-arch container publish to GHCR (`.github/workflows/docker-publish.yml`); Dockerfile base images digest-pinned.

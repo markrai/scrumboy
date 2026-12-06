@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
+import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -51,6 +53,54 @@ async function installedVersion(workspace: string, packageName: string): Promise
 
 function isVulnerableCapacitor8(version: string): boolean {
   return inRange(version, "8.0.0", "8.4.3") || inRange(version, "8.5.0", "8.5.1");
+}
+
+const tarFileTypes = new Set(["File", "OldFile", "ContiguousFile"]);
+
+async function archiveFileSha256(tar: any, archivePath: string, memberPath: string): Promise<string> {
+  let hash = "";
+  await tar.list({
+    file: archivePath,
+    onEntry: async (entry: { type: string; path: string; size: number; bodyUsed: boolean; bytes: () => Promise<Uint8Array> }) => {
+      const normalized = entry.path.replaceAll("\\", "/");
+      if (tarFileTypes.has(entry.type) && entry.size > 0 && !entry.bodyUsed) {
+        const bytes = await entry.bytes();
+        if (normalized === memberPath) {
+          hash = createHash("sha256").update(bytes).digest("hex");
+        }
+      }
+    },
+  });
+  if (!hash) {
+    throw new Error(`archive member ${memberPath} was not listed from ${archivePath}`);
+  }
+  return hash;
+}
+
+async function assertExtractedWithin(root: string): Promise<void> {
+  async function walk(dir: string): Promise<void> {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      const relative = path.relative(root, fullPath);
+      expect(relative.startsWith("..") || path.isAbsolute(relative)).toBe(false);
+      if (entry.isDirectory()) await walk(fullPath);
+    }
+  }
+  await walk(root);
+}
+
+async function assertExtractTemplate(
+  tar: any,
+  extractTemplate: (src: string, dir: string) => Promise<void>,
+  archivePath: string,
+  dest: string,
+  marker: string,
+): Promise<void> {
+  const listedHash = await archiveFileSha256(tar, archivePath, marker);
+  await extractTemplate(archivePath, dest);
+  await assertExtractedWithin(dest);
+  const extracted = await fs.readFile(path.join(dest, ...marker.split("/")));
+  expect(createHash("sha256").update(extracted).digest("hex")).toBe(listedHash);
 }
 
 describe("security dependency resolutions", () => {
@@ -145,5 +195,44 @@ describe("security dependency resolutions", () => {
     expect(compareVersions(manifest.overrides["cross-spawn"], "7.1.2")).toBeGreaterThanOrEqual(0);
     expect(compareVersions(manifest.overrides.glob, "14.0.7")).toBeGreaterThanOrEqual(0);
     expect(compareVersions(manifest.overrides.minimatch, "11.0.10")).toBeGreaterThanOrEqual(0);
+  });
+
+  it("keeps the Capacitor tar override outside the CLI declared range and extractTemplate-compatible", async () => {
+    const requireFromCapacitor = createRequire(path.join(mobileDir, "package.json"));
+    const cliManifest = await readJson(path.join(mobileDir, "node_modules", "@capacitor", "cli", "package.json"));
+    const tarManifest = await readJson(path.join(mobileDir, "node_modules", "tar", "package.json"));
+    const lock = await readJson(path.join(mobileDir, "package-lock.json"));
+    const manifest = await readJson(path.join(mobileDir, "package.json"));
+    const tar = requireFromCapacitor("tar");
+    const { extractTemplate } = requireFromCapacitor("./node_modules/@capacitor/cli/dist/util/template.js");
+    const cliRoot = path.dirname(requireFromCapacitor.resolve("@capacitor/cli/package.json"));
+
+    expect(cliManifest.dependencies.tar).toBe("^7.5.3");
+    expect(manifest.overrides.tar).toBe("8.1.3");
+    expect(tarManifest.version).toBe("8.1.3");
+    expect(tarManifest.engines.node).toBe(">=22");
+    expectLockedVersionsMatch(lock, "tar", "8.1.3");
+    expect(typeof tar.extract).toBe("function");
+    expect(typeof extractTemplate).toBe("function");
+
+    const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "cap-tar-extract-"));
+    try {
+      await assertExtractTemplate(
+        tar,
+        extractTemplate,
+        path.join(cliRoot, "assets", "android-template.tar.gz"),
+        path.join(scratch, "android"),
+        "app/src/main/AndroidManifest.xml",
+      );
+      await assertExtractTemplate(
+        tar,
+        extractTemplate,
+        path.join(cliRoot, "assets", "ios-spm-template.tar.gz"),
+        path.join(scratch, "ios"),
+        "App/App.xcodeproj/project.pbxproj",
+      );
+    } finally {
+      await fs.rm(scratch, { recursive: true, force: true });
+    }
   });
 });
