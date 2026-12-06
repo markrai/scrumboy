@@ -455,7 +455,10 @@ func hasProhibitedReturnToRune(s string) bool {
 }
 
 func safeReturnToPath(path string) bool {
-	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+	if !strings.HasPrefix(path, "/") {
+		return false
+	}
+	if len(path) > 1 && (path[1] == '/' || path[1] == '\\') {
 		return false
 	}
 	if strings.Contains(path, "://") || strings.Contains(path, "#") {

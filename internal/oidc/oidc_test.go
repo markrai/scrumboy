@@ -193,6 +193,33 @@ func hexByte(b byte) string {
 	return string([]byte{digits[b>>4], digits[b&0x0F]})
 }
 
+func TestSafeReturnToPath(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want bool
+	}{
+		{"empty", "", false},
+		{"root", "/", true},
+		{"local path", "/dashboard", true},
+		{"local path with nested segments", "/projects/alpha/board", true},
+		{"protocol-relative", "//evil.example", false},
+		{"backslash in second position", "/\\evil.example", false},
+		{"no leading slash", "dashboard", false},
+		{"scheme in path", "/http://evil.example", false},
+		{"fragment", "/dashboard#x", false},
+		{"dot segment", "/foo/./bar", false},
+		{"dotdot segment", "/foo/../bar", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := safeReturnToPath(tc.in); got != tc.want {
+				t.Fatalf("safeReturnToPath(%q) = %v, want %v", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestTrustedReturnToIsNotASubstituteSanitizer(t *testing.T) {
 	encodedTab := "/foo%09bar"
 	if got := SanitizeReturnTo(encodedTab); got != "/" {
