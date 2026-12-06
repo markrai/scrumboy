@@ -46,6 +46,8 @@ export interface State {
   _mermaidNotesEnabled?: boolean;
   /** Effective inline-images capability (presentation only, never authorization). */
   _inlineImagesEnabled?: boolean;
+  /** Effective browser attachment capability (presentation only, never authorization). */
+  _attachmentsEnabled?: boolean;
   /** Effective Full Mode public-projects capability (presentation only, never authorization). */
   _publicProjectsEnabled?: boolean;
   /** Effective Full Mode landing override: / is marketing and /_app is the workspace. */

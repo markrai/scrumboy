@@ -864,6 +864,8 @@ type DeletedProjectSnapshot struct {
 	// AssetFiles lists the image files owned by the deleted project, captured inside the deleting
 	// transaction. Callers remove them only after DeleteProject returns successfully.
 	AssetFiles []AssetFileRef
+	// AttachmentFiles lists extensionless attachment blobs captured in the same transaction.
+	AttachmentFiles []AttachmentFileRef
 }
 
 func (s *Store) DeleteProject(ctx context.Context, projectID int64, userID int64) (DeletedProjectSnapshot, error) {
@@ -926,6 +928,10 @@ func (s *Store) DeleteProject(ctx context.Context, projectID int64, userID int64
 	if err != nil {
 		return DeletedProjectSnapshot{}, err
 	}
+	attachmentFiles, err := listProjectAttachmentUUIDsTx(ctx, tx, []int64{projectID})
+	if err != nil {
+		return DeletedProjectSnapshot{}, err
+	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, projectID)
 	if err != nil {
 		return DeletedProjectSnapshot{}, fmt.Errorf("delete project: %w", err)
@@ -940,7 +946,7 @@ func (s *Store) DeleteProject(ctx context.Context, projectID int64, userID int64
 	if err := tx.Commit(); err != nil {
 		return DeletedProjectSnapshot{}, fmt.Errorf("commit delete project: %w", err)
 	}
-	return DeletedProjectSnapshot{ProjectID: projectID, Name: name, MemberUserIDs: memberUserIDs, AssetFiles: assetFiles}, nil
+	return DeletedProjectSnapshot{ProjectID: projectID, Name: name, MemberUserIDs: memberUserIDs, AssetFiles: assetFiles, AttachmentFiles: attachmentFiles}, nil
 }
 
 // userCanCreateTagsInProject checks if user has access to create tags in a project.

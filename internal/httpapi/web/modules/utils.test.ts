@@ -241,6 +241,39 @@ describe("showPromptDialog lifecycle", () => {
     await expect(resultPromise).resolves.toBe("Beta");
   });
 
+  it("renders an immutable suffix, selects the stem, and disables invalid or unchanged saves", async () => {
+    const resultPromise = showPromptDialog({
+      label: "Filename",
+      initialValue: "Report",
+      suffix: ".PDF",
+      validate: (value) => value.trim() !== "" && value !== "Report",
+    });
+    const input = document.getElementById("promptDialogInput");
+    const suffix = document.getElementById("promptDialogSuffix");
+    const confirmBtn = document.getElementById("promptDialogConfirm");
+    if (!(input instanceof HTMLInputElement)) throw new Error("missing prompt input");
+    if (!(suffix instanceof HTMLElement)) throw new Error("missing prompt suffix");
+    if (!(confirmBtn instanceof HTMLButtonElement)) throw new Error("missing prompt confirm button");
+
+    expect(input.value).toBe("Report");
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe("Report".length);
+    expect(suffix.textContent).toBe(".PDF");
+    expect(suffix.getAttribute("contenteditable")).not.toBe("true");
+    expect(confirmBtn.disabled).toBe(true);
+
+    input.value = "";
+    input.dispatchEvent(new Event("input"));
+    expect(confirmBtn.disabled).toBe(true);
+
+    input.value = "Quarterly Report";
+    input.dispatchEvent(new Event("input"));
+    expect(confirmBtn.disabled).toBe(false);
+    confirmBtn.click();
+
+    await expect(resultPromise).resolves.toBe("Quarterly Report");
+  });
+
   it("resolves null when the cancel button is pressed", async () => {
     const resultPromise = showPromptDialog();
     const cancelBtn = document.getElementById("promptDialogCancel");
@@ -445,6 +478,11 @@ describe("redirectAfterAuth", () => {
 
     redirectAfterAuth("javascript:alert(1)");
     expect(replaceSpy).toHaveBeenLastCalledWith(expect.stringMatching(/^\/\?_=\d+$/));
+
+    redirectAfterAuth("/attachments/11111111-1111-4111-8111-111111111111");
+    expect(replaceSpy).toHaveBeenLastCalledWith(expect.stringMatching(
+      /^\/attachments\/11111111-1111-4111-8111-111111111111\?_=\d+$/,
+    ));
 
     replaceSpy.mockRestore();
   });

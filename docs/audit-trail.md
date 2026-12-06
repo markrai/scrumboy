@@ -26,6 +26,9 @@ Canonical past-tense event names:
 | project_image_updated                | project     | Project image or dominant color changed                                     |
 | project_default_sprint_weeks_updated | project     | Default sprint weeks (1 or 2) changed                                       |
 | project_deleted                      | project     | Project deleted                                                             |
+| attachment_uploaded                  | attachment  | Project attachment accepted and stored                                      |
+| attachment_renamed                   | attachment  | Attachment display/download filename changed                                |
+| attachment_deleted                   | attachment  | Attachment metadata deleted before post-commit blob cleanup                 |
 | link_added                           | todo_link   | Link between todos created                                                  |
 | link_removed                         | todo_link   | Link between todos removed                                                  |
 
@@ -37,7 +40,7 @@ Canonical past-tense event names:
 |---------------|-------------------------------------------------------------------------|
 | actor_user_id | Who performed the action; NULL for anonymous                            |
 | action        | Verb from canonical list above                                          |
-| target_type   | Entity: todo, project, member, todo_link                               |
+| target_type   | Entity: todo, project, member, todo_link, attachment                   |
 | target_id     | Entity ID. For project: project_id. For todo: todo.id. For member: user_id. For todo_link: NULL |
 | project_id    | Project scope                                                           |
 | metadata      | JSON with action-specific data (marshaled from Go)                      |
@@ -49,6 +52,7 @@ Canonical past-tense event names:
 
 - **Project events:** `target_type='project'` and `target_id=project_id`
 - **Todo, member:** Entity ID
+- **Attachment:** `project_attachments.id`; UUID remains in metadata
 - **todo_link:** `target_id=NULL` (no stable row ID); link details in metadata
 
 ---
@@ -73,6 +77,9 @@ JSON is generated from Go maps via `insertAuditEventTx`; no hand-rolled strings.
 | project_renamed | `from_name`, `to_name` | **Yes — both names** |
 | project_image_updated | `changed` (`image` or `dominant_color`) | No |
 | project_default_sprint_weeks_updated | `from_weeks`, `to_weeks` | No |
+| attachment_uploaded | `uuid`, `filename`, `size_bytes`, `sha256` | **Filename yes.** Bytes are never logged. |
+| attachment_renamed | `uuid`, `old_filename`, `filename` | **Yes — both filenames.** |
+| attachment_deleted | `uuid`, `filename`, `size_bytes`, `sha256` | **Filename yes.** Bytes are never logged. |
 | link_added / link_removed | `from_todo_id`, `to_todo_id`, `from_local_id`, `to_local_id`, `link_type` | No |
 
 Length-only title/body metadata applies to **`todo_updated` content diffs**, not to every event. `todo_created` stores the full title. If both title and body change in one update, they share the same `before_len` / `after_len` keys (last field processed wins).

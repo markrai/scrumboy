@@ -2,13 +2,18 @@ package httpapi
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	attachmentblob "scrumboy/internal/attachments/blobstore"
 	"scrumboy/internal/backuparchive"
 	"scrumboy/internal/store"
 	"scrumboy/internal/version"
@@ -30,6 +35,87 @@ func (f *assetHTTPFixture) export(t *testing.T, role, query string) (*http.Respo
 	defer resp.Body.Close()
 	body, readErr := io.ReadAll(resp.Body)
 	return resp, body, readErr
+}
+
+func TestExportWithUnreferencedAttachmentIsArchive15(t *testing.T) {
+	var attachments *attachmentblob.Store
+	f := newAssetHTTPFixture(t, assetFixtureOptions{configure: func(opts *Options) {
+		var err error
+		attachments, err = attachmentblob.New(opts.DataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts.AttachmentBlobs = attachments
+		opts.AttachmentPending = attachmentblob.NewPending()
+	}})
+	todo := f.createTodo(t, "Upload authority", "no attachment link", nil)
+	body := []byte("exact original bytes")
+	id := uuid.NewString()
+	n, sha, err := attachments.CreateExclusiveFrom(id, bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	if sha != hex.EncodeToString(sum[:]) || n != int64(len(body)) {
+		t.Fatal("attachment staging integrity mismatch")
+	}
+	if _, err := f.st.CreateProjectAttachment(f.ownerCtx(), store.CreateProjectAttachmentInput{
+		UUID: id, ProjectID: f.project.ID, TodoLocalID: todo.LocalID, Filename: "notes.txt",
+		DetectedMediaType: "text/plain", FileExtension: "txt", ValidationProfile: "utf8-text-v1",
+		SizeBytes: n, SHA256: sha,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp, archiveBytes, readErr := f.export(t, "maintainer", "?projectSlug="+f.project.Slug)
+	if readErr != nil || resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/zip" {
+		t.Fatalf("export: %d %v", resp.StatusCode, readErr)
+	}
+	arch, err := backuparchive.Open(bytes.NewReader(archiveBytes), int64(len(archiveBytes)), backuparchive.DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if arch.Data.Version != version.ArchiveExportFormatVersion || arch.Data.Scope != "project" || len(arch.Attachments) != 1 {
+		t.Fatalf("archive metadata: version=%s scope=%s attachments=%d", arch.Data.Version, arch.Data.Scope, len(arch.Attachments))
+	}
+	r, err := arch.OpenAttachment(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(r)
+	_ = r.Close()
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("attachment bytes = %q, %v", got, err)
+	}
+}
+
+func TestArchiveManifestStagingEnforcesLimitWhileSerializing(t *testing.T) {
+	manifest := exportDataJSON{
+		Version: "1.5", Mode: "full", Scope: "project",
+		Projects: []projectExportJSON{{Name: strings.Repeat("x", 1024)}},
+	}
+	if f, _, err := stageArchiveManifest(manifest, 128); !errors.Is(err, errManifestLimit) {
+		if f != nil {
+			_ = f.Close()
+			_ = os.Remove(f.Name())
+		}
+		t.Fatalf("want bounded staging error, got %v", err)
+	}
+	f, size, err := stageArchiveManifest(manifest, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := f.Name()
+	defer func() { _ = f.Close(); _ = os.Remove(name) }()
+	if size <= 1024 {
+		t.Fatalf("manifest size = %d", size)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	var decoded exportDataJSON
+	if err := json.NewDecoder(f).Decode(&decoded); err != nil || len(decoded.Projects) != 1 {
+		t.Fatalf("staged manifest invalid: %v %+v", err, decoded)
+	}
 }
 
 // seedExportImages uploads three images: one in an active story, one in an archived story, and
@@ -200,7 +286,7 @@ func TestJSONImportRejectsArchiveVersions(t *testing.T) {
 	}
 	asset := `{"id":"11111111-1111-4111-8111-111111111111","mimeType":"image/png","sizeBytes":1,"width":1,"height":1,"sha256":"` + strings.Repeat("a", 64) + `"}`
 	v12 := `{"importMode":"merge","data":{"version":"1.2","exportedAt":"2026-01-01T00:00:00Z","mode":"full","scope":"full","projects":[{"slug":"x","name":"X","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","expiresAt":null,"priorityTiers":[],"todos":[],"tags":[],"assets":[` + asset + `]}]}}`
-	if code, body := post(v12); code != http.StatusBadRequest || !strings.Contains(body, "image assets") {
+	if code, body := post(v12); code != http.StatusBadRequest || !strings.Contains(body, "uploaded files") {
 		t.Fatalf("1.2 JSON with assets: %d %s", code, body)
 	}
 }

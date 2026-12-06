@@ -1,6 +1,6 @@
 # Data model and persistence
 
-SQLite is the authoritative store for board, identity, permissions, integration metadata and durable work queues. File-backed state under `DATA_DIR` holds uploaded images, wallpapers, and the optional guided GitHub credential bundle.
+SQLite is the authoritative store for board, identity, permissions, attachment metadata, integration metadata and durable work queues. File-backed state under `DATA_DIR` holds uploaded images, exact attachment bytes, wallpapers, and the optional guided GitHub credential bundle.
 
 ```mermaid
 flowchart TB
@@ -19,6 +19,7 @@ flowchart TB
     Wall[wall notes edges story placements wall drawings]
     Notes[story drawings and notes ink]
     Assets[project_assets and todo_assets]
+    Attachments[project_attachments no story foreign key]
   end
 
   subgraph identity [Identity and authorization]
@@ -48,6 +49,7 @@ flowchart TB
   SQL --> integrations
   SQL --> agenda
   Files --> Assets
+  Files --> Attachments
 ```
 
 ## Integration relationships

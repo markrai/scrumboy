@@ -14,6 +14,7 @@ flowchart TB
   DB[(app.db WAL SHM)]
   Wallpapers["user-wallpapers/"]
   Assets["assets/ note images"]
+  Attachments["attachments/ project files"]
   GHCreds[".scrumboy-github-app/ credentials.json"]
   IdP[Optional OIDC IdP]
 
@@ -25,6 +26,7 @@ flowchart TB
   Vol --> DB
   Vol --> Wallpapers
   Vol --> Assets
+  Vol --> Attachments
   Vol --> GHCreds
   App --> IdP
 ```
@@ -44,18 +46,21 @@ flowchart LR
   DB["app.db + WAL + SHM"]
   Wallpapers["user-wallpapers/*.jpg"]
   Assets["assets/xx/uuid.ext"]
+  Attachments["attachments/xx/uuid"]
   GH[".scrumboy-github-app/credentials.json"]
   Mig[migrate.Apply]
   Janitor[asset janitor]
+  AttachmentJanitor[attachment orphan janitor]
   Startup[GitHub credential load]
 
   Env --> DB --> Mig
   Env --> Wallpapers
   Env --> Assets --> Janitor
+  Env --> Attachments --> AttachmentJanitor
   Env --> GH --> Startup
 ```
 
-SQLite stores board/auth/domain state, including Wall drawings, Notes ink, GitHub integration metadata, webhook inboxes, automation rules/actions, and audit records. Uploaded wallpapers and note images are file-backed. Guided GitHub App secrets are also file-backed but deliberately live **outside SQLite**.
+SQLite stores board/auth/domain state, including Wall drawings, Notes ink, attachment metadata, GitHub integration metadata, webhook inboxes, automation rules/actions, and audit records. Uploaded wallpapers, note images and exact attachment bytes are file-backed. Guided GitHub App secrets are also file-backed but deliberately live **outside SQLite**.
 
 ### Persistence matrix
 
@@ -65,6 +70,7 @@ SQLite stores board/auth/domain state, including Wall drawings, Notes ink, GitHu
 | WAL/SHM | beside SQLite | no | quiesce/checkpoint or copy consistently |
 | Wallpapers | `DATA_DIR/user-wallpapers/` | no | yes |
 | Note images | `DATA_DIR/assets/` | in `.sbz` when referenced by exported stories | yes |
+| Project attachments | `DATA_DIR/attachments/` | all project attachments in bounded `.sbz` 1.5 | yes |
 | Story/Wall drawings and Notes ink | SQLite | `.sbz` format 1.4 | yes |
 | Guided GitHub App credentials | `DATA_DIR/.scrumboy-github-app/credentials.json` | no | yes if guided GitHub identity must survive |
 | Manual GitHub App PEM | operator-managed secret path | no | yes if manual GitHub setup is used |
@@ -85,7 +91,7 @@ flowchart TB
 
   subgraph logical [Portable project export]
     Export[JSON 1.2 when no archive-only assets]
-    SBZ[".sbz 1.4 when images or drawings/ink require archive"]
+    SBZ[".sbz 1.5 when images, drawings/ink or attachments require archive"]
   end
 
   subgraph restore [Restore]

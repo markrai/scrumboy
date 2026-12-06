@@ -154,6 +154,107 @@ func TestArchivePreviewAndImportRoundTrip(t *testing.T) {
 	}
 }
 
+func TestUnrestrictedAttachmentArchiveRoundTripIntoRestrictedMode(t *testing.T) {
+	src := newAssetHTTPFixture(t, assetFixtureOptions{configure: func(opts *Options) {
+		opts.InlineImagesEnabled = false
+		opts.AttachmentsEnabled = true
+		opts.AttachmentAllowAllTypes = true
+	}})
+	todo := src.createTodo(t, "Attachment export authority", "", nil)
+	longExtension := strings.Repeat("q", 200)
+	longName := "opaque." + longExtension
+	wantBytes := map[string][]byte{
+		longName:     {0, 1, 2, 3, 255},
+		"README":     []byte("extensionless opaque bytes"),
+		"photo.JPEG": {0xff, 0xd8, 0x00, 0xff, 0xd9},
+	}
+	wantExtension := map[string]string{longName: longExtension, "README": "", "photo.JPEG": "jpg"}
+	sourceIDs := map[string]bool{}
+	for _, name := range []string{longName, "README", "photo.jpg"} {
+		bodyName := name
+		if name == "photo.jpg" {
+			bodyName = "photo.JPEG"
+		}
+		status, uploaded := uploadAttachment(t, src, "maintainer", todo.LocalID, name, wantBytes[bodyName])
+		if status != http.StatusCreated {
+			t.Fatalf("upload %s: %d %+v", name, status, uploaded)
+		}
+		id, _ := uploaded["id"].(string)
+		sourceIDs[id] = true
+		if name == "photo.jpg" {
+			resp := attachmentRequest(t, src, http.MethodPatch, "maintainer", "/api/attachments/"+id, bytes.NewBufferString(`{"filename":"photo.JPEG"}`), "application/json")
+			raw, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("jpg/jpeg rename: %d %s", resp.StatusCode, raw)
+			}
+		}
+	}
+	resp, archiveBytes, err := src.export(t, "maintainer", "?projectSlug="+src.project.Slug)
+	if err != nil || resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/zip" {
+		t.Fatalf("export: %d %v", resp.StatusCode, err)
+	}
+
+	dst := newAssetHTTPFixture(t, assetFixtureOptions{configure: func(opts *Options) {
+		opts.InlineImagesEnabled = false
+		opts.AttachmentsEnabled = true
+	}})
+	if dst.srv.attachmentAllowAllTypes {
+		t.Fatal("destination did not use restricted admission")
+	}
+	if result := dst.postArchive(t, "maintainer", "import", "copy", "", archiveBytes); result.status != http.StatusOK {
+		t.Fatalf("import: %d %s", result.status, result.raw)
+	}
+	rows, err := dst.sqlDB.Query(`SELECT uuid, filename, file_extension FROM project_attachments ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type restoredAttachment struct{ id, filename, extension string }
+	var restored []restoredAttachment
+	for rows.Next() {
+		var item restoredAttachment
+		if err := rows.Scan(&item.id, &item.filename, &item.extension); err != nil {
+			_ = rows.Close()
+			t.Fatal(err)
+		}
+		restored = append(restored, item)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		t.Fatal(err)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, item := range restored {
+		if sourceIDs[item.id] {
+			t.Fatalf("restored attachment reused source identity %s", item.id)
+		}
+		want, ok := wantBytes[item.filename]
+		if !ok || item.extension != wantExtension[item.filename] {
+			t.Fatalf("restored metadata: %s %q %q", item.id, item.filename, item.extension)
+		}
+		file, _, err := dst.attachmentBlobs.Open(item.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, readErr := io.ReadAll(file)
+		closeErr := file.Close()
+		if readErr != nil || closeErr != nil || !bytes.Equal(got, want) {
+			t.Fatalf("restored bytes for %s: %x read=%v close=%v", item.filename, got, readErr, closeErr)
+		}
+		download := attachmentRequest(t, dst, http.MethodGet, "maintainer", "/api/attachments/"+item.id+"/download", nil, "")
+		downloaded, _ := io.ReadAll(download.Body)
+		if download.StatusCode != http.StatusOK || !bytes.Equal(downloaded, want) {
+			t.Fatalf("restricted download for %s: %d %x", item.filename, download.StatusCode, downloaded)
+		}
+		seen[item.filename] = true
+	}
+	if len(seen) != len(wantBytes) {
+		t.Fatalf("restored filenames = %v", seen)
+	}
+}
+
 func TestArchiveImportPreservesNonImageReferences(t *testing.T) {
 	src := newAssetHTTPFixture(t, assetFixtureOptions{})
 	mixed := "Prose /api/assets/ID\n\n```\n/api/assets/ID\n```\n\nInline `/api/assets/ID` and [a link](/api/assets/ID)\n\n<img src=\"/api/assets/ID\">\n\n![real](/api/assets/ID)"
@@ -285,16 +386,57 @@ func TestArchiveImportOversizeAndAuth(t *testing.T) {
 	}
 }
 
-func TestArchiveRequestsWhenFlagOffMatchBaseline(t *testing.T) {
-	src := newAssetHTTPFixture(t, assetFixtureOptions{})
+func TestArchiveRecoveryWhenFileCapabilitiesDisabled(t *testing.T) {
+	src := newAssetHTTPFixture(t, assetFixtureOptions{configure: func(opts *Options) {
+		opts.AttachmentsEnabled = true
+		opts.AttachmentAllowAllTypes = true
+	}})
+	todo := src.createTodo(t, "Disabled capability recovery", "", nil)
+	opaque := []byte{0, 1, 2, 3, 255}
+	if status, result := uploadAttachment(t, src, "maintainer", todo.LocalID, "recovery.opaque", opaque); status != http.StatusCreated {
+		t.Fatalf("opaque upload: %d %+v", status, result)
+	}
 	archive := exportArchive(t, src, "")
 	off := newAssetHTTPFixture(t, assetFixtureOptions{disableFlag: true})
 	res := off.postArchive(t, "maintainer", "import", "copy", "", archive)
-	if res.status == http.StatusOK || res.status == http.StatusInsufficientStorage {
-		t.Fatalf("flag off accepted an archive: %d", res.status)
+	if res.status != http.StatusOK {
+		t.Fatalf("flag off recovery import: %d %s", res.status, res.raw)
 	}
-	if off.assetFiles(t) != 0 {
-		t.Fatal("flag off wrote files")
+	if off.assetRows(t) != 2 || off.assetFiles(t) != 2 {
+		t.Fatalf("flag off recovery restored rows=%d files=%d", off.assetRows(t), off.assetFiles(t))
+	}
+	var id string
+	if err := off.sqlDB.QueryRow(`SELECT uuid FROM project_attachments WHERE filename = 'recovery.opaque'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if off.srv.inlineImagesEnabled || off.srv.attachmentsEnabled || off.srv.attachmentService != nil {
+		t.Fatal("interactive file capability was initialized")
+	}
+	if response := attachmentRequest(t, off, http.MethodGet, "maintainer", "/api/attachments/"+id+"/download", nil, ""); response.StatusCode != http.StatusNotFound {
+		t.Fatalf("disabled attachment download = %d", response.StatusCode)
+	}
+	file, _, err := off.attachmentBlobs.Open(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, readErr := io.ReadAll(file)
+	closeErr := file.Close()
+	if readErr != nil || closeErr != nil || !bytes.Equal(restored, opaque) {
+		t.Fatalf("disabled recovery bytes=%x read=%v close=%v", restored, readErr, closeErr)
+	}
+	recoveryArchive := exportArchive(t, off, "")
+	reenabled := newAssetHTTPFixture(t, assetFixtureOptions{configure: func(opts *Options) { opts.AttachmentsEnabled = true }})
+	if result := reenabled.postArchive(t, "maintainer", "import", "copy", "", recoveryArchive); result.status != http.StatusOK {
+		t.Fatalf("recovery re-import: %d %s", result.status, result.raw)
+	}
+	var reenabledID string
+	if err := reenabled.sqlDB.QueryRow(`SELECT uuid FROM project_attachments WHERE filename = 'recovery.opaque'`).Scan(&reenabledID); err != nil {
+		t.Fatal(err)
+	}
+	response := attachmentRequest(t, reenabled, http.MethodGet, "maintainer", "/api/attachments/"+reenabledID+"/download", nil, "")
+	downloaded, _ := io.ReadAll(response.Body)
+	if response.StatusCode != http.StatusOK || !bytes.Equal(downloaded, opaque) {
+		t.Fatalf("re-enabled recovery download = %d %x", response.StatusCode, downloaded)
 	}
 }
 

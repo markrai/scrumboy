@@ -20,21 +20,23 @@ import (
 	"time"
 
 	"scrumboy/internal/assets/blobstore"
+	attachmentblob "scrumboy/internal/attachments/blobstore"
 	"scrumboy/internal/db"
 	"scrumboy/internal/migrate"
 	"scrumboy/internal/store"
 )
 
 type assetHTTPFixture struct {
-	ts      *httptest.Server
-	srv     *Server
-	st      *store.Store
-	sqlDB   *sql.DB
-	blobs   *blobstore.Store
-	dataDir string
-	project store.Project
-	tokens  map[string]string // role name -> session token
-	users   map[string]store.User
+	ts              *httptest.Server
+	srv             *Server
+	st              *store.Store
+	sqlDB           *sql.DB
+	blobs           *blobstore.Store
+	attachmentBlobs *attachmentblob.Store
+	dataDir         string
+	project         store.Project
+	tokens          map[string]string // role name -> session token
+	users           map[string]store.User
 }
 
 type assetFixtureOptions struct {
@@ -60,7 +62,11 @@ func newAssetHTTPFixture(t *testing.T, fo assetFixtureOptions) *assetHTTPFixture
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &assetHTTPFixture{st: st, sqlDB: sqlDB, blobs: blobs, dataDir: dataDir, tokens: map[string]string{}, users: map[string]store.User{}}
+	attachmentBlobs, err := attachmentblob.New(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &assetHTTPFixture{st: st, sqlDB: sqlDB, blobs: blobs, attachmentBlobs: attachmentBlobs, dataDir: dataDir, tokens: map[string]string{}, users: map[string]store.User{}}
 
 	owner, err := st.BootstrapUser(ctx, "owner@example.com", "password", "Owner")
 	if err != nil {
@@ -102,6 +108,8 @@ func newAssetHTTPFixture(t *testing.T, fo assetFixtureOptions) *assetHTTPFixture
 		InlineImagesEnabled:   !fo.disableFlag,
 		AssetBlobs:            blobs,
 		AssetPending:          blobstore.NewPending(),
+		AttachmentBlobs:       attachmentBlobs,
+		AttachmentPending:     attachmentblob.NewPending(),
 	}
 	if fo.configure != nil {
 		fo.configure(&opts)

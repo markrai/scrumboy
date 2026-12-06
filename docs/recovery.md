@@ -89,31 +89,44 @@ Successful output contains no password or authentication secret. Recovery touche
 
 ## Instance backup and restore
 
-An instance backup is the SQLite database plus the files Scrumboy keeps beside it: `DATA_DIR/user-wallpapers/` and, when [inline images](inline-images.md) are used, `DATA_DIR/assets/`. The database and `assets/` must come from the **same** backup.
+Project-level portability uses `.sbz` 1.5. Export a single project with
+`GET /api/backup/export?projectSlug={slug}`; attachment-free compatible exports may remain JSON 1.2.
+`.sbz` exports include all referenced inline images and every project attachment, including
+unreferenced attachments. Imports accept `.sbz` 1.3, 1.4 and 1.5, verify exact file checksums, mint
+fresh logical resource identities, and rewrite only canonical relative Scrumboy-managed Markdown
+links. Absolute URLs are not portable references and are not rewritten. See
+[project-attachments.md](project-attachments.md#capacity-calculation) for archive, proxy and temporary
+disk ceilings.
 
-Copying a live database and then copying `assets/` is **not** consistent. Project deletion, temporary-board expiry, image cleanup and Replace imports delete database rows and then remove the matching files. A file can vanish between the database copy and the file copy, and restoring that pair gives broken images.
+Aggregate exports are bounded. If an aggregate exceeds archive or configured import-work limits, use
+project-scoped exports. Projects that exceed the independent 10 GiB logical per-project ceiling
+require the full-instance procedure below; no logical export silently omits their data.
+
+An instance backup is the SQLite database plus the files Scrumboy keeps beside it: `DATA_DIR/user-wallpapers/`, [inline-image](inline-images.md) blobs in `DATA_DIR/assets/`, and project attachment blobs in `DATA_DIR/attachments/`. The database and both blob roots must come from the **same** backup. Preserving all of `DATA_DIR` also preserves stable image and attachment identities.
+
+Copying a live database and then copying blob roots is **not** consistent. Project deletion, temporary-board expiry, image cleanup and Replace imports delete database rows and then remove matching files. A file can vanish between the database copy and the file copy, and restoring that set gives broken resources.
 
 ### Offline (recommended)
 
 1. Stop Scrumboy (`docker compose stop`, or stop the service).
-2. Copy `SQLITE_PATH` together with any `-wal`/`-shm` files, and `DATA_DIR/assets/`. Copying all of `DATA_DIR` is simplest and also covers wallpapers.
+2. Copy `SQLITE_PATH` together with any `-wal`/`-shm` files, `DATA_DIR/assets/`, and `DATA_DIR/attachments/`. Copying all of `DATA_DIR` is simplest and also covers wallpapers.
 3. Start Scrumboy.
 
 ### Online
 
-1. Create the file `DATA_DIR/assets/.removal-hold` (`touch`, or `New-Item` in PowerShell).
+1. Create both `DATA_DIR/assets/.removal-hold` and `DATA_DIR/attachments/.removal-hold` (`touch`, or `New-Item` in PowerShell). Create the parent directories if they do not exist.
 2. Wait at least 5 seconds.
 3. Take a consistent SQLite copy: `sqlite3 "$SQLITE_PATH" ".backup '/backup/app.db'"` or `sqlite3 "$SQLITE_PATH" "VACUUM INTO '/backup/app.db'"`. Never copy a live database file directly.
-4. Copy `DATA_DIR/assets/`, excluding `.removal-hold`.
-5. Delete `.removal-hold`.
+4. Copy `DATA_DIR/assets/` and `DATA_DIR/attachments/`, excluding both `.removal-hold` files.
+5. Delete both `.removal-hold` files.
 
-While the hold file exists, uploads, saves and deletions keep working, but no image file is deleted. Disk use can grow by the deleted images until the hold is removed and the next cleanup runs, so keep the hold short. The Docker image may not include the `sqlite3` CLI: run it from the host or a sidecar container, or use the offline procedure.
+While a hold file exists, normal database mutations keep working, but files in that blob root are not deleted. Disk use can grow until holds are removed and cleanup runs, so keep the holds short. The Docker image may not include the `sqlite3` CLI: run it from the host or a sidecar container, or use the offline procedure.
 
 ### Restore
 
 1. Stop Scrumboy.
-2. Put the database and `assets/` from the same backup in place.
-3. Make sure no `.removal-hold` file was restored (delete it if present).
+2. Put the database, `assets/`, and `attachments/` from the same backup in place.
+3. Make sure no `.removal-hold` file was restored in either blob root (delete it if present).
 4. Start Scrumboy.
 
-Every image row then has its file. Extra files left from newer activity are removed automatically after about 24 hours. Never restore a database and an `assets/` directory from different backups.
+Every image and attachment row then has its file and stable identity. Extra files left from newer activity are removed automatically after about 24 hours. Never combine a database and blob roots from different backups.

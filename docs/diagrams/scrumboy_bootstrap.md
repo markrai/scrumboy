@@ -9,7 +9,7 @@ flowchart LR
   Mig[migrate.Apply]
   Key[ResolveStartupEncryptionKey]
   Store[store.New]
-  Assets[asset stores and janitor]
+  Assets[inline image and attachment blob stores and janitors]
   OIDC[optional OIDC]
   PublicOrigin[publicorigin resolver]
   GitHub[prepareGitHub]

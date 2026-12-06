@@ -120,6 +120,7 @@ async function loadOpenTodoDialog() {
     getMarkdownNotesEnabled: () => false,
     getMermaidNotesEnabled: () => false,
     getInlineImagesEnabled: () => false,
+    getAttachmentsEnabled: () => false,
     getSlug: () => selectorState.slug,
     getTagColors: () => selectorState.tagColors,
     getUser: () => null,

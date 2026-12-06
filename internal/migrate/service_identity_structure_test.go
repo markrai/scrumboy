@@ -177,19 +177,20 @@ var userReferenceClasses = map[string]string{
 // nonAuthorityUserReferences hold data about a user, but no credential and no route into a project.
 var nonAuthorityUserReferences = map[string]bool{
 	// History and provenance: never read to authorize anything.
-	"archived_service_api_tokens.archived_by_user_id": true,
-	"archived_service_api_tokens.created_by_user_id":  true,
-	"archived_service_api_tokens.origin_user_id":      true,
-	"api_tokens.created_by_user_id":                   true,
-	"audit_events.actor_user_id":                      true,
-	"instance_audit_events.actor_user_id":             true,
-	"instance_audit_events.target_user_id":            true,
-	"project_assets.uploader_user_id":                 true,
-	"todo_assignee_events.actor_user_id":              true,
-	"todo_assignee_events.from_assignee_user_id":      true,
-	"todo_assignee_events.to_assignee_user_id":        true,
-	"todos.created_by_user_id":                        true,
-	"integration_automation_rules.created_by_user_id": true,
+	"archived_service_api_tokens.archived_by_user_id":                true,
+	"archived_service_api_tokens.created_by_user_id":                 true,
+	"archived_service_api_tokens.origin_user_id":                     true,
+	"api_tokens.created_by_user_id":                                  true,
+	"audit_events.actor_user_id":                                     true,
+	"instance_audit_events.actor_user_id":                            true,
+	"instance_audit_events.target_user_id":                           true,
+	"project_attachments.uploader_user_id":                           true,
+	"project_assets.uploader_user_id":                                true,
+	"todo_assignee_events.actor_user_id":                             true,
+	"todo_assignee_events.from_assignee_user_id":                     true,
+	"todo_assignee_events.to_assignee_user_id":                       true,
+	"todos.created_by_user_id":                                       true,
+	"integration_automation_rules.created_by_user_id":                true,
 	"integration_automation_execution_approvals.approved_by_user_id": true,
 
 	// Only narrows what a project member may do: GetTodoEditScope also needs a project role.

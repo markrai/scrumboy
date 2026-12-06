@@ -861,6 +861,22 @@ export function createNotesEditor(opts) {
         focus() {
             view.focus();
         },
+        insertText(text) {
+            if (view.state.readOnly || text.length === 0)
+                return false;
+            const doc = view.state.doc;
+            const sel = view.state.selection.main;
+            const replacedPoints = codePointLength(doc.sliceString(sel.from, sel.to));
+            if (codePointLength(doc.toString()) - replacedPoints + codePointLength(text) > opts.maxLength)
+                return false;
+            view.dispatch({
+                changes: { from: sel.from, to: sel.to, insert: text },
+                selection: EditorSelection.cursor(sel.from + text.length),
+                userEvent: "input.attachment",
+            });
+            view.focus();
+            return true;
+        },
         clear() {
             load("");
             pool.releaseAll();

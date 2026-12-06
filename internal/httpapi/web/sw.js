@@ -46,6 +46,7 @@ const urlsToCache = [
   '/dist/dialogs/todo-creator-selector.js',
   '/dist/dialogs/todo-submit.js',
   '/dist/dialogs/todo.js',
+  '/dist/dialogs/todo-attachments.js',
   '/dist/dialogs/bulk-edit.js',
   '/dist/features/drag-drop.js',
   '/dist/features/context-menu.js',
@@ -184,6 +185,12 @@ self.addEventListener('fetch', (event) => {
   // Bypass SW for API requests — let browser fetch directly to network.
   // API responses are user/session scoped and must never be cached or revalidated by the SW.
   if (url.pathname.startsWith('/api/')) {
+    return;
+  }
+
+  // Stable attachment links are authenticated opaque downloads. They must never be treated as
+  // navigations, application-shell fallbacks or Cache Storage candidates.
+  if (url.pathname === '/attachments' || url.pathname.startsWith('/attachments/')) {
     return;
   }
 

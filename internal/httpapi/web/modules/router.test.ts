@@ -1501,6 +1501,21 @@ describe('router invalid URL redirect', () => {
       expect(call[0]).toBe('ignite');
       expect(call[8]).toBe('3');
     });
+
+    it('/auth/login for an already signed-in user performs a document navigation for an attachment', async () => {
+      const id = '11111111-1111-4111-8111-111111111111';
+      window.history.replaceState({}, '', '/auth/login?next=' + encodeURIComponent('/attachments/' + id));
+      installSignedInFullMode();
+      const replaceSpy = vi.spyOn(window.location, 'replace').mockImplementation(() => {});
+      const mod = await loadRouterModule();
+      await mod.router();
+      expect(replaceSpy).toHaveBeenCalledWith(expect.stringMatching(
+        /^\/attachments\/11111111-1111-4111-8111-111111111111\?_=\d+$/,
+      ));
+      expect(renderAuthMock).not.toHaveBeenCalled();
+      expect(renderBoardMock).not.toHaveBeenCalled();
+      replaceSpy.mockRestore();
+    });
   });
 });
 
@@ -1520,13 +1535,14 @@ describe('router notes feature capabilities', () => {
     localStorage.clear();
   });
 
-  const cases: Array<{ name: string; status: Record<string, unknown>; want: [boolean, boolean, boolean] }> = [
-    { name: 'server defaults', status: { mode: 'full', markdownNotesEnabled: true, mermaidNotesEnabled: true, inlineImagesEnabled: true }, want: [true, true, true] },
-    { name: 'mermaid opted out', status: { mode: 'full', markdownNotesEnabled: true, mermaidNotesEnabled: false, inlineImagesEnabled: true }, want: [true, false, true] },
-    { name: 'images opted out', status: { mode: 'full', markdownNotesEnabled: true, mermaidNotesEnabled: true, inlineImagesEnabled: false }, want: [true, true, false] },
-    { name: 'markdown opted out', status: { mode: 'full', markdownNotesEnabled: false, mermaidNotesEnabled: false, inlineImagesEnabled: false }, want: [false, false, false] },
-    { name: 'fields absent (older server)', status: { mode: 'full' }, want: [false, false, false] },
-    { name: 'anonymous never enables images', status: { mode: 'anonymous', markdownNotesEnabled: true, mermaidNotesEnabled: true, inlineImagesEnabled: true }, want: [true, true, false] },
+  const cases: Array<{ name: string; status: Record<string, unknown>; want: [boolean, boolean, boolean, boolean] }> = [
+    { name: 'server capabilities enabled', status: { mode: 'full', markdownNotesEnabled: true, mermaidNotesEnabled: true, inlineImagesEnabled: true, attachmentsEnabled: true }, want: [true, true, true, true] },
+    { name: 'mermaid opted out', status: { mode: 'full', markdownNotesEnabled: true, mermaidNotesEnabled: false, inlineImagesEnabled: true, attachmentsEnabled: true }, want: [true, false, true, true] },
+    { name: 'images opted out', status: { mode: 'full', markdownNotesEnabled: true, mermaidNotesEnabled: true, inlineImagesEnabled: false, attachmentsEnabled: true }, want: [true, true, false, true] },
+    { name: 'attachments opted out', status: { mode: 'full', markdownNotesEnabled: true, mermaidNotesEnabled: true, inlineImagesEnabled: true, attachmentsEnabled: false }, want: [true, true, true, false] },
+    { name: 'markdown opted out', status: { mode: 'full', markdownNotesEnabled: false, mermaidNotesEnabled: false, inlineImagesEnabled: false, attachmentsEnabled: true }, want: [false, false, false, true] },
+    { name: 'fields absent (older server)', status: { mode: 'full' }, want: [false, false, false, false] },
+    { name: 'anonymous never enables file capabilities', status: { mode: 'anonymous', markdownNotesEnabled: true, mermaidNotesEnabled: true, inlineImagesEnabled: true, attachmentsEnabled: true }, want: [true, true, false, false] },
   ];
 
   for (const c of cases) {
@@ -1540,7 +1556,7 @@ describe('router notes feature capabilities', () => {
       const mod = await loadRouterModule();
       await mod.router();
       const sel = await import('./state/selectors.js');
-      expect([sel.getMarkdownNotesEnabled(), sel.getMermaidNotesEnabled(), sel.getInlineImagesEnabled()]).toEqual(c.want);
+      expect([sel.getMarkdownNotesEnabled(), sel.getMermaidNotesEnabled(), sel.getInlineImagesEnabled(), sel.getAttachmentsEnabled()]).toEqual(c.want);
     });
   }
 });

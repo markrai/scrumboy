@@ -126,6 +126,7 @@ func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request, rest []strin
 				"markdownNotesEnabled":            s.markdownNotesEnabled,
 				"mermaidNotesEnabled":             s.mermaidNotesEnabled,
 				"inlineImagesEnabled":             false,
+				"attachmentsEnabled":              false,
 				"drawingEnabled":                  false,
 				"wallDrawingEnabled":              false,
 				"publicProjectsEnabled":           false,
@@ -170,6 +171,7 @@ func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request, rest []strin
 			"mermaidNotesEnabled":             s.mermaidNotesEnabled,
 			// Presentation only; never authorization evidence.
 			"inlineImagesEnabled": s.inlineImagesEnabled,
+			"attachmentsEnabled":  s.attachmentsEnabled,
 			"drawingEnabled":      s.drawingEnabled,
 			"wallDrawingEnabled":  s.wallDrawingEnabled,
 		}

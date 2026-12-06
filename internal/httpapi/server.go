@@ -15,6 +15,7 @@ import (
 
 	"scrumboy/internal/abusepolicy"
 	assetapp "scrumboy/internal/application/asset"
+	attachmentapp "scrumboy/internal/application/attachment"
 	backupimportapp "scrumboy/internal/application/backupimport"
 	boardapp "scrumboy/internal/application/board"
 	calendarapp "scrumboy/internal/application/calendar"
@@ -33,12 +34,15 @@ import (
 	wallapp "scrumboy/internal/application/wall"
 	workflowapp "scrumboy/internal/application/workflow"
 	"scrumboy/internal/assets/blobstore"
+	attachmentblob "scrumboy/internal/attachments/blobstore"
+	attachmentvalidation "scrumboy/internal/attachments/validation"
+	"scrumboy/internal/backuparchive"
 	"scrumboy/internal/config"
 	"scrumboy/internal/eventbus"
 	"scrumboy/internal/httpapi/ratelimit"
 	"scrumboy/internal/integration"
-	"scrumboy/internal/integration/githubwebhook"
 	"scrumboy/internal/integration/githubmanifest"
+	"scrumboy/internal/integration/githubwebhook"
 	"scrumboy/internal/mailer"
 	"scrumboy/internal/oidc"
 	"scrumboy/internal/publicorigin"
@@ -85,8 +89,8 @@ type Options struct {
 	EncryptionKey []byte
 
 	GitHubProvider integration.Provider
-	GitHubAppSlug string
-	GitHubWebhook *githubwebhook.Service
+	GitHubAppSlug  string
+	GitHubWebhook  *githubwebhook.Service
 	GitHubManifest *githubmanifest.Service
 
 	OIDCService *oidc.Service // nil when OIDC is not configured
@@ -126,6 +130,22 @@ type Options struct {
 	AssetBlobs   *blobstore.Store
 	AssetPending *blobstore.Pending
 	AssetJanitor *assetapp.Janitor
+	// AttachmentFiles performs post-commit project deletion and backup replacement cleanup.
+	AttachmentFiles projectapp.AttachmentFileRemover
+	// AttachmentBlobs and AttachmentPending are shared by backup restore and attachment transport.
+	AttachmentBlobs   *attachmentblob.Store
+	AttachmentPending *attachmentblob.Pending
+	// AttachmentsEnabled is an internal capability gate. It defaults false and is effective only
+	// in Full mode when the dedicated blob store and pending registry are configured.
+	AttachmentsEnabled             bool
+	AttachmentMaxBytes             int64
+	AttachmentAllowAllTypes        bool
+	AttachmentUploadRateLimit      *ratelimit.Limiter
+	AttachmentDownloadRateLimit    *ratelimit.Limiter
+	AttachmentUploadSlots          int
+	AttachmentUploadSlotsPerUser   int
+	AttachmentDownloadSlots        int
+	AttachmentDownloadSlotsPerUser int
 	// AssetUploadRateLimit (per user) and AssetPublicRateLimit (per IP, public asset reads)
 	// default to 60/10min and 600/min. AssetReadSlots caps upload bodies held at once
 	// (default 8; negative means zero, for tests).
@@ -138,6 +158,7 @@ type Options struct {
 	ArchiveImportRateLimit     *ratelimit.Limiter
 	ArchiveStagingSlots        int
 	ArchiveStagingSlotsPerUser int
+	ArchiveLimits              *backuparchive.Limits
 
 	// AbusePolicy is the resolved anonymous-board abuse policy. Nil uses
 	// abusepolicy.Default(). AbuseNow injects a clock for deterministic tests.
@@ -268,14 +289,14 @@ type Server struct {
 	publicStreamHeartbeatInterval  time.Duration
 	publicStreamRevalidateInterval time.Duration
 
-	encryptionKey []byte        // for password reset tokens; nil if not configured
-	oidcService   *oidc.Service
-	githubMu sync.RWMutex
-	githubClosed bool
-	githubProvider integration.Provider
-	githubAppSlug string
-	githubWebhook *githubwebhook.Service
-	githubManifest *githubmanifest.Service
+	encryptionKey       []byte // for password reset tokens; nil if not configured
+	oidcService         *oidc.Service
+	githubMu            sync.RWMutex
+	githubClosed        bool
+	githubProvider      integration.Provider
+	githubAppSlug       string
+	githubWebhook       *githubwebhook.Service
+	githubManifest      *githubmanifest.Service
 	githubWebhookCancel context.CancelFunc
 
 	passwordResetAdminLimiter   *ratelimit.Limiter // 10 resets/min per admin
@@ -319,15 +340,24 @@ type Server struct {
 	markdownNotesEnabled bool // Todo notes markdown preview; default on (SCRUMBOY_MARKDOWN_NOTES_ENABLED=0 to disable)
 	mermaidNotesEnabled  bool // Mermaid in todo notes preview; default on, requires markdown notes
 
-	inlineImagesEnabled bool // effective inline-images capability (flag && full && markdown && data dir)
-	assetBlobs          *blobstore.Store
-	assetPending        *blobstore.Pending
-	assetJanitor        *assetapp.Janitor
-	assetService        *assetapp.Service
-	backupImports       *backupimportapp.Service
-	assetUploadLimit    *ratelimit.Limiter
-	assetPublicLimit    *ratelimit.Limiter
-	archiveImportLimit  *ratelimit.Limiter
+	inlineImagesEnabled     bool // effective inline-images capability (flag && full && markdown && data dir)
+	assetBlobs              *blobstore.Store
+	assetPending            *blobstore.Pending
+	assetJanitor            *assetapp.Janitor
+	attachmentBlobs         *attachmentblob.Store
+	attachmentPending       *attachmentblob.Pending
+	attachmentsEnabled      bool
+	attachmentAllowAllTypes bool
+	attachmentService       *attachmentapp.Service
+	attachmentUploadLimit   *ratelimit.Limiter
+	attachmentDownloadLimit *ratelimit.Limiter
+	attachmentUploadSlots   *streamSlots
+	attachmentDownloadSlots *streamSlots
+	assetService            *assetapp.Service
+	backupImports           *backupimportapp.Service
+	assetUploadLimit        *ratelimit.Limiter
+	assetPublicLimit        *ratelimit.Limiter
+	archiveImportLimit      *ratelimit.Limiter
 
 	abusePolicy         abusepolicy.Policy
 	abuseAdmission      *ratelimit.Admission
@@ -411,6 +441,13 @@ type storeAPI interface {
 	publicboardapp.EligibilityStore
 	publicboardapp.ProjectionStore
 	assetapp.ServiceStore
+	AuthorizeAttachmentUpload(ctx context.Context, projectID, todoLocalID int64) error
+	CreateProjectAttachment(ctx context.Context, in store.CreateProjectAttachmentInput) (store.ProjectAttachment, error)
+	ListProjectAttachments(ctx context.Context, projectID int64, limit int, cursor string) (store.AttachmentPage, error)
+	SearchProjectAttachments(ctx context.Context, projectID int64, limit int, cursor, search, kind, order string) (store.AttachmentPage, error)
+	GetAttachmentForServe(ctx context.Context, uuid string) (store.ProjectAttachment, error)
+	RenameProjectAttachment(ctx context.Context, uuid, filename string) (store.ProjectAttachment, error)
+	DeleteProjectAttachment(ctx context.Context, uuid string) (store.AttachmentFileRef, error)
 	backupimportapp.Store
 	workflowapp.MutationStore
 	priorityapp.MutationStore
@@ -422,30 +459,30 @@ type storeAPI interface {
 	CountTodosByPriorityKey(ctx context.Context, projectID int64) (map[string]int, error)
 	GetProjectPriorities(ctx context.Context, projectID int64) ([]store.PriorityTier, error)
 	ListProjectCustomFields(ctx context.Context, projectID int64) ([]store.CustomField, error)
-	SyncGitHubInstallation(ctx context.Context, actorID int64, installation integration.Installation, resources []integration.Resource) (store.IntegrationConnection,error)
-	GetGitHubDisconnectImpact(ctx context.Context,actorID,connectionID int64) (store.GitHubDisconnectImpact,error)
-	DeleteGitHubInstallation(ctx context.Context,actorID,connectionID int64,expected store.GitHubDisconnectImpact) error
-	ListIntegrationConnections(ctx context.Context,actorID int64) ([]store.IntegrationConnection,error)
-	ListIntegrationResources(ctx context.Context,actorID,connectionID int64) ([]store.IntegrationResource,error)
-	AttachIntegrationResource(ctx context.Context,actorID,projectID,resourceID int64) error
-	DetachIntegrationResource(ctx context.Context,actorID,projectID,resourceID int64) error
+	SyncGitHubInstallation(ctx context.Context, actorID int64, installation integration.Installation, resources []integration.Resource) (store.IntegrationConnection, error)
+	GetGitHubDisconnectImpact(ctx context.Context, actorID, connectionID int64) (store.GitHubDisconnectImpact, error)
+	DeleteGitHubInstallation(ctx context.Context, actorID, connectionID int64, expected store.GitHubDisconnectImpact) error
+	ListIntegrationConnections(ctx context.Context, actorID int64) ([]store.IntegrationConnection, error)
+	ListIntegrationResources(ctx context.Context, actorID, connectionID int64) ([]store.IntegrationResource, error)
+	AttachIntegrationResource(ctx context.Context, actorID, projectID, resourceID int64) error
+	DetachIntegrationResource(ctx context.Context, actorID, projectID, resourceID int64) error
 	ListProjectIntegrationResources(ctx context.Context, actorID, projectID int64) ([]store.IntegrationResource, error)
-    CreateIntegrationAutomationRule(ctx context.Context, actorID, projectID int64, in store.CreateIntegrationAutomationRuleInput) (store.IntegrationAutomationRule,error)
-    ListIntegrationAutomationRules(ctx context.Context, actorID, projectID int64) ([]store.IntegrationAutomationRule,error)
-    ListGitHubAutomationMatches(ctx context.Context, actorID, projectID int64, limit int) ([]store.GitHubAutomationMatch,error)
-    ListIntegrationAutomationActions(ctx context.Context,actorID,projectID int64,limit int)([]store.IntegrationAutomationAction,error)
-    ListIntegrationAutomationActionAudit(ctx context.Context,actorID,projectID,actionID int64,limit int)([]store.IntegrationAutomationActionAudit,error)
-    UpdateIntegrationAutomationRule(ctx context.Context,actorID,projectID,ruleID int64,in store.UpdateIntegrationAutomationRuleInput) (store.IntegrationAutomationRule,error)
-    DeleteIntegrationAutomationRule(ctx context.Context,actorID,projectID,ruleID int64) error
-    PreviewIntegrationAutomationRule(ctx context.Context,actorID,projectID,ruleID int64,in store.IntegrationAutomationPreviewInput) (store.IntegrationAutomationPreview,error)
+	CreateIntegrationAutomationRule(ctx context.Context, actorID, projectID int64, in store.CreateIntegrationAutomationRuleInput) (store.IntegrationAutomationRule, error)
+	ListIntegrationAutomationRules(ctx context.Context, actorID, projectID int64) ([]store.IntegrationAutomationRule, error)
+	ListGitHubAutomationMatches(ctx context.Context, actorID, projectID int64, limit int) ([]store.GitHubAutomationMatch, error)
+	ListIntegrationAutomationActions(ctx context.Context, actorID, projectID int64, limit int) ([]store.IntegrationAutomationAction, error)
+	ListIntegrationAutomationActionAudit(ctx context.Context, actorID, projectID, actionID int64, limit int) ([]store.IntegrationAutomationActionAudit, error)
+	UpdateIntegrationAutomationRule(ctx context.Context, actorID, projectID, ruleID int64, in store.UpdateIntegrationAutomationRuleInput) (store.IntegrationAutomationRule, error)
+	DeleteIntegrationAutomationRule(ctx context.Context, actorID, projectID, ruleID int64) error
+	PreviewIntegrationAutomationRule(ctx context.Context, actorID, projectID, ruleID int64, in store.IntegrationAutomationPreviewInput) (store.IntegrationAutomationPreview, error)
 	ListTodoIntegrationResources(ctx context.Context, actorID, projectID, localID int64) ([]store.IntegrationResource, error)
 	LinkTodoIntegrationResource(ctx context.Context, actorID, projectID, localID, resourceID int64) error
 	UnlinkTodoIntegrationResource(ctx context.Context, actorID, projectID, localID, resourceID int64) error
-    GetGitHubProjectRepository(ctx context.Context,actorID,projectID,resourceID int64,manage bool) (store.GitHubProjectRepository,error)
-    ListTodoGitHubItems(ctx context.Context,actorID,projectID,localID int64) ([]integration.GitHubItem,error)
-    LinkTodoGitHubItem(ctx context.Context,actorID,projectID,localID int64,item integration.GitHubItem) error
-    UnlinkTodoGitHubItem(ctx context.Context,actorID,projectID,localID,resourceID int64,kind string,number int64) error
-    RefreshTodoGitHubItem(ctx context.Context,actorID,projectID,localID int64,item integration.GitHubItem) error
+	GetGitHubProjectRepository(ctx context.Context, actorID, projectID, resourceID int64, manage bool) (store.GitHubProjectRepository, error)
+	ListTodoGitHubItems(ctx context.Context, actorID, projectID, localID int64) ([]integration.GitHubItem, error)
+	LinkTodoGitHubItem(ctx context.Context, actorID, projectID, localID int64, item integration.GitHubItem) error
+	UnlinkTodoGitHubItem(ctx context.Context, actorID, projectID, localID, resourceID int64, kind string, number int64) error
+	RefreshTodoGitHubItem(ctx context.Context, actorID, projectID, localID int64, item integration.GitHubItem) error
 	GetProjectRole(ctx context.Context, projectID int64, userID int64) (store.ProjectRole, error)
 	GetTodoCreatorNotificationFacts(ctx context.Context, projectID, todoID, recipientUserID int64) (store.TodoCreatorNotificationFacts, bool, error)
 	CheckProjectRole(ctx context.Context, projectID int64, userID int64, requiredRole store.ProjectRole) error
@@ -849,10 +886,10 @@ func NewServer(st storeAPI, opts Options) *Server {
 		publicStreamRevalidateInterval: normalizedPublicStreamInterval(opts.PublicStreamRevalidateInterval, defaultPublicStreamRevalidateInterval),
 		encryptionKey:                  encKey,
 		oidcService:                    opts.OIDCService,
-		githubProvider: opts.GitHubProvider,
-		githubAppSlug: opts.GitHubAppSlug,
-		githubWebhook: opts.GitHubWebhook,
-		githubManifest: opts.GitHubManifest,
+		githubProvider:                 opts.GitHubProvider,
+		githubAppSlug:                  opts.GitHubAppSlug,
+		githubWebhook:                  opts.GitHubWebhook,
+		githubManifest:                 opts.GitHubManifest,
 		passwordResetAdminLimiter:      passwordResetAdminLimiter,
 		passwordResetRequestLimiter:    passwordResetRequestLimiter,
 		firstPasswordStartLimiter:      firstPasswordStartLimiter,
@@ -885,18 +922,23 @@ func NewServer(st storeAPI, opts Options) *Server {
 		mermaidNotesEnabled:            opts.MermaidNotesEnabled && opts.MarkdownNotesEnabled,
 		inlineImagesEnabled: opts.InlineImagesEnabled && mode == "full" && opts.MarkdownNotesEnabled &&
 			strings.TrimSpace(opts.DataDir) != "" && opts.AssetBlobs != nil && opts.AssetPending != nil,
-		assetBlobs:   opts.AssetBlobs,
-		assetPending: opts.AssetPending,
-		assetJanitor: opts.AssetJanitor,
+		assetBlobs:        opts.AssetBlobs,
+		assetPending:      opts.AssetPending,
+		assetJanitor:      opts.AssetJanitor,
+		attachmentBlobs:   opts.AttachmentBlobs,
+		attachmentPending: opts.AttachmentPending,
 	}
 	server.drawingEnabled = opts.DrawingEnabled && server.inlineImagesEnabled
-	if server.inlineImagesEnabled {
+	attachmentsConfigured := opts.AttachmentsEnabled && mode == "full" && opts.AttachmentBlobs != nil && opts.AttachmentPending != nil
+	if opts.AssetBlobs != nil && opts.AssetPending != nil {
 		server.assetService = assetapp.NewService(assetapp.ServiceOptions{
 			Store:     st,
 			Blobs:     opts.AssetBlobs,
 			Pending:   opts.AssetPending,
 			ReadSlots: opts.AssetReadSlots,
 		})
+	}
+	if server.inlineImagesEnabled {
 		server.assetUploadLimit = opts.AssetUploadRateLimit
 		if server.assetUploadLimit == nil {
 			server.assetUploadLimit = ratelimit.New(60, 10*time.Minute)
@@ -905,6 +947,45 @@ func NewServer(st storeAPI, opts Options) *Server {
 		if server.assetPublicLimit == nil {
 			server.assetPublicLimit = ratelimit.New(600, time.Minute)
 		}
+	}
+	if attachmentsConfigured {
+		service, err := attachmentapp.New(attachmentapp.Options{
+			Store: st, Blobs: opts.AttachmentBlobs, Pending: opts.AttachmentPending,
+			Policy: attachmentvalidation.SelectPolicy(opts.AttachmentAllowAllTypes), MaxBytes: opts.AttachmentMaxBytes,
+		})
+		if err != nil {
+			logger.Printf("attachments: disabled: %v", err)
+		} else {
+			server.attachmentService = service
+			server.attachmentsEnabled = true
+			server.attachmentAllowAllTypes = opts.AttachmentAllowAllTypes
+			server.attachmentUploadLimit = opts.AttachmentUploadRateLimit
+			if server.attachmentUploadLimit == nil {
+				server.attachmentUploadLimit = ratelimit.New(30, 10*time.Minute)
+			}
+			server.attachmentDownloadLimit = opts.AttachmentDownloadRateLimit
+			if server.attachmentDownloadLimit == nil {
+				server.attachmentDownloadLimit = ratelimit.New(600, time.Minute)
+			}
+			uploadGlobal, uploadUser := opts.AttachmentUploadSlots, opts.AttachmentUploadSlotsPerUser
+			if uploadGlobal <= 0 {
+				uploadGlobal = 8
+			}
+			if uploadUser <= 0 {
+				uploadUser = 2
+			}
+			downloadGlobal, downloadUser := opts.AttachmentDownloadSlots, opts.AttachmentDownloadSlotsPerUser
+			if downloadGlobal <= 0 {
+				downloadGlobal = 64
+			}
+			if downloadUser <= 0 {
+				downloadUser = 8
+			}
+			server.attachmentUploadSlots = newStreamSlots(uploadGlobal, uploadUser, uploadGlobal)
+			server.attachmentDownloadSlots = newStreamSlots(downloadGlobal, downloadUser, downloadGlobal)
+		}
+	}
+	if server.assetService != nil {
 		server.archiveImportLimit = opts.ArchiveImportRateLimit
 		if server.archiveImportLimit == nil {
 			server.archiveImportLimit = ratelimit.New(10, 10*time.Minute)
@@ -914,12 +995,16 @@ func NewServer(st storeAPI, opts Options) *Server {
 			Blobs:               opts.AssetBlobs,
 			Pending:             opts.AssetPending,
 			Validator:           server.assetService,
+			AttachmentBlobs:     opts.AttachmentBlobs,
+			AttachmentPending:   opts.AttachmentPending,
 			StagingSlots:        opts.ArchiveStagingSlots,
 			StagingSlotsPerUser: opts.ArchiveStagingSlotsPerUser,
+			Limits:              opts.ArchiveLimits,
 		}
 		if opts.AssetJanitor != nil {
 			importDeps.Remover = opts.AssetJanitor
 		}
+		importDeps.AttachmentRemover = opts.AttachmentFiles
 		server.backupImports = backupimportapp.New(importDeps)
 	}
 	if opts.AbusePolicy != nil {
@@ -996,6 +1081,7 @@ func NewServer(st storeAPI, opts Options) *Server {
 	if opts.AssetJanitor != nil {
 		projectDeletionDeps.AssetFiles = opts.AssetJanitor
 	}
+	projectDeletionDeps.AttachmentFiles = opts.AttachmentFiles
 	server.projectDeletions = projectapp.NewRESTDeletionService(projectDeletionDeps)
 	server.projectClaims = projectapp.NewRESTClaimService(projectapp.RESTClaimServiceDependencies{
 		Claims:    st,
@@ -1196,6 +1282,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleHealthz(w, r)
 		return
 	}
+	if r.URL.Path == "/attachments" || strings.HasPrefix(r.URL.Path, "/attachments/") {
+		s.handleHumanAttachment(w, r)
+		return
+	}
 
 	if s.agoraHandler != nil && (r.URL.Path == "/agora/v1" || strings.HasPrefix(r.URL.Path, "/agora/v1/")) {
 		r = r.WithContext(ratelimit.WithClientIP(r.Context(), s.clientIP(r)))
@@ -1375,7 +1465,12 @@ func (s *Server) Close(ctx context.Context) {
 	}{
 		{"webhook", s.webhookDone},
 		{"durable webhook", s.durableWebhookDone},
-		{"github inbound", func() <-chan struct{} { if githubWorker != nil && githubCancel != nil { return githubWorker.Done() }; return nil }()},
+		{"github inbound", func() <-chan struct{} {
+			if githubWorker != nil && githubCancel != nil {
+				return githubWorker.Done()
+			}
+			return nil
+		}()},
 		{"transactional mail", s.transactionalMailDone},
 		{"notification mail", s.notificationMailDone},
 	} {

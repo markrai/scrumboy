@@ -115,6 +115,7 @@ describe("markdown preview rendering", () => {
     const html = renderMarkdownToSafeHtml(
       [
         "[root](/board/alpha)",
+        "[attachment](/attachments/11111111-1111-4111-8111-111111111111)",
         "[protocol-relative](//example.com/path)",
         "[mailto](mailto:test@example.com)",
         "[tel](tel:+15555550123)",
@@ -122,6 +123,7 @@ describe("markdown preview rendering", () => {
     );
 
     expect(html).toContain('<a href="/board/alpha">root</a>');
+    expect(html).toContain('<a href="/attachments/11111111-1111-4111-8111-111111111111">attachment</a>');
     expect(html).not.toContain('href="//example.com/path"');
     expect(html).not.toContain('href="mailto:test@example.com"');
     expect(html).not.toContain('href="tel:+15555550123"');

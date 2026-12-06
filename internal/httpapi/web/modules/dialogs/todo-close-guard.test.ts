@@ -8,14 +8,16 @@ const showConfirmDialogMock = vi.fn();
 const apiFetchMock = vi.fn();
 let fullProject = false;
 let activeUserRole = "maintainer";
+let attachmentsEnabled = false;
 
 function installTodoDom(): void {
   document.body.innerHTML = `
     <dialog id="todoDialog">
       <h2 id="todoDialogTitle"></h2>
       <form id="todoForm">
-        <div id="todoReferenceTabs" role="tablist">
+        <div id="todoDialogTabs" role="tablist">
           <button id="todoDetailsTab" type="button" role="tab" aria-selected="true">Details</button>
+          <button id="todoAttachmentsTab" type="button" role="tab" aria-selected="false">Attachments</button>
           <button id="todoReferencesTab" type="button" role="tab" aria-selected="false">References</button>
         </div>
         <div id="todoDetailsPanel">
@@ -44,6 +46,14 @@ function installTodoDom(): void {
         <button id="addTagBtn" type="button"></button>
         <div id="tagsChips"></div>
         <button id="saveTodoBtn" type="button"></button>
+        </div>
+        <div id="todoAttachmentsPanel" hidden>
+          <button id="todoAttachmentUploadButton" type="button"></button>
+          <input id="todoAttachmentUpload" type="file" />
+          <div id="todoAttachmentsFilters"><input id="todoAttachmentsSearch" /><select id="todoAttachmentsType"><option value=""></option></select><select id="todoAttachmentsSort"><option value="newest"></option><option value="oldest"></option></select></div>
+          <div id="todoAttachmentsScroll"><div id="todoAttachmentsColumns"></div><div id="todoAttachmentsList"></div></div>
+          <div id="todoAttachmentsStatus"></div><button id="todoAttachmentsRetry" type="button"></button>
+          <div id="todoAttachmentsMenu" hidden><button id="todoAttachmentsCopyDetails" type="button"></button></div>
         </div>
         <div id="todoReferencesPanel" hidden>
           <div id="todoExternalResourcesField">
@@ -81,6 +91,26 @@ function renderTags(tags: string[]): void {
     .join("");
 }
 
+function attachmentPage() {
+  return {
+    items: [{
+      id: "11111111-1111-4111-8111-111111111111",
+      filename: "Requirements.txt",
+      sizeBytes: 8,
+      uploadedAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      uploader: { publicId: "u", name: "User" },
+      fileExtension: "txt",
+      detectedMediaType: "text/plain",
+    }],
+    nextCursor: null,
+    canManage: true,
+    canUpload: true,
+    admissionPolicy: "restricted",
+    supportedExtensions: ["txt"],
+  };
+}
+
 function mockTodoModule(): void {
   vi.doMock("../api.js", () => ({ apiFetch: apiFetchMock }));
   vi.doMock("../state/selectors.js", () => ({
@@ -98,6 +128,7 @@ function mockTodoModule(): void {
     getMarkdownNotesEnabled: () => false,
     getMermaidNotesEnabled: () => false,
     getInlineImagesEnabled: () => false,
+    getAttachmentsEnabled: () => attachmentsEnabled,
     getSlug: () => fullProject ? "alpha" : "",
     getTagColors: () => ({}),
     getUser: () => fullProject ? { id: 10 } : null,
@@ -211,6 +242,7 @@ describe("todo close guard", () => {
     apiFetchMock.mockReset().mockResolvedValue([]);
     fullProject = false;
     activeUserRole = "maintainer";
+    attachmentsEnabled = false;
     mockTodoModule();
     const i18n = await import("../i18n/index.js");
     await i18n.initI18n({ locale: "en", loadLocale: async (locale) => locale === "pseudo" ? pseudoCatalog : enCatalog, storage: null });
@@ -517,6 +549,60 @@ describe("todo close guard", () => {
     (document.getElementById("todoTitle") as HTMLInputElement).dispatchEvent(new Event("invalid"));
     expect(details.hidden).toBe(false);
     expect(references.hidden).toBe(true);
+  });
+
+  it("navigates the visible top-level tabs in Details, Attachments, References order", async () => {
+    fullProject = true;
+    attachmentsEnabled = true;
+    apiFetchMock.mockImplementation(async (path: string) => path.includes("/attachments?") ? attachmentPage() : []);
+    const { openTodoDialog } = await import("./todo.js");
+    await openTodoDialog({ mode: "create", role: "maintainer" });
+
+    const tablist = document.getElementById("todoDialogTabs") as HTMLElement;
+    const details = document.getElementById("todoDetailsTab") as HTMLButtonElement;
+    const attachments = document.getElementById("todoAttachmentsTab") as HTMLButtonElement;
+    const references = document.getElementById("todoReferencesTab") as HTMLButtonElement;
+    details.focus();
+    tablist.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect(document.activeElement).toBe(attachments);
+    expect(attachments.getAttribute("aria-selected")).toBe("true");
+    await vi.waitFor(() => expect(document.querySelector(".todo-attachment__name")?.textContent).toBe("Requirements.txt"));
+
+    tablist.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect(document.activeElement).toBe(references);
+    expect(references.getAttribute("aria-selected")).toBe("true");
+    tablist.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    expect(document.activeElement).toBe(details);
+    expect(details.tabIndex).toBe(0);
+    expect(attachments.tabIndex).toBe(-1);
+    expect(references.tabIndex).toBe(-1);
+  });
+
+  it("inserts an attachment into Notes without losing unsaved story fields", async () => {
+    fullProject = true;
+    attachmentsEnabled = true;
+    apiFetchMock.mockImplementation(async (path: string) => path.includes("/attachments?") ? attachmentPage() : []);
+    const { openTodoDialog } = await import("./todo.js");
+    await openTodoDialog({
+      mode: "edit",
+      role: "maintainer",
+      todo: { id: 1, localId: 1, title: "Original", body: "Draft notes", columnKey: "backlog", tags: [] },
+    });
+    const title = document.getElementById("todoTitle") as HTMLInputElement;
+    const notes = document.getElementById("todoBody") as HTMLTextAreaElement;
+    title.value = "Unsaved title";
+    notes.setSelectionRange(notes.value.length, notes.value.length);
+
+    (document.getElementById("todoAttachmentsTab") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(document.querySelector(".todo-attachment__select")).not.toBeNull());
+    (document.querySelector(".todo-attachment__select") as HTMLButtonElement).click();
+    (document.querySelector('[data-action="insert"]') as HTMLButtonElement).click();
+
+    expect(title.value).toBe("Unsaved title");
+    expect(notes.value).toBe("Draft notes[Requirements.txt](/attachments/11111111-1111-4111-8111-111111111111)");
+    expect(document.activeElement).toBe(notes);
+    expect((document.getElementById("todoDetailsPanel") as HTMLElement).hidden).toBe(false);
+    expect((document.getElementById("todoAttachmentsPanel") as HTMLElement).hidden).toBe(true);
   });
 
   it("does not turn a successful create into a failure when its callback rejects", async () => {

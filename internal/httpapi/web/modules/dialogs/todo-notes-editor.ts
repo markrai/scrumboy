@@ -57,6 +57,8 @@ export type NotesEditor = {
   setValue(text: string): void;
   setReadOnly(readOnly: boolean): void;
   focus(): void;
+  /** Inserts text at the current selection as one ordinary undoable edit. */
+  insertText(text: string): boolean;
   /** Empties the editor and releases every image resource immediately. */
   clear(): void;
   destroy(): void;
@@ -964,6 +966,20 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
     },
     focus() {
       view.focus();
+    },
+    insertText(text: string) {
+      if (view.state.readOnly || text.length === 0) return false;
+      const doc = view.state.doc;
+      const sel = view.state.selection.main;
+      const replacedPoints = codePointLength(doc.sliceString(sel.from, sel.to));
+      if (codePointLength(doc.toString()) - replacedPoints + codePointLength(text) > opts.maxLength) return false;
+      view.dispatch({
+        changes: { from: sel.from, to: sel.to, insert: text },
+        selection: EditorSelection.cursor(sel.from + text.length),
+        userEvent: "input.attachment",
+      });
+      view.focus();
+      return true;
     },
     clear() {
       load("");

@@ -324,8 +324,8 @@ func TestAssetRoutesFlagOffMatchBaseline(t *testing.T) {
 	if get.StatusCode != http.StatusNotFound || string(body) != string(unknownBody) {
 		t.Fatalf("flag-off serve: %d %s", get.StatusCode, body)
 	}
-	if off.srv.inlineImagesEnabled || off.srv.assetService != nil {
-		t.Fatal("flag off must not construct the asset service")
+	if off.srv.inlineImagesEnabled || off.srv.assetService == nil || off.srv.backupImports == nil {
+		t.Fatal("flag off must hide image routes while retaining backup recovery")
 	}
 }
 

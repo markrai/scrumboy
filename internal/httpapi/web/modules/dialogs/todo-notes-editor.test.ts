@@ -104,6 +104,18 @@ describe("visual notes editor", () => {
     expect(ed.getValue()).toBe(`one\r\n${img(U1)}\r\ntwo\r\nthree`);
   });
 
+  it("inserts an attachment link at the live selection as one undoable edit", async () => {
+    const ed = await editor("Before selected after");
+    const v = view();
+    const { EditorSelection, undo } = (window as any).ScrumboyCodeMirror;
+    v.dispatch({ selection: EditorSelection.range(7, 15) });
+    const link = "[Requirements.pdf](/attachments/11111111-1111-4111-8111-111111111111)";
+    expect(ed.insertText(link)).toBe(true);
+    expect(ed.getValue()).toBe(`Before ${link} after`);
+    undo(v);
+    expect(ed.getValue()).toBe("Before selected after");
+  });
+
   it("selects an image on click, deletes only its reference, and undo/redo restore it", async () => {
     const body = `before\n${img(U1)}\nafter`;
     const ed = await editor(body);
