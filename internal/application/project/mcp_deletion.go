@@ -10,14 +10,17 @@ type MCPDeletionServiceDependencies struct {
 	Projects ProjectDeletionStore
 	// AssetFiles removes the deleted project's image files after the deletion commits (optional).
 	AssetFiles AssetFileRemover
+	// AttachmentFiles removes the deleted project's attachment files after commit (optional).
+	AttachmentFiles AttachmentFileRemover
 }
 
 // MCPDeletionService preserves MCP's access/manage/delete sequence, canonical
 // pre-read slug projection, and structural realtime silence.
 type MCPDeletionService struct {
-	managed    mcpManagedProjectPreparer
-	projects   ProjectDeletionStore
-	assetFiles AssetFileRemover
+	managed         mcpManagedProjectPreparer
+	projects        ProjectDeletionStore
+	assetFiles      AssetFileRemover
+	attachmentFiles AttachmentFileRemover
 }
 
 // NewMCPDeletionService constructs the additive MCP deletion service.
@@ -27,8 +30,9 @@ func NewMCPDeletionService(deps MCPDeletionServiceDependencies) *MCPDeletionServ
 			access: deps.Access,
 			manage: deps.Manage,
 		},
-		projects:   deps.Projects,
-		assetFiles: deps.AssetFiles,
+		projects:        deps.Projects,
+		assetFiles:      deps.AssetFiles,
+		attachmentFiles: deps.AttachmentFiles,
 	}
 }
 
@@ -68,6 +72,7 @@ func (p *PreparedMCPDeletion) Delete() (MCPDeletionResult, error) {
 		return MCPDeletionResult{}, err
 	}
 	removeDeletedProjectAssets(p.service.assetFiles, deleted.AssetFiles)
+	removeDeletedProjectAttachments(p.service.attachmentFiles, deleted.AttachmentFiles)
 	return MCPDeletionResult{
 		ProjectSlug: p.projectSlug,
 		ProjectID:   deleted.ProjectID,

@@ -65,5 +65,8 @@ func cloneDeletedProjectSnapshot(value store.DeletedProjectSnapshot) store.Delet
 	if value.AssetFiles != nil {
 		value.AssetFiles = append([]store.AssetFileRef{}, value.AssetFiles...)
 	}
+	if value.AttachmentFiles != nil {
+		value.AttachmentFiles = append([]store.AttachmentFileRef{}, value.AttachmentFiles...)
+	}
 	return value
 }

@@ -91,8 +91,11 @@ type ProjectExport struct {
 	// the project defines none, so such backups stay byte-compatible.
 	CustomFields []CustomFieldExport `json:"customFields,omitempty"`
 	// Assets lists the note images referenced by this project's stories. It is only present in
-	// .sbz archives (format 1.3), whose assets/ entries carry the bytes; JSON exports never set it.
+	// .sbz archives (format 1.3+), whose assets/ entries carry the bytes; JSON exports never set it.
 	Assets []AssetExport `json:"assets,omitempty"`
+	// Attachments lists every project-owned attachment, including unreferenced files. Only .sbz
+	// format 1.5 carries this field and the corresponding extensionless archive entries.
+	Attachments []AttachmentExport `json:"attachments,omitempty"`
 }
 
 // CustomFieldExport is a project custom field definition in backup format.
@@ -113,6 +116,23 @@ type AssetExport struct {
 	Height    int    `json:"height"`
 	SHA256    string `json:"sha256"`
 	Name      string `json:"name,omitempty"`
+}
+
+// AttachmentExport describes a project attachment in a .sbz archive. ID is archive-local; a
+// logical import always mints a fresh UUID. Uploader identity is historical display metadata,
+// never a numeric foreign identity or an authorization grant.
+type AttachmentExport struct {
+	ID                string    `json:"id"`
+	Filename          string    `json:"filename"`
+	DetectedMediaType string    `json:"detectedMediaType"`
+	FileExtension     string    `json:"fileExtension"`
+	ValidationProfile string    `json:"validationProfile"`
+	SizeBytes         int64     `json:"sizeBytes"`
+	SHA256            string    `json:"sha256"`
+	UploaderPublicID  string    `json:"uploaderPublicId,omitempty"`
+	UploaderName      string    `json:"uploaderName,omitempty"`
+	CreatedAt         time.Time `json:"createdAt"`
+	UpdatedAt         time.Time `json:"updatedAt"`
 }
 
 // TodoExport represents a todo in export format
@@ -178,6 +198,9 @@ func validateBackupData(data *ExportData, fromArchive bool) error {
 	if data == nil {
 		return importValidation(ReasonImportFileInvalid, "missing export data", map[string]any{"rule": "missing_export_data"})
 	}
+	if data.Scope == "project" && len(data.Projects) != 1 {
+		return importValidation(ReasonImportFileInvalid, "project-scoped backups must contain exactly one project", map[string]any{"rule": "invalid_project_scope"})
+	}
 	if fromArchive {
 		if !version.IsSupportedArchiveVersion(data.Version) {
 			return importValidation(ReasonImportFileInvalid,
@@ -196,15 +219,27 @@ func validateBackupData(data *ExportData, fromArchive bool) error {
 				map[string]any{"rule": "unsupported_export_version", "version": data.Version})
 		}
 		for _, project := range data.Projects {
-			if len(project.Assets) > 0 {
+			if len(project.Assets) > 0 || len(project.Attachments) > 0 {
 				return importValidation(ReasonImportRecordInvalid,
-					fmt.Sprintf("format %s project %q contains image assets; import the .sbz archive instead", data.Version, project.Name),
+					fmt.Sprintf("format %s project %q contains uploaded files; import the .sbz archive instead", data.Version, project.Name),
 					map[string]any{"rule": "archive_required", "project": project.Name, "version": data.Version})
+			}
+		}
+	}
+	if fromArchive && data.Version != version.ArchiveExportFormatVersion {
+		for _, project := range data.Projects {
+			if len(project.Attachments) != 0 {
+				return importValidation(ReasonImportRecordInvalid,
+					fmt.Sprintf("project attachments require .sbz format %s", version.ArchiveExportFormatVersion),
+					map[string]any{"rule": "attachment_archive_version", "project": project.Name})
 			}
 		}
 	}
 	ceiling := time.Now().UTC().UnixMilli() + importArchivedAtFutureSlackMs
 	for _, project := range data.Projects {
+		if err := ValidateAttachmentProjectUniqueness(project.Attachments); err != nil {
+			return err
+		}
 		localIDs := make(map[int64]struct{}, len(project.Todos))
 		for _, todo := range project.Todos {
 			if todo.LocalID != 0 {
@@ -448,8 +483,10 @@ type PreviewResult struct {
 	WillCreate int      `json:"willCreate,omitempty"`
 	Warnings   []string `json:"warnings,omitempty"`
 	// Assets and AssetBytes count images in an archive preview (0 for JSON).
-	Assets     int   `json:"assets,omitempty"`
-	AssetBytes int64 `json:"assetBytes,omitempty"`
+	Assets          int   `json:"assets,omitempty"`
+	AssetBytes      int64 `json:"assetBytes,omitempty"`
+	Attachments     int   `json:"attachments,omitempty"`
+	AttachmentBytes int64 `json:"attachmentBytes,omitempty"`
 }
 
 // getExportableProjectsSelector returns the SQL WHERE clause and args for projects that should be exported.
@@ -500,6 +537,15 @@ func exportableProjectsSelector(ctx context.Context, mode Mode, authEnabled bool
 
 // ExportAllProjects exports all projects that the current user owns or temporary boards.
 func (s *Store) ExportAllProjects(ctx context.Context, mode Mode) (*ExportData, error) {
+	return s.exportProjects(ctx, mode, "")
+}
+
+// ExportProject exports one authorized project without first materializing an aggregate export.
+func (s *Store) ExportProject(ctx context.Context, mode Mode, slug string) (*ExportData, error) {
+	return s.exportProjects(ctx, mode, strings.TrimSpace(slug))
+}
+
+func (s *Store) exportProjects(ctx context.Context, mode Mode, targetSlug string) (*ExportData, error) {
 	var projects []Project
 
 	if mode == ModeAnonymous {
@@ -554,6 +600,10 @@ func (s *Store) ExportAllProjects(ctx context.Context, mode Mode) (*ExportData, 
 		if err != nil {
 			return nil, err
 		}
+		if targetSlug != "" {
+			whereClause = "(" + whereClause + ") AND slug = ?"
+			args = append(args, targetSlug)
+		}
 
 		rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
 			SELECT id, name, image, slug, dominant_color, estimation_mode, default_sprint_weeks, sprints_enabled, owner_user_id, last_activity_at, expires_at, created_at, updated_at
@@ -595,6 +645,18 @@ func (s *Store) ExportAllProjects(ctx context.Context, mode Mode) (*ExportData, 
 		if err := rows.Err(); err != nil {
 			return nil, fmt.Errorf("rows projects: %w", err)
 		}
+	}
+	if targetSlug != "" {
+		filtered := projects[:0]
+		for _, project := range projects {
+			if project.Slug == targetSlug {
+				filtered = append(filtered, project)
+			}
+		}
+		projects = filtered
+	}
+	if err := s.validateExportWorkBounds(ctx, projects); err != nil {
+		return nil, err
 	}
 
 	// Export each project with todos and tags
@@ -693,6 +755,10 @@ func (s *Store) ExportAllProjects(ctx context.Context, mode Mode) (*ExportData, 
 		// The image list is derived from the exported bodies themselves, so it always matches
 		// them (concurrent edits, or references an older binary wrote without link rows).
 		assetExports, err := s.exportAssetsForProject(ctx, p.ID, todoExports)
+		if err != nil {
+			return nil, err
+		}
+		attachmentExports, err := s.exportAttachmentsForProject(ctx, p.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -820,6 +886,7 @@ func (s *Store) ExportAllProjects(ctx context.Context, mode Mode) (*ExportData, 
 			Wall:                 wallExport,
 			CustomFields:         customFieldExports,
 			Assets:               assetExports,
+			Attachments:          attachmentExports,
 		})
 	}
 
@@ -830,7 +897,7 @@ func (s *Store) ExportAllProjects(ctx context.Context, mode Mode) (*ExportData, 
 	}
 
 	scope := "full"
-	if mode == ModeAnonymous {
+	if mode == ModeAnonymous || targetSlug != "" {
 		scope = "project"
 	}
 
@@ -842,6 +909,53 @@ func (s *Store) ExportAllProjects(ctx context.Context, mode Mode) (*ExportData, 
 		ExportedBy: exportedBy,
 		Projects:   exportProjects,
 	}, nil
+}
+
+// validateExportWorkBounds rejects a logical backup before loading all story and drawing data.
+// The raw-payload limit reserves headroom inside the archive's 64 MiB manifest ceiling for JSON
+// structure and smaller entities. Projects beyond logical-backup capacity remain recoverable by
+// the documented full-instance database/filesystem procedure.
+func (s *Store) validateExportWorkBounds(ctx context.Context, projects []Project) error {
+	if len(projects) > s.maxImportProjects {
+		return fmt.Errorf("%w: export contains %d projects; logical backup limit is %d", ErrValidation, len(projects), s.maxImportProjects)
+	}
+	if len(projects) == 0 {
+		return nil
+	}
+	args := make([]any, len(projects))
+	marks := make([]string, len(projects))
+	for i := range projects {
+		args[i] = projects[i].ID
+		marks[i] = "?"
+	}
+	in := strings.Join(marks, ",")
+	var todoCount, todoBytes int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(LENGTH(title) + LENGTH(body)), 0) FROM todos WHERE project_id IN (`+in+`)`, args...).Scan(&todoCount, &todoBytes); err != nil {
+		return fmt.Errorf("preflight export stories: %w", err)
+	}
+	if todoCount > int64(s.maxImportTodos) {
+		return fmt.Errorf("%w: export contains %d stories; logical backup limit is %d", ErrValidation, todoCount, s.maxImportTodos)
+	}
+	const maxRawManifestPayload = int64(48 << 20)
+	rawBytes := todoBytes
+	for _, query := range []string{
+		`SELECT COALESCE(SUM(LENGTH(data)), 0) FROM todo_drawings WHERE project_id IN (` + in + `)`,
+		`SELECT COALESCE(SUM(LENGTH(data)), 0) FROM todo_notes_ink WHERE project_id IN (` + in + `)`,
+		`SELECT COALESCE(SUM(LENGTH(notes)), 0) FROM project_walls WHERE project_id IN (` + in + `)`,
+	} {
+		var n int64
+		if err := s.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+			return fmt.Errorf("preflight export payload: %w", err)
+		}
+		if n > maxRawManifestPayload-rawBytes {
+			return fmt.Errorf("%w: project data exceeds logical backup manifest capacity; use full-instance disaster recovery", ErrValidation)
+		}
+		rawBytes += n
+	}
+	if rawBytes > maxRawManifestPayload {
+		return fmt.Errorf("%w: project data exceeds logical backup manifest capacity; use full-instance disaster recovery", ErrValidation)
+	}
+	return nil
 }
 
 func applyAgendaFlagsExec(ctx context.Context, tx *sql.Tx, projectID int64, pExport ProjectExport) error {
@@ -1337,6 +1451,11 @@ func (s *Store) rejectImportWorkLimit(data *ExportData) error {
 }
 
 func (s *Store) validateImportPreflight(ctx context.Context, data *ExportData, mode Mode, importMode string) error {
+	if importMode == "replace" {
+		if err := validateProjectReplaceScope(data); err != nil {
+			return err
+		}
+	}
 	if data == nil || len(data.Projects) == 0 {
 		return nil // Empty import is allowed
 	}
@@ -1886,7 +2005,32 @@ func (s *Store) importIntoBoard(ctx context.Context, data *ExportData, mode Mode
 
 // importReplaceAll implements Replace All mode (nuke & restore) using staging approach
 func (s *Store) importReplaceAll(ctx context.Context, data *ExportData, mode Mode, plan *ImportAssetPlan) (*ImportResult, error) {
+	if err := validateProjectReplaceScope(data); err != nil {
+		return nil, err
+	}
 	result := &ImportResult{Warnings: []string{}}
+	if plan != nil {
+		whereClause, args, err := s.getExportableProjectsSelector(ctx, mode)
+		if err != nil {
+			return nil, err
+		}
+		whereClause, args, err = narrowReplaceSelector(data, whereClause, args)
+		if err != nil {
+			return nil, err
+		}
+		query := fmt.Sprintf(`SELECT
+COALESCE((SELECT SUM(pa.size_bytes) FROM project_assets pa JOIN projects ON projects.id = pa.project_id WHERE (%s) AND projects.import_batch_id IS NULL), 0) +
+COALESCE((SELECT SUM(at.size_bytes) FROM project_attachments at JOIN projects ON projects.id = at.project_id WHERE (%s) AND projects.import_batch_id IS NULL), 0)`, whereClause, whereClause)
+		bothArgs := append(append([]any{}, args...), args...)
+		if err := s.db.QueryRowContext(ctx, query, bothArgs...).Scan(&plan.InstanceReplacementCredit); err != nil {
+			return nil, fmt.Errorf("calculate replacement storage credit: %w", err)
+		}
+		countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM project_attachments
+WHERE project_id IN (SELECT id FROM projects WHERE (%s) AND import_batch_id IS NULL)`, whereClause)
+		if err := s.db.QueryRowContext(ctx, countQuery, args...).Scan(&plan.InstanceReplacementAttachmentCredit); err != nil {
+			return nil, fmt.Errorf("calculate replacement attachment-count credit: %w", err)
+		}
+	}
 
 	// Early validation: check for duplicate slugs (skip empty slugs - they'll be generated)
 	// Name is required, slug is optional
@@ -2001,6 +2145,11 @@ func (s *Store) importReplaceAll(ctx context.Context, data *ExportData, mode Mod
 			tx.Rollback()
 			return nil, err
 		}
+		todos, err = s.applyImportAttachmentsTx(ctx, tx, plan, pi, projectID, pExport, todos)
+		if err != nil {
+			tx.Rollback()
+			return nil, err
+		}
 		todos, drawingRows, err := planImportDrawingsTx(ctx, tx, projectID, todos)
 		if err != nil {
 			tx.Rollback()
@@ -2075,6 +2224,11 @@ func (s *Store) importReplaceAll(ctx context.Context, data *ExportData, mode Mod
 	}
 
 	// Phase B: Atomic swap (single short transaction)
+	if replaceBeforeSwapHook != nil {
+		if err := replaceBeforeSwapHook(conn); err != nil {
+			return nil, err
+		}
+	}
 	txSwap, err := conn.BeginTx(ctx, &sql.TxOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("begin swap transaction: %w", err)
@@ -2091,6 +2245,17 @@ func (s *Store) importReplaceAll(ctx context.Context, data *ExportData, mode Mod
 		txSwap.Rollback()
 		return nil, err
 	}
+	whereClause, args, err = narrowReplaceSelector(data, whereClause, args)
+	if err != nil {
+		txSwap.Rollback()
+		return nil, err
+	}
+	if plan != nil {
+		if err := s.checkReplaceFinalCapacityTx(ctx, txSwap, whereClause, args); err != nil {
+			txSwap.Rollback()
+			return nil, err
+		}
+	}
 
 	deleteQuery := fmt.Sprintf(
 		"DELETE FROM projects WHERE (%s) AND import_batch_id IS NULL",
@@ -2100,6 +2265,7 @@ func (s *Store) importReplaceAll(ctx context.Context, data *ExportData, mode Mod
 	// the swap commits, so a failed swap never removes a file. (JSON replaces leave them to the
 	// orphan sweep.)
 	var removedAssets []AssetFileRef
+	var removedAttachments []AttachmentFileRef
 	if plan != nil {
 		rows, err := txSwap.QueryContext(ctx, fmt.Sprintf("SELECT id FROM projects WHERE (%s) AND import_batch_id IS NULL", whereClause), args...)
 		if err != nil {
@@ -2116,6 +2282,11 @@ func (s *Store) importReplaceAll(ctx context.Context, data *ExportData, mode Mod
 			ids = append(ids, id)
 		}
 		removedAssets, err = listProjectAssetUUIDsTx(ctx, txSwap, ids)
+		if err != nil {
+			txSwap.Rollback()
+			return nil, err
+		}
+		removedAttachments, err = listProjectAttachmentUUIDsTx(ctx, txSwap, ids)
 		if err != nil {
 			txSwap.Rollback()
 			return nil, err
@@ -2150,13 +2321,81 @@ func (s *Store) importReplaceAll(ctx context.Context, data *ExportData, mode Mod
 	cleanupNeeded = false
 	if plan != nil {
 		plan.RemovedAssets = removedAssets
+		plan.RemovedAttachments = removedAttachments
 	}
 
 	return result, nil
 }
 
+// checkReplaceFinalCapacityTx is the authoritative capacity check for a staged replacement.
+// The preliminary credits used while staging are only an availability optimization: projects,
+// membership and uploaded-file usage may all change before this transaction starts. Current
+// usage already includes the staged rows, so only rows selected for deletion in this exact
+// transaction are credited. A failure occurs before any delete or promotion.
+func (s *Store) checkReplaceFinalCapacityTx(ctx context.Context, tx *sql.Tx, whereClause string, args []any) error {
+	var currentBytes, replacementBytes int64
+	bytesQuery := fmt.Sprintf(`SELECT
+COALESCE((SELECT SUM(size_bytes) FROM project_assets), 0) +
+COALESCE((SELECT SUM(size_bytes) FROM project_attachments), 0),
+		COALESCE((SELECT SUM(pa.size_bytes) FROM project_assets pa WHERE pa.project_id IN
+			(SELECT projects.id FROM projects WHERE (%s) AND projects.import_batch_id IS NULL)), 0) +
+		COALESCE((SELECT SUM(a.size_bytes) FROM project_attachments a WHERE a.project_id IN
+			(SELECT projects.id FROM projects WHERE (%s) AND projects.import_batch_id IS NULL)), 0)`, whereClause, whereClause)
+	bothArgs := append(append([]any{}, args...), args...)
+	if err := tx.QueryRowContext(ctx, bytesQuery, bothArgs...).Scan(&currentBytes, &replacementBytes); err != nil {
+		return fmt.Errorf("recalculate replacement storage: %w", err)
+	}
+	resultingBytes := currentBytes - replacementBytes
+	if resultingBytes < 0 {
+		return fmt.Errorf("recalculate replacement storage: invalid negative usage")
+	}
+	if limit := s.assetBudgets.InstanceBytes; limit > 0 && resultingBytes > limit {
+		return &StorageBudgetError{Scope: "instance", LimitBytes: limit, UsedBytes: resultingBytes}
+	}
+
+	var currentAttachments, replacementAttachments int
+	countQuery := fmt.Sprintf(`SELECT
+(SELECT COUNT(*) FROM project_attachments),
+(SELECT COUNT(*) FROM project_attachments a WHERE a.project_id IN
+	(SELECT projects.id FROM projects WHERE (%s) AND projects.import_batch_id IS NULL))`, whereClause)
+	if err := tx.QueryRowContext(ctx, countQuery, args...).Scan(&currentAttachments, &replacementAttachments); err != nil {
+		return fmt.Errorf("recalculate replacement attachment count: %w", err)
+	}
+	resultingAttachments := currentAttachments - replacementAttachments
+	if resultingAttachments < 0 {
+		return fmt.Errorf("recalculate replacement attachment count: invalid negative count")
+	}
+	if resultingAttachments > MaxAttachmentsPerInstance {
+		return &AttachmentCountLimitError{Scope: "instance", Limit: MaxAttachmentsPerInstance}
+	}
+	return nil
+}
+
+func validateProjectReplaceScope(data *ExportData) error {
+	if data == nil {
+		return importValidation(ReasonImportFileInvalid, "missing export data", map[string]any{"rule": "missing_export_data"})
+	}
+	if data.Scope == "project" && (len(data.Projects) != 1 || strings.TrimSpace(data.Projects[0].Slug) == "") {
+		return importValidation(ReasonImportFileInvalid, "project-scoped replacement requires exactly one project with a slug", map[string]any{"rule": "invalid_project_scope"})
+	}
+	return nil
+}
+
+func narrowReplaceSelector(data *ExportData, whereClause string, args []any) (string, []any, error) {
+	if err := validateProjectReplaceScope(data); err != nil {
+		return "", nil, err
+	}
+	if data.Scope == "project" {
+		return "(" + whereClause + ") AND LOWER(slug) = LOWER(?)", append(args, data.Projects[0].Slug), nil
+	}
+	return whereClause, args, nil
+}
+
 // replaceSwapBeforeCommitHook lets tests fail the Replace swap transaction just before commit.
 var replaceSwapBeforeCommitHook func() error
+
+// replaceBeforeSwapHook lets tests mutate state after staging but before the authoritative swap.
+var replaceBeforeSwapHook func(*sql.Conn) error
 
 // replaceSkipStagingCleanupHook lets tests simulate a crash that skips staging cleanup.
 var replaceSkipStagingCleanupHook bool
@@ -2489,6 +2728,10 @@ func (s *Store) importMergeUpdate(ctx context.Context, data *ExportData, mode Mo
 
 		// Archive images: rows (or content dedupe) in the target project, then remapped bodies.
 		todos, err := s.applyImportAssetsTx(ctx, tx, plan, pi, projectID, pExport, time.Now().UTC().UnixMilli())
+		if err != nil {
+			return nil, err
+		}
+		todos, err = s.applyImportAttachmentsTx(ctx, tx, plan, pi, projectID, pExport, todos)
 		if err != nil {
 			return nil, err
 		}
@@ -2904,6 +3147,10 @@ func (s *Store) importCreateCopy(ctx context.Context, data *ExportData, mode Mod
 		if err != nil {
 			return nil, err
 		}
+		todos, err = s.applyImportAttachmentsTx(ctx, tx, plan, pi, newProjectID, pExport, todos)
+		if err != nil {
+			return nil, err
+		}
 		todos, drawingRows, err := planImportDrawingsTx(ctx, tx, newProjectID, todos)
 		if err != nil {
 			return nil, err
@@ -3228,6 +3475,11 @@ func (s *Store) previewImport(ctx context.Context, data *ExportData, mode Mode, 
 		}
 		return nil, err
 	}
+	if importMode == "replace" {
+		if err := validateProjectReplaceScope(data); err != nil {
+			return nil, err
+		}
+	}
 	log.Printf("PreviewImport: mode=%s, importMode=%s, projects=%d", mode, importMode, len(data.Projects))
 
 	// Validate scope compatibility
@@ -3298,8 +3550,13 @@ func (s *Store) previewImport(ctx context.Context, data *ExportData, mode Mode, 
 				return nil, err
 			}
 
+			whereClause, args, err = narrowReplaceSelector(data, whereClause, args)
+			if err != nil {
+				return nil, err
+			}
+
 			var count int
-			if err := s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM projects WHERE %s`, whereClause), args...).Scan(&count); err != nil {
+			if err := s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM projects WHERE (%s) AND import_batch_id IS NULL`, whereClause), args...).Scan(&count); err != nil {
 				log.Printf("PreviewImport: Error counting projects to delete: %v", err)
 				return nil, fmt.Errorf("count projects to delete: %w", err)
 			}

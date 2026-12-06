@@ -311,6 +311,8 @@ export interface AuthStatusResponse {
   mermaidNotesEnabled?: boolean;
   /** Effective inline-images capability (presentation only). */
   inlineImagesEnabled?: boolean;
+  /** Effective project-attachments capability (presentation only). */
+  attachmentsEnabled?: boolean;
   drawingEnabled?: boolean;
   wallDrawingEnabled?: boolean;
   /** Effective Full Mode public-projects capability (presentation only). */

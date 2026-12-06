@@ -12,7 +12,7 @@ flowchart TB
   Export["GET /api/backup/export"]
   Shape{archive-only content needed?}
   JSON["JSON format 1.2"]
-  SBZ[".sbz ZIP manifest format 1.4"]
+  SBZ[".sbz ZIP manifest format 1.5"]
   Preview["POST /api/backup/preview"]
   Import["POST /api/backup/import"]
   Mode{import mode}
@@ -21,8 +21,8 @@ flowchart TB
   Copy[Create copy]
 
   Export --> Shape
-  Shape -->|no images/drawings/ink| JSON
-  Shape -->|images or drawing/ink content| SBZ
+  Shape -->|no uploaded files/drawings/ink| JSON
+  Shape -->|images, attachments, or drawing/ink content| SBZ
   JSON --> Preview
   SBZ --> Preview
   Preview --> Import --> Mode
@@ -33,32 +33,35 @@ flowchart TB
 
 JSON format 1.2 carries portable project/story state such as workflow, tags, priorities, archive state, due dates, custom fields and related project content. Publication state is intentionally not transferred.
 
-Archive format **1.4** is used when archive-only content must travel with the project. It can include:
+Archive format **1.5** is used when archive-only content must travel with the project. It can include:
 
 - inline note images under `assets/`
 - standalone/story drawing data
 - Wall drawing data
 - Notes ink
+- all project attachments, including unreferenced files, under `attachments/`
 
-Older archive 1.3 remains readable as a legacy image archive, but it cannot represent the drawing/ink additions introduced in 1.4.
+Archive 1.3 remains readable as a legacy image archive and 1.4 remains readable with drawings/ink. Neither can represent project attachments introduced in 1.5.
 
 ## Archive structure
 
 ```mermaid
 flowchart LR
   SBZ["backup.sbz"]
-  Manifest["manifest.json version 1.4"]
+  Manifest["manifest.json version 1.5"]
   Assets["assets/id.ext"]
+  Attachments["attachments/id"]
   Projects[project/story metadata]
   Draw[story + Wall drawings and Notes ink]
 
   SBZ --> Manifest
   SBZ --> Assets
+  SBZ --> Attachments
   Manifest --> Projects
   Manifest --> Draw
 ```
 
-Imported image IDs are remapped and embedded note destinations are rewritten only where they represent Scrumboy-managed images. Merge can reuse identical target-project bytes. Import preflight rejects incomplete/corrupt archives before committing project state.
+Imported image and attachment IDs are remapped with separate Markdown-aware rules. Merge may reuse identical target-project image bytes; attachments deliberately remain independent files. Import preflight rejects incomplete/corrupt archives before committing project state, and attachment restore is independent of current upload type admission.
 
 Replace, Merge and Create copy preserve the existing mode semantics. Replace requires explicit confirmation and must not leave the database half-mutated if asset restoration fails.
 

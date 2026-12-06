@@ -32,7 +32,7 @@ import { isStoryDrawingEnabled as getDrawingEnabled } from '../drawing/drawing-f
 import { mountNotesInk, type NotesInkController } from '../drawing/notes-ink.js';
 import { newDrawingId, type DrawingDocument } from '../drawing/drawing-types.js';
 import { THEME_CHANGE_EVENT } from '../theme.js';
-import { getBoard, getBoardMembers, getInlineImagesEnabled, getMarkdownNotesEnabled, getMermaidNotesEnabled, getSlug, getTagColors, getUser } from '../state/selectors.js';
+import { getAttachmentsEnabled, getBoard, getBoardMembers, getInlineImagesEnabled, getMarkdownNotesEnabled, getMermaidNotesEnabled, getSlug, getTagColors, getUser } from '../state/selectors.js';
 import { setAvailableTags, setAvailableTagsMap, setEditingTodo, setTagColors } from '../state/mutations.js';
 import { escapeHTML, isAnonymousBoard, showConfirmDialog, showToast } from '../utils.js';
 import { applyFieldTooltips, TODO_DIALOG_TOOLTIPS } from '../field-tooltips.js';
@@ -69,6 +69,7 @@ import {
   mergeTodoTagSuggestions,
 } from './todo-tag-suggestions.js';
 import type { Todo } from '../types.js';
+import { configureTodoAttachments, refreshTodoAttachmentsLocale, resetTodoAttachments, setTodoAttachmentsActive } from './todo-attachments.js';
 
 export {
   getTodoFormPermissions,
@@ -374,6 +375,26 @@ export function getTodoNotesValue(): string {
   return (todoBody as HTMLTextAreaElement | null)?.value ?? "";
 }
 
+/** Inserts attachment Markdown at the live selection without resetting editor state/history. */
+export function insertTodoNotesText(text: string): boolean {
+  if (!text) return false;
+  if (todoNotesVisual && todoNotesEditor) {
+    return todoNotesEditor.insertText(text);
+  }
+  const textarea = todoBody as HTMLTextAreaElement | null;
+  if (!textarea || textarea.readOnly) return false;
+  const from = textarea.selectionStart ?? textarea.value.length;
+  const to = textarea.selectionEnd ?? from;
+  const next = textarea.value.slice(0, from) + text + textarea.value.slice(to);
+  const max = Number(textarea.dataset.codePointMax) || 20000;
+  if (codePointLength(next) > max) return false;
+  textarea.setRangeText(text, from, to, 'end');
+  textarea.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+  getCodePointLimitHandle(textarea)?.sync();
+  textarea.focus();
+  return true;
+}
+
 // loadTodoNotes puts a note into whichever editor this dialog uses.
 function loadTodoNotes(body: string, readOnly: boolean): void {
   const textarea = todoBody as HTMLTextAreaElement;
@@ -565,19 +586,25 @@ function bindTodoNotesPreviewControls(): void {
   });
 }
 
-function selectTodoDialogTab(tab: 'details' | 'references'): void {
-  const details = document.getElementById('todoDetailsPanel');
-  const references = document.getElementById('todoReferencesPanel');
-  const detailsTab = document.getElementById('todoDetailsTab');
-  const referencesTab = document.getElementById('todoReferencesTab');
-  if (!details || !references || !detailsTab || !referencesTab) return;
-  if (tab === 'references' && (referencesTab as HTMLButtonElement).hidden) return;
-  details.hidden = tab !== 'details';
-  references.hidden = tab !== 'references';
-  detailsTab.classList.toggle('is-active', tab === 'details');
-  referencesTab.classList.toggle('is-active', tab === 'references');
-  detailsTab.setAttribute('aria-selected', String(tab === 'details'));
-  referencesTab.setAttribute('aria-selected', String(tab === 'references'));
+type TodoDialogTab = 'details' | 'attachments' | 'references';
+
+function selectTodoDialogTab(tab: TodoDialogTab): void {
+  const tabs: Array<{ name: TodoDialogTab; tab: HTMLButtonElement | null; panel: HTMLElement | null }> = [
+    { name: 'details', tab: document.getElementById('todoDetailsTab') as HTMLButtonElement | null, panel: document.getElementById('todoDetailsPanel') },
+    { name: 'attachments', tab: document.getElementById('todoAttachmentsTab') as HTMLButtonElement | null, panel: document.getElementById('todoAttachmentsPanel') },
+    { name: 'references', tab: document.getElementById('todoReferencesTab') as HTMLButtonElement | null, panel: document.getElementById('todoReferencesPanel') },
+  ];
+  if (tabs.some((entry) => !entry.tab || !entry.panel)) return;
+  const target = tabs.find((entry) => entry.name === tab)!;
+  if (target.tab!.hidden) return;
+  for (const entry of tabs) {
+    const selected = entry.name === tab;
+    entry.panel!.hidden = !selected;
+    entry.tab!.classList.toggle('is-active', selected);
+    entry.tab!.setAttribute('aria-selected', String(selected));
+    entry.tab!.tabIndex = selected ? 0 : -1;
+  }
+  setTodoAttachmentsActive(tab === 'attachments');
   if (tab === 'references' && referenceLoader && !referenceLoaded) {
     referenceLoaded = true;
     void referenceLoader().catch(err => {
@@ -589,11 +616,35 @@ function selectTodoDialogTab(tab: 'details' | 'references'): void {
 function bindTodoReferenceTabs(): void {
   if (referenceTabBound) return;
   const detailsTab = document.getElementById('todoDetailsTab');
+  const attachmentsTab = document.getElementById('todoAttachmentsTab');
   const referencesTab = document.getElementById('todoReferencesTab');
-  if (!detailsTab || !referencesTab) return;
+  const tablist = document.getElementById('todoDialogTabs');
+  if (!detailsTab || !attachmentsTab || !referencesTab || !tablist) return;
   referenceTabBound = true;
   detailsTab.addEventListener('click', () => selectTodoDialogTab('details'));
+  attachmentsTab.addEventListener('click', () => selectTodoDialogTab('attachments'));
   referencesTab.addEventListener('click', () => selectTodoDialogTab('references'));
+  tablist.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const visible = [detailsTab, attachmentsTab, referencesTab]
+      .filter((button): button is HTMLButtonElement => button instanceof HTMLButtonElement && !button.hidden);
+    if (visible.length < 2) return;
+    const current = visible.indexOf(document.activeElement as HTMLButtonElement);
+    if (current < 0) return;
+    event.preventDefault();
+    let next = current;
+    if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = visible.length - 1;
+    else {
+      const rtl = getComputedStyle(tablist).direction === 'rtl' || document.documentElement.dir === 'rtl';
+      const forward = event.key === 'ArrowRight' ? !rtl : rtl;
+      next = (current + (forward ? 1 : -1) + visible.length) % visible.length;
+    }
+    const target = visible[next];
+    const name = target === attachmentsTab ? 'attachments' : target === referencesTab ? 'references' : 'details';
+    selectTodoDialogTab(name);
+    target.focus();
+  });
   document.getElementById('todoForm')?.addEventListener('invalid', event => {
     if (event.target instanceof HTMLElement && document.getElementById('todoDetailsPanel')?.contains(event.target)) {
       selectTodoDialogTab('details');
@@ -737,6 +788,7 @@ function bindTodoDialogCloseGuards(): void {
     releaseTodoNotesPreview();
     // Releases the editor's image files (native handles on Android) right away.
     todoNotesEditor?.clear();
+    resetTodoAttachments();
     if (todoTitle) (todoTitle as HTMLInputElement).value = "";
     if (todoBody) (todoBody as HTMLTextAreaElement).value = "";
     syncTodoCodePointLimits();
@@ -948,17 +1000,14 @@ export async function openTodoDialog(opts: {
   const canShowExternalLinks = (mode === 'create' || editableWithLinks) && !!slug && !!board?.project && !board.project.expiresAt &&
     !isAnonymousBoard(board) && !!getUser() &&
     ["viewer", "contributor", "maintainer", "editor"].includes(String(opts.role ?? "").toLowerCase());
-  const tabs = document.getElementById('todoReferenceTabs');
+  const tabs = document.getElementById('todoDialogTabs');
   const referencesTab = document.getElementById('todoReferencesTab') as HTMLButtonElement | null;
-  if (tabs) tabs.hidden = !canShowExternalLinks;
   if (referencesTab) referencesTab.hidden = !canShowExternalLinks;
   if (canShowExternalLinks) {
     referenceLoader = () => mode === 'create'
       ? initializeTodoExternalLinksForCreate(slug!)
       : initializeTodoExternalLinks(slug!, todo.localId, isArchived);
   }
-  selectTodoDialogTab('details');
-
   const estimationField = todoEstimationField as HTMLElement | null;
   const estimationSelect = todoEstimationPoints as HTMLSelectElement | null;
   const showEstimation = isModifiedFibonacciMode();
@@ -1082,6 +1131,7 @@ export async function openTodoDialog(opts: {
     () => {
       if (openGeneration !== todoDialogOpenGeneration || !todoDialogBaseline || !(todoDialog as HTMLElement | null)?.isConnected) return;
       refreshTodoCreatorSelectorLocale();
+      refreshTodoAttachmentsLocale();
     },
     { signal: todoCreatorLocaleAbort.signal },
   );
@@ -1161,6 +1211,33 @@ export async function openTodoDialog(opts: {
     slug: imageSlug ?? null,
     localId: mode === "edit" && todo?.localId != null ? Number(todo.localId) : null,
   });
+
+  const attachmentSlug = getSlug();
+  const attachmentProjectId = Number(board?.project?.id);
+  const attachmentUserId = Number(getUser()?.id);
+  const attachmentsAvailable =
+    getAttachmentsEnabled() && !!attachmentSlug && !isAnonymousBoard(board) && !board?.project?.expiresAt &&
+    Number.isSafeInteger(attachmentProjectId) && attachmentProjectId > 0 &&
+    Number.isSafeInteger(attachmentUserId) && attachmentUserId > 0;
+  const attachmentsTab = document.getElementById('todoAttachmentsTab') as HTMLButtonElement | null;
+  if (attachmentsTab) attachmentsTab.hidden = !attachmentsAvailable;
+  if (tabs) tabs.hidden = !attachmentsAvailable && !canShowExternalLinks;
+  configureTodoAttachments(attachmentsAvailable ? {
+    generation: openGeneration,
+    slug: attachmentSlug!,
+    projectId: attachmentProjectId,
+    userId: attachmentUserId,
+    mode: mode === 'create' ? 'create' : 'edit',
+    todoLocalId: mode === 'edit' && Number.isSafeInteger(Number(todo?.localId)) ? Number(todo.localId) : null,
+    archived: isArchived,
+    canEditNotes: permissions.canEditNotes,
+    role: String(opts.role ?? ''),
+    insertNotes: (text) => {
+      selectTodoDialogTab('details');
+      return insertTodoNotesText(text);
+    },
+  } : null);
+  selectTodoDialogTab('details');
 
   const tagsChips = document.getElementById("tagsChips");
   if (tagsChips) tagsChips.innerHTML = "";

@@ -67,17 +67,30 @@ describe("todo dialog mobile footer buttons", () => {
       /#todoDialog\s+#todoTitle\s*\{[^}]*touch-action:\s*manipulation/,
     );
   });
-  it("keeps Details and References in separate, accessible Todo panels", () => {
+  it("keeps Details, Attachments, and References as ordered top-level Todo panels", () => {
     expect(todoMarkup).toContain('id="todoDetailsTab"');
+    expect(todoMarkup).toContain('id="todoAttachmentsTab"');
     expect(todoMarkup).toContain('id="todoReferencesTab"');
     expect(todoMarkup).toContain('id="todoDetailsPanel"');
+    expect(todoMarkup).toContain('id="todoAttachmentsPanel"');
     expect(todoMarkup).toContain('id="todoReferencesPanel"');
+    const detailsTab = todoMarkup.indexOf('id="todoDetailsTab"');
+    const attachmentsTab = todoMarkup.indexOf('id="todoAttachmentsTab"');
+    const referencesTab = todoMarkup.indexOf('id="todoReferencesTab"');
     const detailsStart = todoMarkup.indexOf('id="todoDetailsPanel"');
+    const attachmentsStart = todoMarkup.indexOf('id="todoAttachmentsPanel"');
     const refsStart = todoMarkup.indexOf('id="todoReferencesPanel"');
+    expect(detailsTab).toBeLessThan(attachmentsTab);
+    expect(attachmentsTab).toBeLessThan(referencesTab);
     expect(detailsStart).toBeLessThan(refsStart);
+    expect(detailsStart).toBeLessThan(attachmentsStart);
+    expect(attachmentsStart).toBeLessThan(refsStart);
     expect(todoMarkup.indexOf('id="todoExternalResourcesField"')).toBeGreaterThan(refsStart);
     expect(todoMarkup.indexOf('id="todoTitle"')).toBeGreaterThan(detailsStart);
-    expect(todoMarkup.indexOf('id="todoTitle"')).toBeLessThan(refsStart);
+    expect(todoMarkup.indexOf('id="todoBody"')).toBeGreaterThan(detailsStart);
+    expect(todoMarkup.indexOf('id="todoBody"')).toBeLessThan(attachmentsStart);
+    expect(todoMarkup).not.toContain('id="todoContentTabs"');
+    expect(todoMarkup).not.toContain('id="todoNotesTab"');
     expect(stylesSource).toContain('.todo-dialog__panel[hidden]');
     expect(stylesSource).toMatch(/\.todo-dialog__tab\s*\{[^}]*padding:\s*10px 16px/);
   });

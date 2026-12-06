@@ -271,6 +271,15 @@ func classifyReasonedStoreErrorLit(lit *ast.CompositeLit, mark func(name, code s
 	case *ast.SelectorExpr:
 		typeName = t.Sel.Name
 	}
+	if typeName == "AttachmentConflictError" {
+		for _, elt := range lit.Elts {
+			kv, ok := elt.(*ast.KeyValueExpr)
+			if ok && identName(kv.Key) == "Reason" {
+				mark(identName(kv.Value), codeConflict)
+			}
+		}
+		return
+	}
 	if typeName != "reasonedStoreError" {
 		return
 	}

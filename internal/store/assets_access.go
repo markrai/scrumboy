@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// ErrStorageBudget reports that storing an asset would exceed a configured byte budget.
+// ErrStorageBudget reports that storing an uploaded file would exceed a configured byte budget.
 var ErrStorageBudget = errors.New("storage budget exceeded")
 
 // StorageBudgetError carries which budget would be exceeded.
@@ -103,15 +103,33 @@ func (s *Store) authorizeAssetUploadTx(ctx context.Context, tx *sql.Tx, projectI
 	return userID, nil
 }
 
-// AssetUsage returns committed asset bytes for the project and for the instance.
+// AssetUsage returns combined committed inline-image and attachment bytes for the project and
+// for the instance. The name is retained for compatibility with existing callers.
 func (s *Store) AssetUsage(ctx context.Context, projectID int64) (int64, int64, error) {
 	var project, instance int64
 	if err := s.db.QueryRowContext(ctx, `
-SELECT COALESCE((SELECT SUM(size_bytes) FROM project_assets WHERE project_id = ?), 0),
-       COALESCE((SELECT SUM(size_bytes) FROM project_assets), 0)`, projectID).Scan(&project, &instance); err != nil {
+SELECT COALESCE((SELECT SUM(size_bytes) FROM project_assets WHERE project_id = ?), 0)
+         + COALESCE((SELECT SUM(size_bytes) FROM project_attachments WHERE project_id = ?), 0),
+       COALESCE((SELECT SUM(size_bytes) FROM project_assets), 0)
+         + COALESCE((SELECT SUM(size_bytes) FROM project_attachments), 0)`, projectID, projectID).Scan(&project, &instance); err != nil {
 		return 0, 0, fmt.Errorf("asset usage: %w", err)
 	}
 	return project, instance, nil
+}
+
+// MaxProjectAssetUsage returns the largest combined inline-image/attachment footprint of any
+// project. Startup uses it to preserve logical-backup capacity when an operator lowers a budget.
+func (s *Store) MaxProjectAssetUsage(ctx context.Context) (int64, error) {
+	var used int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(used), 0) FROM (
+  SELECT p.id,
+    COALESCE((SELECT SUM(size_bytes) FROM project_assets WHERE project_id = p.id), 0) +
+    COALESCE((SELECT SUM(size_bytes) FROM project_attachments WHERE project_id = p.id), 0) AS used
+  FROM projects p
+)`).Scan(&used); err != nil {
+		return 0, fmt.Errorf("maximum project asset usage: %w", err)
+	}
+	return used, nil
 }
 
 // CheckAssetBudget reports ErrStorageBudget if adding addBytes would exceed a budget (advisory
@@ -125,10 +143,13 @@ func (s *Store) CheckAssetBudget(ctx context.Context, projectID, addBytes int64)
 }
 
 func (b AssetBudgets) check(projectUsed, instanceUsed, addBytes int64) error {
-	if b.ProjectBytes > 0 && projectUsed+addBytes > b.ProjectBytes {
+	if addBytes < 0 {
 		return &StorageBudgetError{Scope: "project", LimitBytes: b.ProjectBytes, UsedBytes: projectUsed}
 	}
-	if b.InstanceBytes > 0 && instanceUsed+addBytes > b.InstanceBytes {
+	if b.ProjectBytes > 0 && (addBytes > b.ProjectBytes || projectUsed > b.ProjectBytes-addBytes) {
+		return &StorageBudgetError{Scope: "project", LimitBytes: b.ProjectBytes, UsedBytes: projectUsed}
+	}
+	if b.InstanceBytes > 0 && (addBytes > b.InstanceBytes || instanceUsed > b.InstanceBytes-addBytes) {
 		return &StorageBudgetError{Scope: "instance", LimitBytes: b.InstanceBytes, UsedBytes: instanceUsed}
 	}
 	return nil
@@ -138,16 +159,22 @@ func (b AssetBudgets) check(projectUsed, instanceUsed, addBytes int64) error {
 // connection all write transactions serialize, so concurrent inserts cannot both pass a check
 // that only one of them fits.
 func (s *Store) checkAssetBudgetTx(ctx context.Context, tx *sql.Tx, projectID, addBytes int64) error {
-	if s.assetBudgets.ProjectBytes <= 0 && s.assetBudgets.InstanceBytes <= 0 {
-		return nil
-	}
+	return s.checkAssetBudgetWithCreditTx(ctx, tx, projectID, addBytes, 0)
+}
+
+func (s *Store) checkAssetBudgetWithCreditTx(ctx context.Context, tx *sql.Tx, projectID, addBytes, instanceCredit int64) error {
 	var project, instance int64
 	if err := tx.QueryRowContext(ctx, `
-SELECT COALESCE((SELECT SUM(size_bytes) FROM project_assets WHERE project_id = ?), 0),
-       COALESCE((SELECT SUM(size_bytes) FROM project_assets), 0)`, projectID).Scan(&project, &instance); err != nil {
+SELECT COALESCE((SELECT SUM(size_bytes) FROM project_assets WHERE project_id = ?), 0)
+         + COALESCE((SELECT SUM(size_bytes) FROM project_attachments WHERE project_id = ?), 0),
+       COALESCE((SELECT SUM(size_bytes) FROM project_assets), 0)
+         + COALESCE((SELECT SUM(size_bytes) FROM project_attachments), 0)`, projectID, projectID).Scan(&project, &instance); err != nil {
 		return fmt.Errorf("asset budget: %w", err)
 	}
-	return s.assetBudgets.check(project, instance, addBytes)
+	if instanceCredit > instance {
+		instanceCredit = instance
+	}
+	return s.assetBudgets.check(project, instance-instanceCredit, addBytes)
 }
 
 // findProjectAssetBySHATx returns the oldest asset in the project with these bytes, if any.

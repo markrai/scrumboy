@@ -1,5 +1,5 @@
-// Package backupimport imports .sbz archive backups: it validates the archive, writes every
-// needed image file before any database work, runs the store import with an asset plan, and
+// Package backupimport imports .sbz archive backups: it validates the archive, stages required
+// image files and every project attachment before database work, runs the store import plan, and
 // cleans up staged files on every outcome. Existing data is never touched by a failed import.
 package backupimport
 
@@ -15,6 +15,7 @@ import (
 	"scrumboy/internal/assetrefs"
 	"scrumboy/internal/assets/blobstore"
 	"scrumboy/internal/assets/imagecheck"
+	attachmentblob "scrumboy/internal/attachments/blobstore"
 	"scrumboy/internal/backuparchive"
 	"scrumboy/internal/store"
 )
@@ -25,6 +26,7 @@ type Store interface {
 	PreviewImportArchive(ctx context.Context, data *store.ExportData, mode store.Mode, importMode string) (*store.PreviewResult, error)
 	ImportProjectsWithAssets(ctx context.Context, data *store.ExportData, mode store.Mode, importMode string, plan *store.ImportAssetPlan) (*store.ImportResult, error)
 	ExistingAssetUUIDs(ctx context.Context, uuids []string) (map[string]struct{}, error)
+	ExistingAttachmentUUIDs(ctx context.Context, uuids []string) (map[string]struct{}, error)
 	CheckImportAssetBudget(ctx context.Context, perProject []int64) error
 	AssetSHAExists(ctx context.Context, sha string) (bool, error)
 }
@@ -37,6 +39,10 @@ type Validator interface {
 // FileRemover removes files of rows deleted by a committed transaction.
 type FileRemover interface {
 	RemoveFiles(refs []store.AssetFileRef)
+}
+
+type AttachmentFileRemover interface {
+	RemoveFiles(refs []store.AttachmentFileRef)
 }
 
 // Default staging admission bounds: at most DefaultStagingSlots archives (each up to
@@ -57,12 +63,15 @@ var (
 
 // Service imports archives.
 type Service struct {
-	store     Store
-	blobs     *blobstore.Store
-	pending   *blobstore.Pending
-	validator Validator
-	remover   FileRemover
-	limits    backuparchive.Limits
+	store             Store
+	blobs             *blobstore.Store
+	pending           *blobstore.Pending
+	validator         Validator
+	remover           FileRemover
+	attachmentBlobs   *attachmentblob.Store
+	attachmentPending *attachmentblob.Pending
+	attachmentRemover AttachmentFileRemover
+	limits            backuparchive.Limits
 
 	stagingMu      sync.Mutex
 	stagingActive  int
@@ -73,12 +82,15 @@ type Service struct {
 
 // Options configures a Service.
 type Options struct {
-	Store     Store
-	Blobs     *blobstore.Store
-	Pending   *blobstore.Pending
-	Validator Validator
-	Remover   FileRemover
-	Limits    *backuparchive.Limits
+	Store             Store
+	Blobs             *blobstore.Store
+	Pending           *blobstore.Pending
+	Validator         Validator
+	Remover           FileRemover
+	AttachmentBlobs   *attachmentblob.Store
+	AttachmentPending *attachmentblob.Pending
+	AttachmentRemover AttachmentFileRemover
+	Limits            *backuparchive.Limits
 	// StagingSlots and StagingSlotsPerUser bound concurrent archive requests (defaults
 	// DefaultStagingSlots and DefaultStagingSlotsPerUser).
 	StagingSlots        int
@@ -99,7 +111,9 @@ func New(opts Options) *Service {
 		perUser = DefaultStagingSlotsPerUser
 	}
 	return &Service{
-		store: opts.Store, blobs: opts.Blobs, pending: opts.Pending, validator: opts.Validator, remover: opts.Remover, limits: limits,
+		store: opts.Store, blobs: opts.Blobs, pending: opts.Pending, validator: opts.Validator, remover: opts.Remover,
+		attachmentBlobs: opts.AttachmentBlobs, attachmentPending: opts.AttachmentPending,
+		attachmentRemover: opts.AttachmentRemover, limits: limits,
 		stagingByUser: map[int64]int{}, stagingSlots: slots, stagingPerUser: perUser,
 	}
 }
@@ -190,7 +204,7 @@ func neededAssets(arch *backuparchive.Archive) (map[int][]string, []string, erro
 	return needed, warnings, nil
 }
 
-// ImportArchive imports a validated archive. Order: validate everything, write image files
+// ImportArchive imports a validated archive. Order: validate everything, stage file bytes
 // (no database transaction held), run the store import, then remove unused or replaced files.
 func (s *Service) ImportArchive(ctx context.Context, ra io.ReaderAt, size int64, mode store.Mode, importMode string) (*store.ImportResult, error) {
 	arch, err := backuparchive.Open(ra, size, s.limits)
@@ -206,8 +220,8 @@ func (s *Service) ImportArchive(ctx context.Context, ra io.ReaderAt, size int64,
 	}
 
 	// Advisory budget pre-check before writing any file; the import transaction re-checks.
-	perProject := make([]int64, 0, len(needed))
-	for _, ids := range needed {
+	perProject := make([]int64, len(arch.Data.Projects))
+	for pi, ids := range needed {
 		var n int64
 		for _, id := range ids {
 			a := arch.Assets[id]
@@ -217,14 +231,27 @@ func (s *Service) ImportArchive(ctx context.Context, ra io.ReaderAt, size int64,
 				n += a.SizeBytes
 			}
 		}
-		perProject = append(perProject, n)
+		perProject[pi] += n
 	}
-	if err := s.store.CheckImportAssetBudget(ctx, perProject); err != nil {
-		return nil, err
+	for pi, p := range arch.Data.Projects {
+		if len(p.Attachments) > store.MaxAttachmentsPerProject {
+			return nil, fmt.Errorf("%w: project %q has too many attachments", backuparchive.ErrInvalidArchive, p.Name)
+		}
+		for _, a := range p.Attachments {
+			perProject[pi] += a.SizeBytes
+		}
+	}
+	// Replace gets transaction-authoritative credit for the projects removed by the final swap.
+	// A precheck against the pre-replace instance total would incorrectly require double space.
+	if importMode != "replace" {
+		if err := s.store.CheckImportAssetBudget(ctx, perProject); err != nil {
+			return nil, err
+		}
 	}
 
-	plan := &store.ImportAssetPlan{ByProject: map[int][]store.ImportStagedAsset{}}
+	plan := &store.ImportAssetPlan{ByProject: map[int][]store.ImportStagedAsset{}, AttachmentsByProject: map[int][]store.ImportStagedAttachment{}}
 	var staged []store.AssetFileRef
+	var stagedAttachments []store.AttachmentFileRef
 	var releases []func()
 	defer func() {
 		for _, release := range releases {
@@ -238,6 +265,17 @@ func (s *Service) ImportArchive(ctx context.Context, ra io.ReaderAt, size int64,
 			}
 			ext, _ := store.AssetExtensionForMIME(ref.MimeType)
 			_ = s.blobs.Remove(ref.UUID, ext)
+		}
+	}
+	cleanupStagedAttachments := func(keep map[string]struct{}) {
+		if s.attachmentBlobs == nil {
+			return
+		}
+		for _, ref := range stagedAttachments {
+			if _, ok := keep[ref.UUID]; ok {
+				continue
+			}
+			_ = s.attachmentBlobs.Remove(ref.UUID)
 		}
 	}
 
@@ -282,6 +320,53 @@ func (s *Service) ImportArchive(ctx context.Context, ra io.ReaderAt, size int64,
 		}
 	}
 
+	if len(arch.Attachments) != 0 && (s.attachmentBlobs == nil || s.attachmentPending == nil) {
+		cleanupStaged(nil)
+		return nil, fmt.Errorf("%w: attachment restore storage is unavailable", backuparchive.ErrInvalidArchive)
+	}
+	for pi, p := range arch.Data.Projects {
+		for _, a := range p.Attachments {
+			newID, err := uuid.NewRandom()
+			if err != nil {
+				cleanupStaged(nil)
+				cleanupStagedAttachments(nil)
+				return nil, err
+			}
+			release := s.attachmentPending.Hold(newID.String())
+			releases = append(releases, release)
+			r, err := arch.OpenAttachment(a.ID)
+			if err != nil {
+				cleanupStaged(nil)
+				cleanupStagedAttachments(nil)
+				return nil, err
+			}
+			n, sha, writeErr := s.attachmentBlobs.CreateExclusiveFrom(newID.String(), r, s.limits.MaxAttachmentBytes)
+			closeErr := r.Close()
+			if writeErr != nil || closeErr != nil || n != a.SizeBytes || sha != a.SHA256 {
+				if writeErr == nil {
+					_ = s.attachmentBlobs.Remove(newID.String())
+				}
+				cleanupStaged(nil)
+				cleanupStagedAttachments(nil)
+				if writeErr != nil {
+					return nil, writeErr
+				}
+				if closeErr != nil {
+					return nil, closeErr
+				}
+				return nil, fmt.Errorf("%w: attachment %s does not match its manifest", backuparchive.ErrChecksum, a.ID)
+			}
+			stagedAttachments = append(stagedAttachments, store.AttachmentFileRef{UUID: newID.String()})
+			plan.AttachmentsByProject[pi] = append(plan.AttachmentsByProject[pi], store.ImportStagedAttachment{
+				ArchiveID: a.ID, NewUUID: newID.String(), Filename: a.Filename,
+				DetectedMediaType: a.DetectedMediaType, FileExtension: a.FileExtension,
+				ValidationProfile: a.ValidationProfile, SHA256: a.SHA256, SizeBytes: a.SizeBytes,
+				UploaderPublicID: a.UploaderPublicID, UploaderName: a.UploaderName,
+				CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+			})
+		}
+	}
+
 	result, err := s.store.ImportProjectsWithAssets(ctx, arch.Data, mode, importMode, plan)
 	if err != nil {
 		// Remove staged files that have no row. Rows that survived (a failed staging cleanup)
@@ -295,11 +380,25 @@ func (s *Service) ImportArchive(ctx context.Context, ra io.ReaderAt, size int64,
 			return nil, err
 		}
 		cleanupStaged(existing)
+		attachmentIDs := make([]string, len(stagedAttachments))
+		for i, ref := range stagedAttachments {
+			attachmentIDs[i] = ref.UUID
+		}
+		existingAttachments, existAttachmentErr := s.store.ExistingAttachmentUUIDs(context.WithoutCancel(ctx), attachmentIDs)
+		if existAttachmentErr != nil {
+			// Fail closed: leave every staged attachment protected for the orphan sweep.
+			return nil, err
+		}
+		cleanupStagedAttachments(existingAttachments)
 		return nil, err
 	}
 	cleanupStaged(plan.UsedNewUUIDs)
+	cleanupStagedAttachments(plan.UsedNewAttachmentUUIDs)
 	if s.remover != nil {
 		s.remover.RemoveFiles(plan.RemovedAssets)
+	}
+	if s.attachmentRemover != nil {
+		s.attachmentRemover.RemoveFiles(plan.RemovedAttachments)
 	}
 	result.Warnings = append(result.Warnings, skipWarnings...)
 	return result, nil

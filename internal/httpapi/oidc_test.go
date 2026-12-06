@@ -723,6 +723,22 @@ func followOIDCLogin(t *testing.T, client *http.Client, loginURL string) *http.R
 	return resp
 }
 
+func TestOIDCLoginPreservesAttachmentReturnDestination(t *testing.T) {
+	idp := newFakeIdP(t)
+	defer idp.close()
+	ts, cleanup := newTestOIDCServer(t, idp)
+	defer cleanup()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	id := "11111111-1111-4111-8111-111111111111"
+
+	resp := followOIDCLogin(t, client, ts.URL+"/api/auth/oidc/login?return_to=/attachments/"+id)
+	defer resp.Body.Close()
+	if resp.Request.URL.Path != "/attachments/"+id {
+		t.Fatalf("OIDC attachment return path = %q", resp.Request.URL.Path)
+	}
+}
+
 func TestOIDCTrailingSlashIssuerLoginStoresCanonicalIdentity(t *testing.T) {
 	idp := newFakeIdP(t)
 	defer idp.close()

@@ -876,7 +876,8 @@ type projectExportJSON struct {
 	Wall               *store.WallExport            `json:"wall,omitempty"`
 	CustomFields       []store.CustomFieldExport    `json:"customFields,omitempty"`
 	// Assets is set only in .sbz archive manifests (format 1.3).
-	Assets []store.AssetExport `json:"assets,omitempty"`
+	Assets      []store.AssetExport      `json:"assets,omitempty"`
+	Attachments []store.AttachmentExport `json:"attachments,omitempty"`
 }
 
 type todoExportJSON struct {
@@ -961,7 +962,7 @@ func exportDataToJSON(data *store.ExportData) exportDataJSON {
 			DefaultSprintWeeks: p.DefaultSprintWeeks, SprintsEnabled: p.SprintsEnabled,
 			ExpiresAt: p.ExpiresAt, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 			WorkflowColumns: p.WorkflowColumns, PriorityTiers: p.PriorityTiers, Sprints: p.Sprints,
-			Todos: todos, Tags: tags, Links: links, Wall: p.Wall, CustomFields: p.CustomFields, Assets: p.Assets,
+			Todos: todos, Tags: tags, Links: links, Wall: p.Wall, CustomFields: p.CustomFields, Assets: p.Assets, Attachments: p.Attachments,
 		})
 	}
 
@@ -992,29 +993,33 @@ func importResultToJSON(result *store.ImportResult) importResultJSON {
 }
 
 type previewResultJSON struct {
-	Projects   int      `json:"projects"`
-	Todos      int      `json:"todos"`
-	Tags       int      `json:"tags"`
-	Links      int      `json:"links,omitempty"`
-	WillDelete int      `json:"willDelete,omitempty"`
-	WillUpdate int      `json:"willUpdate,omitempty"`
-	WillCreate int      `json:"willCreate,omitempty"`
-	Warnings   []string `json:"warnings,omitempty"`
-	Assets     int      `json:"assets,omitempty"`
-	AssetBytes int64    `json:"assetBytes,omitempty"`
+	Projects        int      `json:"projects"`
+	Todos           int      `json:"todos"`
+	Tags            int      `json:"tags"`
+	Links           int      `json:"links,omitempty"`
+	WillDelete      int      `json:"willDelete,omitempty"`
+	WillUpdate      int      `json:"willUpdate,omitempty"`
+	WillCreate      int      `json:"willCreate,omitempty"`
+	Warnings        []string `json:"warnings,omitempty"`
+	Assets          int      `json:"assets,omitempty"`
+	AssetBytes      int64    `json:"assetBytes,omitempty"`
+	Attachments     int      `json:"attachments,omitempty"`
+	AttachmentBytes int64    `json:"attachmentBytes,omitempty"`
 }
 
 func previewResultToJSON(result *store.PreviewResult) previewResultJSON {
 	return previewResultJSON{
-		Projects:   result.Projects,
-		Todos:      result.Todos,
-		Tags:       result.Tags,
-		Links:      result.Links,
-		WillDelete: result.WillDelete,
-		WillUpdate: result.WillUpdate,
-		WillCreate: result.WillCreate,
-		Warnings:   result.Warnings,
-		Assets:     result.Assets,
-		AssetBytes: result.AssetBytes,
+		Projects:        result.Projects,
+		Todos:           result.Todos,
+		Tags:            result.Tags,
+		Links:           result.Links,
+		WillDelete:      result.WillDelete,
+		WillUpdate:      result.WillUpdate,
+		WillCreate:      result.WillCreate,
+		Warnings:        result.Warnings,
+		Assets:          result.Assets,
+		AssetBytes:      result.AssetBytes,
+		Attachments:     result.Attachments,
+		AttachmentBytes: result.AttachmentBytes,
 	}
 }

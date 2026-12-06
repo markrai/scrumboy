@@ -39,7 +39,8 @@ type StoreOptions struct {
 	DrawingsDisabled     bool
 }
 
-// AssetBudgets caps committed note-image bytes per project and per instance. Zero disables a budget.
+// AssetBudgets caps combined committed inline-image and attachment bytes per project and per
+// instance. The historical name is retained for configuration compatibility. Zero disables a budget.
 type AssetBudgets struct {
 	ProjectBytes  int64
 	InstanceBytes int64

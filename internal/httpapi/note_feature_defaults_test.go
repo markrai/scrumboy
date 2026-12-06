@@ -132,8 +132,8 @@ func TestDisabledImageRoutesStayHidden(t *testing.T) {
 			if get.StatusCode != http.StatusNotFound || string(body) != string(unknownBody) {
 				t.Fatalf("serve: %d %s", get.StatusCode, body)
 			}
-			if off.srv.assetService != nil {
-				t.Fatal("asset service constructed while disabled")
+			if off.srv.assetService == nil || off.srv.backupImports == nil {
+				t.Fatal("disabled image routes lost backup recovery")
 			}
 		})
 	}

@@ -139,6 +139,24 @@ describe("auth post-auth redirect sanitizer boundary", () => {
     expect(replaceSpy).toHaveBeenCalledWith(expect.stringMatching(/^\/dashboard\?tab=mine&_=\d+$/));
   });
 
+  it("password login performs a document navigation to an attachment", async () => {
+    const auth = await import("./auth.js");
+    apiFetchMock.mockResolvedValueOnce({});
+    auth.renderAuth({
+      next: "/attachments/11111111-1111-4111-8111-111111111111",
+      oidcEnabled: false,
+      localAuthEnabled: true,
+    });
+    (document.getElementById("authEmail") as HTMLInputElement).value = "user@example.com";
+    (document.getElementById("authPassword") as HTMLInputElement).value = "password";
+    document.getElementById("authForm")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await flushPromises();
+
+    expect(replaceSpy).toHaveBeenCalledWith(expect.stringMatching(
+      /^\/attachments\/11111111-1111-4111-8111-111111111111\?_=\d+$/,
+    ));
+  });
+
   it("2FA completion uses redirectAfterAuth sanitizer for protocol-relative next", async () => {
     const auth = await import("./auth.js");
     apiFetchMock
@@ -163,5 +181,51 @@ describe("auth post-auth redirect sanitizer boundary", () => {
     await flushPromises();
 
     expect(replaceSpy).toHaveBeenCalledWith(expect.stringMatching(/^\/\?_=\d+$/));
+  });
+
+  it("2FA completion performs a document navigation to an attachment", async () => {
+    const auth = await import("./auth.js");
+    apiFetchMock
+      .mockResolvedValueOnce({
+        requires2fa: true,
+        tempToken: "temp-token",
+        user: { id: 1, email: "user@example.com", name: "User" },
+      })
+      .mockResolvedValueOnce({});
+    auth.renderAuth({
+      next: "/attachments/11111111-1111-4111-8111-111111111111",
+      oidcEnabled: false,
+      localAuthEnabled: true,
+    });
+    (document.getElementById("authEmail") as HTMLInputElement).value = "user@example.com";
+    (document.getElementById("authPassword") as HTMLInputElement).value = "password";
+    document.getElementById("authForm")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await flushPromises();
+    (document.getElementById("auth2FACode") as HTMLInputElement).value = "123456";
+    document.getElementById("auth2FAForm")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await flushPromises();
+
+    expect(replaceSpy).toHaveBeenCalledWith(expect.stringMatching(
+      /^\/attachments\/11111111-1111-4111-8111-111111111111\?_=\d+$/,
+    ));
+  });
+
+  it("OIDC initiation preserves an attachment return destination", async () => {
+    const assignSpy = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+    const auth = await import("./auth.js");
+    auth.renderAuth({
+      next: "/attachments/11111111-1111-4111-8111-111111111111",
+      oidcEnabled: true,
+      localAuthEnabled: false,
+    });
+    expect(document.getElementById("authSsoBtn")?.getAttribute("href")).toBe(
+      "/api/auth/oidc/login?return_to=%2Fattachments%2F11111111-1111-4111-8111-111111111111",
+    );
+    document.getElementById("authSsoBtn")?.click();
+    await flushPromises();
+    expect(assignSpy).toHaveBeenCalledWith(
+      "/api/auth/oidc/login?return_to=%2Fattachments%2F11111111-1111-4111-8111-111111111111",
+    );
+    assignSpy.mockRestore();
   });
 });

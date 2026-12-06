@@ -88,6 +88,7 @@ Persistence restore matrix (SQLite, wallpapers, encryption key, Mermaid override
 
 | Doc | Audience | Source of truth | Status |
 |-----|----------|-----------------|--------|
+| [project-attachments.md](project-attachments.md) | Contributors / operators | Project attachment persistence, admission, accounting, `.sbz` 1.5 and recovery boundaries | current |
 | [diagrams/](diagrams/) | Contributors | `docs/diagrams/catalog.json` + Mermaid sources | current |
 | [i18n.md](i18n.md) | Contributors | `modules/i18n/*`, `AGENTS.md` (rules) | current |
 
