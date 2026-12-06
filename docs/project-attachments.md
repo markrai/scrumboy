@@ -174,7 +174,11 @@ inline within Scrumboy's origin.
 - Archived story dialogs may list, download and copy links only. Unsaved new-story dialogs may also
   insert an existing link into editable Notes, but cannot upload or manage files. Upload/rename/delete
   are immediate project operations and are not rolled back by story Cancel; inserted Markdown follows
-  the ordinary story dirty-state and Save/Cancel lifecycle.
+  the ordinary story dirty-state and Save/Cancel lifecycle. The rename dialog edits only the filename
+  stem and renders the existing final extension, with its original spelling and capitalization, as an
+  attached non-editable suffix. It reconstructs the complete filename for the unchanged PATCH contract;
+  extensionless names have no suffix, and the final-dot behavior matches the backend for multi-dot names.
+  Empty, unchanged, unsafe, or overlong reconstructed names cannot be submitted.
 - Upload is exposed through a native button that opens the hidden file picker, preserving standard
   keyboard focus and activation behavior. Attachment strings are localized in every shipped catalog;
   the list, actions, status updates and confirmation remain usable with RTL and responsive layouts.

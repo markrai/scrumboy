@@ -89,11 +89,49 @@ let mutationNeedsReconciliation = false;
 const MAX_METADATA_ENTRIES = 1000;
 const MAX_QUERY_ENTRIES = 24;
 const MAX_POST_DELETE_CONTINUATIONS = 2;
+const MAX_ATTACHMENT_FILENAME_BYTES = 255;
+const utf8Encoder = new TextEncoder();
 const metadataCache = new Map<string, Attachment>();
 const queryCache = new Map<string, AttachmentQueryEntry>();
 const imageExtensions = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'tif', 'tiff', 'avif', 'heic']);
 const documentExtensions = new Set(['txt', 'md', 'csv', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf']);
 const archiveExtensions = new Set(['zip', '7z', 'rar', 'tar', 'gz', 'bz2', 'xz']);
+
+function splitAttachmentFilename(filename: string): { stem: string; suffix: string } {
+  const extensionStart = filename.lastIndexOf('.');
+  if (extensionStart < 0) return { stem: filename, suffix: '' };
+  return { stem: filename.slice(0, extensionStart), suffix: filename.slice(extensionStart) };
+}
+
+function trimUnicodeSpace(value: string): string {
+  return value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+}
+
+function isUnsafeAttachmentFilename(value: string): boolean {
+  for (const character of value) {
+    const codePoint = character.codePointAt(0) ?? 0;
+    if (character === '/' || character === '\\' || codePoint === 0 || codePoint <= 0x1f ||
+        (codePoint >= 0x7f && codePoint <= 0x9f) || codePoint === 0x061c ||
+        codePoint === 0x200e || codePoint === 0x200f ||
+        (codePoint >= 0x202a && codePoint <= 0x202e) ||
+        (codePoint >= 0x2066 && codePoint <= 0x2069)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function attachmentRenameFilename(stem: string, suffix: string, currentFilename: string): string | null {
+  if (trimUnicodeSpace(stem.normalize('NFC')) === '') return null;
+  const filename = trimUnicodeSpace(`${stem}${suffix}`.normalize('NFC'));
+  if (filename === '' || filename === '.' || filename === '..' || filename === currentFilename ||
+      splitAttachmentFilename(filename).suffix !== suffix ||
+      utf8Encoder.encode(filename).byteLength > MAX_ATTACHMENT_FILENAME_BYTES ||
+      isUnsafeAttachmentFilename(filename)) {
+    return null;
+  }
+  return filename;
+}
 
 function el<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -828,11 +866,15 @@ async function handleAction(ctx: TodoAttachmentsContext, target: HTMLElement): P
       showToast(t('todo.attachments.insertFailed'));
     }
   } else if (action === 'rename' && !ctx.archived && ctx.mode === 'edit') {
-    const filename = await showPromptDialog({
+    const { stem, suffix } = splitAttachmentFilename(a.filename);
+    const nextStem = await showPromptDialog({
       title: t('todo.attachments.renameTitle'), label: t('todo.attachments.filename'),
-      initialValue: a.filename, confirmLabel: t('common.save'), maxLength: 255,
+      initialValue: stem, suffix, confirmLabel: t('common.save'), maxLength: MAX_ATTACHMENT_FILENAME_BYTES,
+      validate: (value) => attachmentRenameFilename(value, suffix, a.filename) !== null,
     });
-    if (filename == null || filename === a.filename || !isCurrent(ctx)) return;
+    if (nextStem == null || !isCurrent(ctx)) return;
+    const filename = attachmentRenameFilename(nextStem, suffix, a.filename);
+    if (filename == null) return;
     const operation = startMutation(ctx);
     if (operation == null) return;
     try {
