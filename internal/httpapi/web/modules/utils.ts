@@ -383,6 +383,8 @@ export interface PromptDialogOptions {
   confirmLabel?: string;
   placeholder?: string;
   maxLength?: number;
+  suffix?: string;
+  validate?: (value: string) => boolean;
 }
 
 export type ConfirmDialogTone = "default" | "success" | "danger";
@@ -499,6 +501,8 @@ export function showPromptDialog(options: PromptDialogOptions = {}): Promise<str
     confirmLabel = t("common.save"),
     placeholder = "",
     maxLength,
+    suffix = "",
+    validate,
   } = options;
 
   return new Promise((resolve, reject) => {
@@ -508,6 +512,24 @@ export function showPromptDialog(options: PromptDialogOptions = {}): Promise<str
       typeof maxLength === "number" && Number.isFinite(maxLength) && maxLength > 0
         ? ` data-code-point-max="${Math.trunc(maxLength)}"`
         : "";
+    const hasSuffix = suffix.length > 0;
+    const suffixDescription = hasSuffix ? ' aria-describedby="promptDialogSuffix"' : "";
+    const inputMarkup = `
+      <input
+        class="input${hasSuffix ? " prompt-dialog__affixed-input" : ""}"
+        type="text"
+        id="promptDialogInput"
+        value="${escapeHTML(initialValue)}"
+        placeholder="${escapeHTML(placeholder)}"${codePointMaxAttr}${suffixDescription}
+        autocomplete="off"
+        ${hasSuffix ? 'dir="auto"' : ""}
+      />`;
+    const promptInputMarkup = hasSuffix
+      ? `<div class="prompt-dialog__affixed-field" dir="ltr">
+          ${inputMarkup}
+          <span class="prompt-dialog__suffix" id="promptDialogSuffix" title="${escapeHTML(suffix)}">${escapeHTML(suffix)}</span>
+        </div>`
+      : inputMarkup;
 
     dialog.innerHTML = `
       <form method="dialog" class="dialog__form" data-dialog-content-root id="promptDialogForm">
@@ -518,14 +540,7 @@ export function showPromptDialog(options: PromptDialogOptions = {}): Promise<str
         <div class="dialog__content">
           <label class="field">
             <div class="field__label">${escapeHTML(label)}</div>
-            <input
-              class="input"
-              type="text"
-              id="promptDialogInput"
-              value="${escapeHTML(initialValue)}"
-              placeholder="${escapeHTML(placeholder)}"${codePointMaxAttr}
-              autocomplete="off"
-            />
+            ${promptInputMarkup}
           </label>
         </div>
         <div class="dialog__footer">
@@ -551,9 +566,17 @@ export function showPromptDialog(options: PromptDialogOptions = {}): Promise<str
 
     const input = dialog.querySelector("#promptDialogInput") as HTMLInputElement;
     const form = dialog.querySelector("#promptDialogForm") as HTMLFormElement;
+    const confirmBtn = dialog.querySelector("#promptDialogConfirm") as HTMLButtonElement;
     if (typeof maxLength === "number" && Number.isFinite(maxLength) && maxLength > 0) {
       bindCodePointLimit(input, Math.trunc(maxLength));
     }
+    const syncValidity = (): boolean => {
+      const valid = input.checkValidity() && (validate?.(input.value) ?? true);
+      confirmBtn.disabled = !valid;
+      return valid;
+    };
+    input.addEventListener("input", syncValidity);
+    syncValidity();
     const onCancelClose = (): void => {
       intent = null;
       dialog.close();
@@ -561,7 +584,7 @@ export function showPromptDialog(options: PromptDialogOptions = {}): Promise<str
 
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (!input.checkValidity()) {
+      if (!syncValidity()) {
         input.reportValidity();
         return;
       }
