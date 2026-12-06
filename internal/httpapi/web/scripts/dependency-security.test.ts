@@ -59,12 +59,16 @@ describe("security dependency resolutions", () => {
     const lock = await readJson(path.join(webDir, "package-lock.json"));
 
     expectLockedVersionsMatch(lock, "mermaid", manifest.dependencies.mermaid);
+    expectLockedVersionsMatch(lock, "dompurify", manifest.dependencies.dompurify);
     expectLockedVersionsMatch(lock, "katex", manifest.overrides.katex);
     expectLockedVersionsMatch(lock, "source-map-js", manifest.overrides["source-map-js"]);
     expectLockedVersionsMatch(lock, "undici", manifest.overrides.undici);
+    expectLockedVersionsMatch(lock, "ws", manifest.overrides.ws);
     expect(await installedVersion(webDir, "mermaid")).toBe(manifest.dependencies.mermaid);
+    expect(await installedVersion(webDir, "dompurify")).toBe(manifest.dependencies.dompurify);
     expect(await installedVersion(webDir, "source-map-js")).toBe(manifest.overrides["source-map-js"]);
     expect(await installedVersion(webDir, "undici")).toBe(manifest.overrides.undici);
+    expect(await installedVersion(webDir, "ws")).toBe(manifest.overrides.ws);
     expect(await installedVersion(webDir, "happy-dom")).toMatch(/^21\./);
     expect(compareVersions(await installedVersion(webDir, "happy-dom"), "21.0.4")).toBeGreaterThanOrEqual(0);
 
@@ -83,8 +87,16 @@ describe("security dependency resolutions", () => {
       expect(inRange(version, "17.0.0", "21.0.4")).toBe(false);
       expect(compareVersions(version, "21.0.4")).toBeGreaterThanOrEqual(0);
     }
+    for (const version of lockedVersions(lock, "dompurify")) {
+      expect(inRange(version, "0.0.0", "3.5.0")).toBe(false);
+    }
+    for (const version of lockedVersions(lock, "ws")) {
+      expect(inRange(version, "8.0.0", "8.23.0")).toBe(false);
+    }
     expect(manifest.devDependencies["happy-dom"]).toMatch(/^\^21\./);
     expect(compareVersions(manifest.overrides.undici, "7.30.1")).toBeGreaterThanOrEqual(0);
+    expect(compareVersions(manifest.overrides.ws, "8.23.1")).toBeGreaterThanOrEqual(0);
+    expect(compareVersions(manifest.dependencies.dompurify, "3.5.1")).toBeGreaterThanOrEqual(0);
   });
 
   it("records the declared and installed dependencies incorporated into the generated Mermaid bundle", async () => {
@@ -120,5 +132,18 @@ describe("security dependency resolutions", () => {
       expect(await installedVersion(mobileDir, packageName)).toBe(declaredVersion);
       expect(isVulnerableCapacitor8(declaredVersion)).toBe(false);
     }
+
+    expectLockedVersionsMatch(lock, "tar", manifest.overrides.tar);
+    expectLockedVersionsMatch(lock, "cross-spawn", manifest.overrides["cross-spawn"]);
+    expectLockedVersionsMatch(lock, "glob", manifest.overrides.glob);
+    expectLockedVersionsMatch(lock, "minimatch", manifest.overrides.minimatch);
+    expect(await installedVersion(mobileDir, "tar")).toBe(manifest.overrides.tar);
+    expect(await installedVersion(mobileDir, "cross-spawn")).toBe(manifest.overrides["cross-spawn"]);
+    expect(await installedVersion(mobileDir, "glob")).toBe(manifest.overrides.glob);
+    expect(await installedVersion(mobileDir, "minimatch")).toBe(manifest.overrides.minimatch);
+    expect(compareVersions(manifest.overrides.tar, "8.1.3")).toBeGreaterThanOrEqual(0);
+    expect(compareVersions(manifest.overrides["cross-spawn"], "7.1.2")).toBeGreaterThanOrEqual(0);
+    expect(compareVersions(manifest.overrides.glob, "14.0.7")).toBeGreaterThanOrEqual(0);
+    expect(compareVersions(manifest.overrides.minimatch, "11.0.10")).toBeGreaterThanOrEqual(0);
   });
 });

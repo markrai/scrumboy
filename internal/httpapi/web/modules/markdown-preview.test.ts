@@ -171,6 +171,23 @@ describe("markdown preview rendering", () => {
     expect(anchorCount).toBe(0);
   });
 
+  it("does not reassemble nested-form template expressions after innerHTML reparse", async () => {
+    const { renderMarkdownToSafeHtml } = await import("./markdown-preview.js");
+    const payload = "<form><div>{</form><form>{constructor.constructor('alert(1)')()}</form>}";
+    const html = renderMarkdownToSafeHtml(payload);
+
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("{{");
+    expect(html).not.toContain("}}");
+
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const text = template.content.textContent || "";
+    expect(text).not.toMatch(/\{\{[\s\S]*constructor/);
+    expect(template.content.querySelector("form")).toBeNull();
+    expect(template.content.querySelector("script")).toBeNull();
+  });
+
   it("renders mermaid fences as ordinary code when mermaid support is off", async () => {
     const { renderMarkdownPreviewInto } = await import("./markdown-preview.js");
     const container = document.createElement("div");

@@ -8,6 +8,10 @@
 
 - **Outlook and Microsoft 365 calendar time zones (PR #393)** - Agenda feeds now resolve Windows `TZID` names through Unicode CLDR territory `001` defaults while retaining IANA, UTC, floating-time and all-day behavior. Malformed or multiple `TZID` values are rejected consistently instead of falling back to the board timezone.
 
+### Security
+
+- **Dependency advisory remediation (PR #393)** - Upgrade production `dompurify` to `3.5.1` (GHSA-hrxw-jjj6-2g2j, GHSA-qm7q-q8h9-jg8q) and regenerate vendored `/vendor/purify.min.js`. Pin patched transitives with npm overrides: web `ws@8.23.1` (GHSA-37g9-w4hg-h9qr via happy-dom); Capacitor CLI `tar@8.1.3`, `cross-spawn@7.1.2`, `glob@14.0.7`, and `minimatch@11.0.10` because `@capacitor/cli` still declares `tar@^7.5.3`. No scanner exclusions were added.
+
 ## [3.46.0] - 2026-12-04
 
 ### Added
