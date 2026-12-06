@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   projectId: 1,
   userId: 7,
   confirm: vi.fn(async () => true),
-  prompt: vi.fn(async () => null as string | null),
+  prompt: vi.fn(async (_options?: unknown) => null as string | null),
 }));
 
 vi.mock('../api.js', () => ({ apiFetch: mocks.apiFetch, apiFetchForm: mocks.apiFetchForm }));
@@ -292,6 +292,116 @@ describe('todo project attachments', () => {
     await vi.waitFor(() => expect(document.querySelector('[data-action="rename"]')).not.toBeNull());
   });
 
+  it.each([
+    ['ordinary extension', 'report.pdf', 'report.final', 'report.final.pdf', 'report', '.pdf'],
+    ['uppercase extension', 'PHOTO.JPG', 'Portrait', 'Portrait.JPG', 'PHOTO', '.JPG'],
+    ['multiple dots', 'archive.tar.gz', 'backup.2026', 'backup.2026.gz', 'archive.tar', '.gz'],
+    ['extensionless filename', 'Dockerfile', 'Containerfile', 'Containerfile', 'Dockerfile', ''],
+    ['Unicode filename', 'Résumé.TXT', 'Cafe\u0301', 'Café.TXT', 'Résumé', '.TXT'],
+  ])('renames the editable stem for an %s and preserves the exact suffix', async (_case, original, nextStem, expected, initialStem, suffix) => {
+    mocks.apiFetch
+      .mockResolvedValueOnce(page(original))
+      .mockResolvedValueOnce({ ...page(expected).items[0], filename: expected });
+    mocks.prompt.mockResolvedValue(nextStem);
+    const mod = await setup();
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
+    mod.setTodoAttachmentsActive(true);
+    await vi.waitFor(() => expect(document.body.textContent).toContain(original));
+    (document.querySelector('.todo-attachment__select') as HTMLButtonElement).click();
+    (document.querySelector('[data-action="rename"]') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(2));
+    expect(mocks.prompt).toHaveBeenCalledWith(expect.objectContaining({
+      initialValue: initialStem,
+      suffix,
+      maxLength: 255,
+      validate: expect.any(Function),
+    }));
+    expect(mocks.apiFetch.mock.calls[1][0]).toBe('/api/attachments/11111111-1111-4111-8111-111111111111');
+    expect(mocks.apiFetch.mock.calls[1][1]).toEqual(expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify({ filename: expected }),
+    }));
+  });
+
+  it('rejects stems that would add an extension to an extensionless attachment', async () => {
+    mocks.apiFetch.mockResolvedValueOnce(page('Dockerfile'));
+    mocks.prompt.mockResolvedValue('Containerfile.txt');
+    const mod = await setup();
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
+    mod.setTodoAttachmentsActive(true);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Dockerfile'));
+    (document.querySelector('.todo-attachment__select') as HTMLButtonElement).click();
+    (document.querySelector('[data-action="rename"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(mocks.prompt).toHaveBeenCalledTimes(1));
+
+    const options = mocks.prompt.mock.calls[0][0] as { validate(value: string): boolean };
+    expect(options.validate('Containerfile')).toBe(true);
+    expect(options.validate('Containerfile.txt')).toBe(false);
+    expect(options.validate('Containerfile.')).toBe(false);
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects empty, unchanged, unsafe, and overlong stems before sending a rename', async () => {
+    mocks.apiFetch.mockResolvedValueOnce(page('Original.txt'));
+    mocks.prompt.mockResolvedValue('');
+    const mod = await setup();
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
+    mod.setTodoAttachmentsActive(true);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Original.txt'));
+    (document.querySelector('.todo-attachment__select') as HTMLButtonElement).click();
+    (document.querySelector('[data-action="rename"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(mocks.prompt).toHaveBeenCalledTimes(1));
+
+    const options = mocks.prompt.mock.calls[0][0] as { validate(value: string): boolean };
+    expect(options.validate('')).toBe(false);
+    expect(options.validate(' \u0085 ')).toBe(false);
+    expect(options.validate('Original')).toBe(false);
+    expect(options.validate('../unsafe')).toBe(false);
+    expect(options.validate('a'.repeat(251))).toBe(true);
+    expect(options.validate('a'.repeat(252))).toBe(false);
+    expect(options.validate('é'.repeat(125))).toBe(true);
+    expect(options.validate('é'.repeat(126))).toBe(false);
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a stem rename without sending a PATCH request', async () => {
+    mocks.apiFetch.mockResolvedValueOnce(page('Original.txt'));
+    mocks.prompt.mockResolvedValue(null);
+    const mod = await setup();
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
+    mod.setTodoAttachmentsActive(true);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Original.txt'));
+    (document.querySelector('.todo-attachment__select') as HTMLButtonElement).click();
+    (document.querySelector('[data-action="rename"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(mocks.prompt).toHaveBeenCalledTimes(1));
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain('Original.txt');
+  });
+
+  it('preserves the original attachment when the backend rejects a duplicate reconstructed filename', async () => {
+    mocks.apiFetch
+      .mockResolvedValueOnce(page('Original.txt'))
+      .mockRejectedValueOnce(new Error('duplicate filename'));
+    mocks.prompt.mockResolvedValue('Duplicate');
+    const mod = await setup();
+    mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
+      mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
+    mod.setTodoAttachmentsActive(true);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Original.txt'));
+    (document.querySelector('.todo-attachment__select') as HTMLButtonElement).click();
+    (document.querySelector('[data-action="rename"]') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(mocks.apiFetch.mock.calls[1][1].body)).toEqual({ filename: 'Duplicate.txt' });
+    await vi.waitFor(() => expect((document.getElementById('todoAttachmentsSearch') as HTMLInputElement).disabled).toBe(false));
+    expect(document.body.textContent).toContain('Original.txt');
+  });
+
   it('reconciles a failed mutation that interrupts a provisional search', async () => {
     const pendingSearch = deferred<ReturnType<typeof page>>();
     const renamePrompt = deferred<string | null>();
@@ -313,7 +423,7 @@ describe('todo project attachments', () => {
     searchInput.value = 'original';
     searchInput.dispatchEvent(new Event('input'));
     await vi.waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(2));
-    renamePrompt.resolve('Renamed.txt');
+    renamePrompt.resolve('Renamed');
 
     await vi.waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(4));
     expect(new URL(mocks.apiFetch.mock.calls[3][0], 'https://app.test').searchParams.get('search')).toBe('original');
@@ -330,7 +440,7 @@ describe('todo project attachments', () => {
       .mockResolvedValueOnce(page('Result.txt'))
       .mockResolvedValueOnce(page('Renamed.txt').items[0])
       .mockResolvedValueOnce({ ...page(), items: [] });
-    mocks.prompt.mockResolvedValue('Renamed.txt');
+    mocks.prompt.mockResolvedValue('Renamed');
     const mod = await setup();
     mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
       mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
@@ -689,7 +799,7 @@ describe('todo project attachments', () => {
       .mockResolvedValueOnce(page('Original.txt', 'next'))
       .mockResolvedValueOnce(renamed)
       .mockResolvedValueOnce(page('Second-page.txt'));
-    mocks.prompt.mockResolvedValue('Renamed.txt');
+    mocks.prompt.mockResolvedValue('Renamed');
     const mod = await setup();
     mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
       mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
@@ -775,7 +885,7 @@ describe('todo project attachments', () => {
       .mockResolvedValueOnce(page('Original.txt', 'next'))
       .mockRejectedValueOnce(new Error('rename failed'))
       .mockResolvedValueOnce(page('Second-page.txt'));
-    mocks.prompt.mockResolvedValue('Renamed.txt');
+    mocks.prompt.mockResolvedValue('Renamed');
     const mod = await setup();
     mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
       mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
@@ -863,7 +973,7 @@ describe('todo project attachments', () => {
       .mockResolvedValueOnce(page('Original.txt', 'next'))
       .mockReturnValueOnce(stalePage.promise)
       .mockResolvedValueOnce(renamed);
-    mocks.prompt.mockResolvedValue('Renamed.txt');
+    mocks.prompt.mockResolvedValue('Renamed');
     const mod = await setup();
     mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
       mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });
@@ -883,7 +993,7 @@ describe('todo project attachments', () => {
     mocks.apiFetch
       .mockResolvedValueOnce(page('Original.txt'))
       .mockResolvedValueOnce(page('Renamed.txt').items[0]);
-    mocks.prompt.mockResolvedValue('Renamed.txt');
+    mocks.prompt.mockResolvedValue('Renamed');
     const mod = await setup();
     mod.configureTodoAttachments({ generation: 1, slug: 'alpha', projectId: 1, userId: 7,
       mode: 'edit', todoLocalId: 3, archived: false, canEditNotes: true, role: 'maintainer', insertNotes: () => true });

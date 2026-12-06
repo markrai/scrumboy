@@ -333,19 +333,31 @@ test("opaque files persist after a restricted restart and remain manageable", as
   await stopInstance(policyInstance);
   policyInstance = await startInstance({}, policyInstance.dataDir, policyInstance.port);
   await signInPage(page, policyClient);
+  const photo = policyAttachments.get("photo.jpg")!;
+  const equivalentExtensionRename = await policyClient.json<Attachment>("PATCH", `/api/attachments/${photo.id}`, { filename: "photo.JPEG" });
+  expect(equivalentExtensionRename).toMatchObject({ filename: "photo.JPEG", fileExtension: "jpg" });
   await openAttachments(page, policyInstance, policyProject.slug, policyTodo.title);
   await expect(page.locator("#todoAttachmentUpload")).toHaveAttribute("accept", ".png,.jpg,.jpeg,.gif,.txt,.md,.csv,.docx,.xlsx,.pptx,.pdf,.zip");
   await expect(page.locator("#todoAttachmentsFormats")).toHaveCount(0);
   for (const fixture of opaqueFiles) {
-    await expect(attachmentRow(page, fixture.name)).toBeVisible();
+    await expect(attachmentRow(page, fixture.name === "photo.jpg" ? "photo.JPEG" : fixture.name)).toBeVisible();
   }
-  const photo = policyAttachments.get("photo.jpg")!;
   const photoRow = page.locator(`[data-attachment-id="${photo.id}"]`);
   await photoRow.locator(".todo-attachment__select").click();
   await photoRow.locator('[data-action="rename"]').click();
-  await page.locator("#promptDialogInput").fill("photo.JPEG");
+  const renameInput = page.locator("#promptDialogInput");
+  const renameConfirm = page.locator("#promptDialogConfirm");
+  await expect(renameInput).toHaveValue("photo");
+  await expect(page.locator("#promptDialogSuffix")).toHaveText(".JPEG");
+  await expect(renameConfirm).toBeDisabled();
+  await expect.poll(() => renameInput.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 5]);
+  await renameInput.fill("renamed-photo");
+  await expect(renameConfirm).toBeEnabled();
+  const renameRequestPromise = page.waitForRequest((request) => request.method() === "PATCH" && request.url().endsWith(`/api/attachments/${photo.id}`));
   await page.locator("#promptDialogConfirm").click();
-  await expect(page.locator(`[data-attachment-id="${photo.id}"] .todo-attachment__name`)).toHaveText("photo.JPEG");
+  const renameRequest = await renameRequestPromise;
+  expect(renameRequest.postDataJSON()).toEqual({ filename: "renamed-photo.JPEG" });
+  await expect(page.locator(`[data-attachment-id="${photo.id}"] .todo-attachment__name`)).toHaveText("renamed-photo.JPEG");
   const deleted = policyAttachments.get("delete.opaque")!;
   const deletedRow = page.locator(`[data-attachment-id="${deleted.id}"]`);
   await deletedRow.locator(".todo-attachment__select").click();
@@ -354,7 +366,7 @@ test("opaque files persist after a restricted restart and remain manageable", as
   await expect(page.locator(`[data-attachment-id="${deleted.id}"]`)).toHaveCount(0);
   const pageData = await listAttachments(policyInstance, policyClient, policyProject.slug);
   expect(pageData.admissionPolicy).toBe("restricted");
-  expect(pageData.items.find((item) => item.id === photo.id)).toMatchObject({ filename: "photo.JPEG", fileExtension: "jpg" });
+  expect(pageData.items.find((item) => item.id === photo.id)).toMatchObject({ filename: "renamed-photo.JPEG", fileExtension: "jpg" });
   expect(pageData.items.find((item) => item.id === deleted.id)).toBeUndefined();
   policyAttachments = new Map(pageData.items.map((item) => [item.filename, item]));
 });
@@ -487,7 +499,7 @@ test("logged-out attachment continuation authenticates by password and downloads
 });
 
 function fixtureBytes(filename: string): Buffer {
-  if (filename === "photo.JPEG") return opaqueFiles.find((fixture) => fixture.name === "photo.jpg")!.buffer;
+  if (filename === "renamed-photo.JPEG") return opaqueFiles.find((fixture) => fixture.name === "photo.jpg")!.buffer;
   const fixture = opaqueFiles.find((candidate) => candidate.name === filename);
   if (!fixture) throw new Error(`no fixture bytes for ${filename}`);
   return fixture.buffer;
