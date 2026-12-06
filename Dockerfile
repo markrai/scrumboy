@@ -28,4 +28,5 @@ VOLUME ["/data"]
 EXPOSE 8080
 
 COPY --from=build /out/scrumboy /scrumboy
+COPY THIRD_PARTY_NOTICES.md /THIRD_PARTY_NOTICES.md
 ENTRYPOINT ["/scrumboy"]

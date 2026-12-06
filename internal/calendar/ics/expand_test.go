@@ -768,3 +768,59 @@ END:VCALENDAR
 		}
 	}
 }
+
+func TestExpandOutlookWindowsTZID(t *testing.T) {
+	loc, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Outlook and Exchange name zones the Windows way in published feeds.
+	body := []byte(`BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTIMEZONE
+TZID:Pacific Standard Time
+BEGIN:STANDARD
+DTSTART:16010101T020000
+TZOFFSETFROM:-0700
+TZOFFSETTO:-0800
+RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=1SU;BYMONTH=11
+END:STANDARD
+BEGIN:DAYLIGHT
+DTSTART:16010101T020000
+TZOFFSETFROM:-0800
+TZOFFSETTO:-0700
+RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=2SU;BYMONTH=3
+END:DAYLIGHT
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:outlook-standup
+DTSTART;TZID=Pacific Standard Time:20261207T090000
+DTEND;TZID=Pacific Standard Time:20261207T093000
+RRULE:FREQ=WEEKLY;BYDAY=MO
+SUMMARY:Standup
+END:VEVENT
+END:VCALENDAR
+`)
+	day := time.Date(2026, 12, 14, 0, 0, 0, 0, loc)
+	events, err := Expand(body, loc, day, day.AddDate(0, 0, 1))
+	if err != nil {
+		t.Fatalf("Expand: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want 1", len(events))
+	}
+	if want := time.Date(2026, 12, 14, 17, 0, 0, 0, time.UTC); !events[0].StartsAt.Equal(want) {
+		t.Fatalf("start=%v, want %v", events[0].StartsAt, want)
+	}
+}
+
+func TestWindowsZonesLoad(t *testing.T) {
+	if got, want := len(windowsZones), 142; got != want {
+		t.Fatalf("Windows zone mappings=%d, want %d for pinned CLDR revision", got, want)
+	}
+	for windows, iana := range windowsZones {
+		if _, err := time.LoadLocation(iana); err != nil {
+			t.Errorf("%q -> %q: %v", windows, iana, err)
+		}
+	}
+}

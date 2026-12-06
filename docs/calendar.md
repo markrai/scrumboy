@@ -22,6 +22,8 @@ All members of the project see the same events, timezone, lane name, and lane co
 
 **Daylight saving time:** Choose a named regional IANA timezone, such as `America/New_York` or `Europe/Berlin`. Scrumboy automatically uses the correct standard or summer-time offset for each event date; there is no manual DST switch. `UTC` and fixed-offset zones do not automatically adjust. The board timezone is shared by everyone, so choosing your device's timezone changes the board setting for all members. Explicit `TZID` values supplied by an ICS feed are respected; floating calendar times use the board timezone.
 
+Outlook and Microsoft 365 feeds may use Windows time zone names such as `Pacific Standard Time` instead of IANA names. Scrumboy supports these identifiers through the Unicode CLDR Windows-to-IANA mapping. It uses CLDR's territory `001` (global default) entry because an ICS `TZID` does not provide the user's territory. A territory-specific CLDR entry can differ from that global default, so feeds that need a particular regional rule should use an explicit IANA identifier. Unknown or malformed identifiers are rejected; Scrumboy does not interpret arbitrary `VTIMEZONE` definitions.
+
 Up to **8** feeds per board. Disable a feed without deleting it; use **Refresh** to fetch immediately; **Remove** deletes it.
 
 The URL is stored encrypted and is never shown again. Settings only keeps a hostname preview such as `https://calendar.google.com/…`.
@@ -96,5 +98,17 @@ A full disaster-recovery restore is the instance `DATA_DIR` (SQLite) **together 
 - 32 MiB feed body
 - 5,000 expanded event instances in the fetch window
 - HTTPS only
+
+## Maintaining the Windows time zone mapping
+
+The embedded mapping is generated from Unicode CLDR 49's `common/supplemental/windowsZones.xml` at revision `96e54b273d2da4ec6fbad350ba19ff23fa24a588`. Its Unicode License v3 notice is included in [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
+
+To verify or update it, download `windowsZones.xml` from the intended CLDR revision, review the upstream license and release notes, update the pinned release and revision in `scripts/generate-windows-zones/main.go`, and run:
+
+```sh
+go run ./scripts/generate-windows-zones -input /path/to/windowsZones.xml
+```
+
+The generator extracts only territory `001` rows and writes `internal/calendar/ics/windows_zones.go`. Review the generated diff, confirm every IANA target loads with the application's embedded time zone data, and rerun the calendar and full Go test suites. Runtime calendar processing remains entirely local and never contacts CLDR or another time zone service.
 
 Scrumboy is not affiliated with, endorsed by, or sponsored by Google LLC, Apple Inc., or Microsoft. Google Calendar, Apple Calendar / iCloud, Outlook, and their logos and marks are trademarks of their respective owners. Host badges in the Agenda lane identify the calendar provider only.

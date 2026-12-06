@@ -330,13 +330,26 @@ jobs:
           cp "$BIN_PATH" "${stage_dir}/scrumboy"
           chmod 0755 "${stage_dir}/scrumboy"
 
+          if [ "${{ inputs.repair_v3_34_0 }}" != "true" ] && [ ! -f THIRD_PARTY_NOTICES.md ]; then
+            echo "THIRD_PARTY_NOTICES.md is required for current releases." >&2
+            exit 1
+          fi
+
+          archive_entries=(scrumboy)
+          if [ -f THIRD_PARTY_NOTICES.md ]; then
+            cp THIRD_PARTY_NOTICES.md "${stage_dir}/THIRD_PARTY_NOTICES.md"
+            chmod 0644 "${stage_dir}/THIRD_PARTY_NOTICES.md"
+            archive_entries+=(THIRD_PARTY_NOTICES.md)
+          fi
+
           COPYFILE_DISABLE=1
           export COPYFILE_DISABLE
-          tar -czf "$ARCHIVE_PATH" -C "$stage_dir" scrumboy
+          tar -czf "$ARCHIVE_PATH" -C "$stage_dir" "${archive_entries[@]}"
 
           listing=$(tar -tzf "$ARCHIVE_PATH")
-          if [ "$listing" != "scrumboy" ]; then
-            echo "Expected archive to contain only 'scrumboy', got:" >&2
+          expected_listing=$(printf '%s\n' "${archive_entries[@]}")
+          if [ "$listing" != "$expected_listing" ]; then
+            echo "Unexpected archive contents; got:" >&2
             echo "$listing" >&2
             exit 1
           fi
@@ -344,6 +357,10 @@ jobs:
           tar -xzf "$ARCHIVE_PATH" -C "$extract_dir"
           if [ ! -x "${extract_dir}/scrumboy" ]; then
             echo "Extracted archive did not retain the executable bit on 'scrumboy'." >&2
+            exit 1
+          fi
+          if [ -f THIRD_PARTY_NOTICES.md ] && ! cmp -s THIRD_PARTY_NOTICES.md "${extract_dir}/THIRD_PARTY_NOTICES.md"; then
+            echo "Extracted third-party notice does not match the source notice." >&2
             exit 1
           fi
 
