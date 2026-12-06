@@ -815,6 +815,9 @@ END:VCALENDAR
 }
 
 func TestWindowsZonesLoad(t *testing.T) {
+	if got, want := len(windowsZones), 142; got != want {
+		t.Fatalf("Windows zone mappings=%d, want %d for pinned CLDR revision", got, want)
+	}
 	for windows, iana := range windowsZones {
 		if _, err := time.LoadLocation(iana); err != nil {
 			t.Errorf("%q -> %q: %v", windows, iana, err)

@@ -155,14 +155,23 @@ func validateEventTimezones(event *ical.VEvent) error {
 }
 
 func validateTZID(params map[string][]string) error {
+	_, _, err := locationFromTZID(params)
+	return err
+}
+
+func locationFromTZID(params map[string][]string) (*time.Location, bool, error) {
 	tzids := params["TZID"]
 	if len(tzids) == 0 {
-		return nil
+		return nil, false, nil
 	}
-	if _, err := loadTZID(tzids[0]); err != nil {
-		return ErrUnknownTimezone
+	if len(tzids) != 1 || strings.TrimSpace(tzids[0]) == "" {
+		return nil, true, ErrUnknownTimezone
 	}
-	return nil
+	loc, err := loadTZID(tzids[0])
+	if err != nil {
+		return nil, true, ErrUnknownTimezone
+	}
+	return loc, true, nil
 }
 
 // loadTZID loads an IANA zone, or the IANA zone for a Windows zone name such
@@ -491,17 +500,14 @@ func isDateValue(prop *ical.IANAProperty) bool {
 }
 
 func parseEventTime(prop *ical.IANAProperty, boardLoc *time.Location, allDay bool) (time.Time, bool, error) {
-	if err := validateTZID(prop.ICalParameters); err != nil {
+	tzidLoc, hasTZID, err := locationFromTZID(prop.ICalParameters)
+	if err != nil {
 		return time.Time{}, false, err
 	}
 	value := strings.TrimSpace(prop.Value)
 	loc := boardLoc
-	if tzids := prop.ICalParameters["TZID"]; len(tzids) == 1 {
-		loaded, err := loadTZID(tzids[0])
-		if err != nil {
-			return time.Time{}, false, ErrUnknownTimezone
-		}
-		loc = loaded
+	if hasTZID {
+		loc = tzidLoc
 	}
 	if strings.HasSuffix(value, "Z") {
 		loc = time.UTC
