@@ -27,11 +27,36 @@ WHERE id = ?`, createdAt.UnixMilli(), updatedAt.UnixMilli(), todoID); err != nil
 	}
 }
 
+func setTodoDoneAt(t *testing.T, st *Store, todoID int64, doneAt time.Time) {
+	t.Helper()
+	if _, err := st.db.Exec(`UPDATE todos SET done_at = ? WHERE id = ?`, doneAt.UnixMilli(), todoID); err != nil {
+		t.Fatalf("set todo done_at: %v", err)
+	}
+}
+
+func assertWeeklyThroughputBuckets(t *testing.T, summary DashboardSummary, currentStories int, currentPoints int64, priorStories int, priorPoints int64) {
+	t.Helper()
+	if len(summary.WeeklyThroughput) != 5 {
+		t.Fatalf("expected 5 weekly throughput buckets, got %d", len(summary.WeeklyThroughput))
+	}
+	current := summary.WeeklyThroughput[len(summary.WeeklyThroughput)-1]
+	prior := summary.WeeklyThroughput[len(summary.WeeklyThroughput)-2]
+	if current.Stories != currentStories || current.Points != currentPoints {
+		t.Fatalf("current throughput bucket: got stories=%d points=%d, want stories=%d points=%d (%+v)",
+			current.Stories, current.Points, currentStories, currentPoints, current)
+	}
+	if prior.Stories != priorStories || prior.Points != priorPoints {
+		t.Fatalf("prior throughput bucket: got stories=%d points=%d, want stories=%d points=%d (%+v)",
+			prior.Stories, prior.Points, priorStories, priorPoints, prior)
+	}
+}
+
 func TestDashboardSummary_CustomDoneKey(t *testing.T) {
 	st, cleanup := newTestStore(t)
 	defer cleanup()
 
 	ctx, user := dashboardTestContext(t, st)
+	now := time.Date(2026, time.March, 11, 12, 0, 0, 0, time.UTC) // Wednesday, mid-week
 
 	customProject, err := st.CreateProjectWithWorkflow(ctx, "Custom Done", []WorkflowColumn{
 		{Key: "backlog_custom", Name: "Backlog", Color: "#9CA3AF", Position: 0},
@@ -57,10 +82,11 @@ func TestDashboardSummary_CustomDoneKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTodo custom: %v", err)
 	}
-	setTodoTimes(t, st, customTodo.ID, time.Now().UTC().Add(-48*time.Hour), time.Now().UTC().Add(-48*time.Hour))
+	setTodoTimes(t, st, customTodo.ID, now.Add(-48*time.Hour), now.Add(-48*time.Hour))
 	if _, err := st.MoveTodo(ctx, customTodo.ID, "shipped_custom", nil, nil, ModeFull); err != nil {
 		t.Fatalf("MoveTodo custom done: %v", err)
 	}
+	setTodoDoneAt(t, st, customTodo.ID, now)
 
 	pointsDefault := int64(5)
 	defaultTodo, err := st.CreateTodo(ctx, defaultProject.ID, CreateTodoInput{
@@ -72,12 +98,13 @@ func TestDashboardSummary_CustomDoneKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTodo default: %v", err)
 	}
-	setTodoTimes(t, st, defaultTodo.ID, time.Now().UTC().Add(-96*time.Hour), time.Now().UTC().Add(-96*time.Hour))
+	setTodoTimes(t, st, defaultTodo.ID, now.Add(-96*time.Hour), now.Add(-96*time.Hour))
 	if _, err := st.MoveTodo(ctx, defaultTodo.ID, DefaultColumnDone, nil, nil, ModeFull); err != nil {
 		t.Fatalf("MoveTodo default done: %v", err)
 	}
+	setTodoDoneAt(t, st, defaultTodo.ID, now)
 
-	summary, err := st.GetDashboardSummary(ctx, user.ID, "UTC")
+	summary, err := st.getDashboardSummaryAt(ctx, user.ID, "UTC", now)
 	if err != nil {
 		t.Fatalf("GetDashboardSummary: %v", err)
 	}
@@ -88,13 +115,7 @@ func TestDashboardSummary_CustomDoneKey(t *testing.T) {
 	if summary.PointsCompletedThisWeek != 8 {
 		t.Fatalf("expected 8 points completed this week, got %d", summary.PointsCompletedThisWeek)
 	}
-	if len(summary.WeeklyThroughput) != 5 {
-		t.Fatalf("expected 5 weekly throughput buckets, got %d", len(summary.WeeklyThroughput))
-	}
-	lastWeek := summary.WeeklyThroughput[len(summary.WeeklyThroughput)-1]
-	if lastWeek.Stories != 2 || lastWeek.Points != 8 {
-		t.Fatalf("expected current throughput bucket stories=2 points=8, got %+v", lastWeek)
-	}
+	assertWeeklyThroughputBuckets(t, summary, 2, 8, 0, 0)
 	if summary.AvgLeadTimeDays == nil {
 		t.Fatal("expected avg lead time for completed work")
 	}
@@ -107,6 +128,7 @@ func TestDashboardArchivalSeparatesCurrentWorkFromHistory(t *testing.T) {
 	st, cleanup := newTestStore(t)
 	defer cleanup()
 	ctx, user := dashboardTestContext(t, st)
+	now := time.Date(2026, time.March, 11, 12, 0, 0, 0, time.UTC) // Wednesday, mid-week
 	project, err := st.CreateProject(ctx, "Archived dashboard semantics")
 	if err != nil {
 		t.Fatal(err)
@@ -124,16 +146,14 @@ func TestDashboardArchivalSeparatesCurrentWorkFromHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created := time.Now().UTC().Add(-48 * time.Hour)
+	created := now.Add(-48 * time.Hour)
 	setTodoTimes(t, st, archivedDone.ID, created, created)
-	if _, err := st.db.ExecContext(ctx, `UPDATE todos SET done_at = ? WHERE id = ?`, time.Now().UTC().Add(-time.Hour).UnixMilli(), archivedDone.ID); err != nil {
-		t.Fatal(err)
-	}
+	setTodoDoneAt(t, st, archivedDone.ID, now.Add(-time.Hour))
 	if _, err := st.ArchiveTodosByLocalID(ctx, project.ID, []int64{archivedWIP.LocalID, archivedDone.LocalID}, ModeFull); err != nil {
 		t.Fatal(err)
 	}
 
-	summary, err := st.GetDashboardSummary(ctx, user.ID, "UTC")
+	summary, err := st.getDashboardSummaryAt(ctx, user.ID, "UTC", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,12 +163,130 @@ func TestDashboardArchivalSeparatesCurrentWorkFromHistory(t *testing.T) {
 	if summary.StoriesCompletedThisWeek != 1 || summary.PointsCompletedThisWeek != points || summary.AvgLeadTimeDays == nil {
 		t.Fatalf("historical dashboard summary=%+v", summary)
 	}
+	assertWeeklyThroughputBuckets(t, summary, 1, points, 0, 0)
 	items, _, err := st.ListDashboardTodos(ctx, user.ID, 20, nil, "activity")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(items) != 1 || items[0].LocalID != active.LocalID {
 		t.Fatalf("dashboard items=%+v want active todo only", items)
+	}
+}
+
+func TestDashboardSummary_CalendarWeekRollover(t *testing.T) {
+	mondayMidnight := time.Date(2026, time.March, 9, 0, 0, 0, 0, time.UTC)
+	mondayFirstHour := time.Date(2026, time.March, 9, 0, 30, 0, 0, time.UTC)
+	sundayAlmost := time.Date(2026, time.March, 8, 23, 59, 0, 0, time.UTC)
+	points := int64(5)
+
+	tests := []struct {
+		name               string
+		now                time.Time
+		doneAt             time.Time
+		wantThisWeek       int
+		wantThisWeekPoints int64
+		wantCurrentStories int
+		wantCurrentPoints  int64
+		wantPriorStories   int
+		wantPriorPoints    int64
+	}{
+		{
+			name:               "exactly midnight UTC is current week",
+			now:                mondayMidnight,
+			doneAt:             mondayMidnight,
+			wantThisWeek:       1,
+			wantThisWeekPoints: points,
+			wantCurrentStories: 1,
+			wantCurrentPoints:  points,
+		},
+		{
+			name:               "midnight minus 1ms is prior week",
+			now:                mondayMidnight,
+			doneAt:             mondayMidnight.Add(-time.Millisecond),
+			wantThisWeek:       0,
+			wantThisWeekPoints: 0,
+			wantCurrentStories: 0,
+			wantCurrentPoints:  0,
+			wantPriorStories:   1,
+			wantPriorPoints:    points,
+		},
+		{
+			// Original CI failure: done_at = now-1h during the first hour of Monday UTC
+			// belongs to the preceding calendar week, not the current week.
+			name:               "first hour of Monday with done_at one hour earlier is prior week",
+			now:                mondayFirstHour,
+			doneAt:             mondayFirstHour.Add(-time.Hour),
+			wantThisWeek:       0,
+			wantThisWeekPoints: 0,
+			wantCurrentStories: 0,
+			wantCurrentPoints:  0,
+			wantPriorStories:   1,
+			wantPriorPoints:    points,
+		},
+		{
+			name:               "Sunday remains current week",
+			now:                sundayAlmost,
+			doneAt:             sundayAlmost.Add(-time.Hour),
+			wantThisWeek:       1,
+			wantThisWeekPoints: points,
+			wantCurrentStories: 1,
+			wantCurrentPoints:  points,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st, cleanup := newTestStore(t)
+			defer cleanup()
+			ctx, user := dashboardTestContext(t, st)
+			project, err := st.CreateProject(ctx, "Week boundary")
+			if err != nil {
+				t.Fatal(err)
+			}
+			active, err := st.CreateTodo(ctx, project.ID, CreateTodoInput{Title: "active", ColumnKey: DefaultColumnDoing, AssigneeUserID: &user.ID}, ModeFull)
+			if err != nil {
+				t.Fatal(err)
+			}
+			archivedWIP, err := st.CreateTodo(ctx, project.ID, CreateTodoInput{Title: "archived wip", ColumnKey: DefaultColumnTesting, AssigneeUserID: &user.ID}, ModeFull)
+			if err != nil {
+				t.Fatal(err)
+			}
+			archivedDone, err := st.CreateTodo(ctx, project.ID, CreateTodoInput{
+				Title: "archived done", ColumnKey: DefaultColumnDone, AssigneeUserID: &user.ID, EstimationPoints: &points,
+			}, ModeFull)
+			if err != nil {
+				t.Fatal(err)
+			}
+			created := tt.doneAt.Add(-48 * time.Hour)
+			setTodoTimes(t, st, archivedDone.ID, created, created)
+			setTodoDoneAt(t, st, archivedDone.ID, tt.doneAt)
+			if _, err := st.ArchiveTodosByLocalID(ctx, project.ID, []int64{archivedWIP.LocalID, archivedDone.LocalID}, ModeFull); err != nil {
+				t.Fatal(err)
+			}
+
+			summary, err := st.getDashboardSummaryAt(ctx, user.ID, "UTC", tt.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if summary.AssignedCount != 1 || summary.WipCount != 1 || summary.WipInProgressCount != 1 || summary.WipTestingCount != 0 {
+				t.Fatalf("archived work leaked into current dashboard summary=%+v", summary)
+			}
+			if summary.StoriesCompletedThisWeek != tt.wantThisWeek || summary.PointsCompletedThisWeek != tt.wantThisWeekPoints {
+				t.Fatalf("this-week totals stories=%d points=%d, want stories=%d points=%d summary=%+v",
+					summary.StoriesCompletedThisWeek, summary.PointsCompletedThisWeek, tt.wantThisWeek, tt.wantThisWeekPoints, summary)
+			}
+			if tt.wantThisWeek > 0 && summary.AvgLeadTimeDays == nil {
+				t.Fatal("expected avg lead time for current-week completed work")
+			}
+			assertWeeklyThroughputBuckets(t, summary, tt.wantCurrentStories, tt.wantCurrentPoints, tt.wantPriorStories, tt.wantPriorPoints)
+			items, _, err := st.ListDashboardTodos(ctx, user.ID, 20, nil, "activity")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(items) != 1 || items[0].LocalID != active.LocalID {
+				t.Fatalf("dashboard items=%+v want active todo only", items)
+			}
+		})
 	}
 }
 

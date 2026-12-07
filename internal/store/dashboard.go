@@ -133,7 +133,22 @@ func dashboardTodoScope(guest bool, userID int64, query string, args []any) (str
 	return query, args
 }
 
+func dashboardCalendarWeek(now time.Time, loc *time.Location) (weekStart, weekEnd time.Time) {
+	nowInTZ := now.In(loc)
+	weekday := int(nowInTZ.Weekday())
+	if weekday == 0 {
+		weekday = 7
+	}
+	weekStart = time.Date(nowInTZ.Year(), nowInTZ.Month(), nowInTZ.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -(weekday - 1))
+	weekEnd = weekStart.AddDate(0, 0, 7)
+	return weekStart, weekEnd
+}
+
 func (s *Store) GetDashboardSummary(ctx context.Context, userID int64, timezone string) (DashboardSummary, error) {
+	return s.getDashboardSummaryAt(ctx, userID, timezone, time.Now())
+}
+
+func (s *Store) getDashboardSummaryAt(ctx context.Context, userID int64, timezone string, now time.Time) (DashboardSummary, error) {
 	// Assigned count and total points: per project, use sprint filter when ACTIVE sprint exists
 	// We'll compute after we have project list and active sprints
 
@@ -144,13 +159,7 @@ func (s *Store) GetDashboardSummary(ctx context.Context, userID int64, timezone 
 			loc = l
 		}
 	}
-	nowInTZ := time.Now().In(loc)
-	weekday := int(nowInTZ.Weekday())
-	if weekday == 0 {
-		weekday = 7
-	}
-	weekStart := time.Date(nowInTZ.Year(), nowInTZ.Month(), nowInTZ.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -(weekday - 1))
-	weekEnd := weekStart.AddDate(0, 0, 7)
+	weekStart, weekEnd := dashboardCalendarWeek(now, loc)
 	weekStartMs := weekStart.UnixMilli()
 	weekEndMs := weekEnd.UnixMilli()
 
@@ -439,7 +448,7 @@ WHERE t.assignee_user_id = ? AND wc.is_done = 0 AND t.archived_at IS NULL
 	defer wipRows.Close()
 	var oldestWip *OldestWip
 	var oldestUpdatedAtMs int64
-	nowMs := time.Now().UTC().UnixMilli()
+	nowMs := now.UTC().UnixMilli()
 	for wipRows.Next() {
 		var projectID int64
 		var columnKey string
@@ -555,7 +564,7 @@ WHERE t.assignee_user_id = ?
 			avgLeadTimeDays = &avg.Float64
 		}
 	} else {
-		thirtyDaysAgo := time.Now().UTC().AddDate(0, 0, -30).UnixMilli()
+		thirtyDaysAgo := now.UTC().AddDate(0, 0, -30).UnixMilli()
 		var avg sql.NullFloat64
 		if err := queryRow(`
 SELECT AVG((done_at - created_at) / 86400000.0)
