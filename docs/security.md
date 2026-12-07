@@ -186,6 +186,8 @@ Full matrix: `[docs/roles-and-permissions.md](roles-and-permissions.md)`. Archit
 
 Scrumboy is an OIDC **confidential client** (Authorization Code + **PKCE S256**). Token exchange and ID token validation are **server-side**; the browser receives a normal `scrumboy_session` afterward—not IdP access/ID tokens.
 
+Post-auth, logout, and stored OIDC return destinations are restricted to relative same-origin paths. ASCII C0 controls, DEL, backslashes, and encoded path tabs collapse to `/` before HTTP redirects or mobile JSON emission. The stored-destination check is not a substitute sanitizer for untrusted query, form, or JSON input.
+
 - State, nonce, and PKCE verifiers are short-lived **in-memory**, single-use, hashed—not written to SQLite.
 - Sensitive reauthentication validates `auth_time` against state creation (skew bounded in code).
 - Public base URL / redirect URI correctness is an operator concern (`SCRUMBOY_PUBLIC_BASE_URL`, proxy settings).

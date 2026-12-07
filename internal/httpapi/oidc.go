@@ -157,7 +157,7 @@ func (s *Server) handleMobileOIDCExchange(w http.ResponseWriter, r *http.Request
 		return
 	}
 	setSessionCookie(w, r, exchange.SessionToken, exchange.SessionExpiresAt)
-	writeJSON(w, http.StatusOK, map[string]any{"returnTo": exchange.ReturnTo})
+	writeJSON(w, http.StatusOK, map[string]any{"returnTo": oidc.TrustedReturnTo(exchange.ReturnTo)})
 }
 
 func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
@@ -257,7 +257,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSessionCookie(w, r, token, expiresAt)
-	http.Redirect(w, r, result.ReturnTo, http.StatusFound)
+	http.Redirect(w, r, oidc.TrustedReturnTo(result.ReturnTo), http.StatusFound)
 }
 
 func (s *Server) resolveOIDCLoginIdentity(ctx context.Context, result *oidc.CallbackResult) (store.User, string) {
@@ -342,7 +342,7 @@ func (s *Server) handleSensitiveOIDCCallback(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		setFirstPasswordGrantCookie(w, r, grant, expires)
-		http.Redirect(w, r, result.ReturnTo, http.StatusFound)
+		http.Redirect(w, r, oidc.TrustedReturnTo(result.ReturnTo), http.StatusFound)
 	case oidc.FlowLink:
 		var err error
 		if result.RecoveryCodeID > 0 {
@@ -363,7 +363,7 @@ func (s *Server) handleSensitiveOIDCCallback(w http.ResponseWriter, r *http.Requ
 			http.Redirect(w, r, "/?oidc_error=token", http.StatusFound)
 			return
 		}
-		http.Redirect(w, r, result.ReturnTo, http.StatusFound)
+		http.Redirect(w, r, oidc.TrustedReturnTo(result.ReturnTo), http.StatusFound)
 	default:
 		http.Redirect(w, r, "/?oidc_error=state_invalid", http.StatusFound)
 	}

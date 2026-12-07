@@ -71,6 +71,17 @@ func (s *stateStore) Take(raw string) *loginState {
 	return ls
 }
 
+func (s *stateStore) replaceReturnToForTest(raw, returnTo string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ls, ok := s.m[stateHash(raw)]
+	if !ok {
+		return false
+	}
+	ls.ReturnTo = returnTo
+	return true
+}
+
 func (s *stateStore) expireForTest(raw string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

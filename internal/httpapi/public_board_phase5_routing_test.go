@@ -129,6 +129,9 @@ func TestPhase5LogoutReturnToIsSanitized(t *testing.T) {
 		{`/\evil.example`, "/"},
 		{"javascript:alert(1)", "/"},
 		{"/%2F%2Fevil.example", "/"},
+		{"/\tdashboard", "/"},
+		{"/foo%09bar", "/"},
+		{"\t/dashboard", "/"},
 		// A same-origin path survives sanitization but is HTML-escaped, never markup.
 		{"/ok\"><script>", "/ok&#34;&gt;&lt;script&gt;"},
 	} {

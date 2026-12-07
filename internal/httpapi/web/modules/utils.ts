@@ -314,6 +314,7 @@ export function renderUserAvatar(user: User | null, options?: { id?: string; ari
  */
 export function sanitizePostAuthNext(raw: string | null | undefined): string {
   if (typeof raw !== "string") return "/";
+  if (hasProhibitedReturnToChar(raw)) return "/";
   const trimmed = raw.trim();
   if (!trimmed) return "/";
 
@@ -331,17 +332,9 @@ export function sanitizePostAuthNext(raw: string | null | undefined): string {
   } catch {
     return "/";
   }
+  if (hasProhibitedReturnToChar(decodedPath)) return "/";
   decodedPath = decodedPath.trim();
   if (!decodedPath) return "/";
-
-  const hasRejectedChar = (s: string): boolean => {
-    for (let i = 0; i < s.length; i++) {
-      const code = s.charCodeAt(i);
-      if (code === 0 || code === 0x0a || code === 0x0d || s[i] === "\\") return true;
-    }
-    return false;
-  };
-  if (hasRejectedChar(trimmed) || hasRejectedChar(decodedPath)) return "/";
 
   if (!decodedPath.startsWith("/")) return "/";
   if (decodedPath.startsWith("//")) return "/";
@@ -353,6 +346,14 @@ export function sanitizePostAuthNext(raw: string | null | undefined): string {
   }
 
   return decodedPath + queryPart;
+}
+
+function hasProhibitedReturnToChar(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) return true;
+  }
+  return false;
 }
 
 /**

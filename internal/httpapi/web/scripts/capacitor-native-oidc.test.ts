@@ -5,6 +5,7 @@ import {
   MobileOIDCCoordinator,
   PENDING_MOBILE_OIDC_KEY,
   parseMobileOIDCCallback,
+  sanitizeReturnTo,
   type NativeOIDCDependencies,
 } from '../../../../mobile/capacitor/shell/native-oidc.js';
 import type { ServerResponse, ServerTransport } from '../modules/platform/server-transport.js';
@@ -89,6 +90,58 @@ function pending(origin = 'https://server.example', expiresAt = 1_500_000) {
 
 beforeEach(() => {
   window.history.replaceState({}, '', '/');
+});
+
+describe('native OIDC return-to origin and final navigation string', () => {
+  const base = 'https://scrumboy.invalid';
+
+  function qualify(input: unknown): { origin: string | null; finalNav: string } {
+    const finalNav = sanitizeReturnTo(input);
+    try {
+      const parsed = new URL(finalNav, base);
+      return { origin: parsed.origin, finalNav };
+    } catch {
+      return { origin: null, finalNav };
+    }
+  }
+
+  it('keeps valid destinations on the synthetic origin and returns that serialized string', () => {
+    for (const input of ['/dashboard', '/dashboard?view=mine', '/attachments/11111111-1111-4111-8111-111111111111']) {
+      const { origin, finalNav } = qualify(input);
+      expect(origin).toBe(base);
+      expect(finalNav).toBe(input);
+      expect(finalNav.startsWith('/') && !finalNav.startsWith('//')).toBe(true);
+    }
+  });
+
+  it('rejects control characters and encoded path tabs in both origin and final string', () => {
+    for (const input of ['/\tdashboard', '/foo%09bar', '\t/dashboard', '/foo\nbar', '/foo\\bar', '//evil.example', 'https://evil.example/']) {
+      const { origin, finalNav } = qualify(input);
+      expect(finalNav).toBe('/');
+      expect(origin).toBe(base);
+      expect(finalNav).not.toMatch(/[\u0000-\u001F\u007F\\]/);
+    }
+  });
+
+  it('rejects destinations whose URL serialization would change relative path structure', () => {
+    for (const input of ['/foo/./bar', '/foo/bar/../x', '/foo/bar/..', '/./dashboard']) {
+      const { origin, finalNav } = qualify(input);
+      expect(finalNav).toBe('/');
+      expect(origin).toBe(base);
+      expect(finalNav).not.toBe('/foo/bar');
+      expect(finalNav).not.toBe('/foo/x');
+      expect(finalNav).not.toBe('/dashboard');
+    }
+  });
+
+  it('rejects a serialized final string when URL normalization would rewrite the decoded path', () => {
+    const rewritten = sanitizeReturnTo('/foo/bar/../x');
+    expect(rewritten).toBe('/');
+    const parsed = new URL('/foo/bar/../x', base);
+    expect(parsed.origin).toBe(base);
+    expect(parsed.pathname).toBe('/foo/x');
+    expect(parsed.pathname).not.toBe('/foo/bar/../x');
+  });
 });
 
 describe('C4 native OIDC callback parsing', () => {

@@ -88,11 +88,52 @@ function validProof(value: string): boolean {
   return /^[A-Za-z0-9_-]{43}$/.test(value);
 }
 
-function sanitizeReturnTo(value: unknown): string {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return '/';
+function hasProhibitedReturnToChar(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) return true;
+  }
+  return false;
+}
+
+/** Same-origin native return-to helper. Exported for origin + final-string qualification. */
+export function sanitizeReturnTo(value: unknown): string {
+  if (typeof value !== 'string') return '/';
+  if (hasProhibitedReturnToChar(value)) return '/';
+  const trimmed = value.trim();
+  if (!trimmed) return '/';
+
+  let pathPart = trimmed;
+  let queryPart = '';
+  const qIdx = trimmed.indexOf('?');
+  if (qIdx >= 0) {
+    pathPart = trimmed.slice(0, qIdx);
+    queryPart = trimmed.slice(qIdx);
+  }
+
+  let decodedPath: string;
   try {
-    const parsed = new URL(value, 'https://scrumboy.invalid');
-    return parsed.origin === 'https://scrumboy.invalid' ? `${parsed.pathname}${parsed.search}${parsed.hash}` : '/';
+    decodedPath = decodeURIComponent(pathPart);
+  } catch {
+    return '/';
+  }
+  if (hasProhibitedReturnToChar(decodedPath)) return '/';
+  decodedPath = decodedPath.trim();
+  if (!decodedPath.startsWith('/') || decodedPath.startsWith('//') || decodedPath.includes('://')) return '/';
+  for (const seg of decodedPath.split('/')) {
+    if (seg === '.' || seg === '..') return '/';
+  }
+
+  const candidate = decodedPath + queryPart;
+  try {
+    const parsed = new URL(candidate, 'https://scrumboy.invalid');
+    if (parsed.origin !== 'https://scrumboy.invalid') return '/';
+    if (parsed.pathname !== decodedPath) return '/';
+    const finalNav = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    if (hasProhibitedReturnToChar(finalNav) || !finalNav.startsWith('/') || finalNav.startsWith('//')) return '/';
+    const reparsed = new URL(finalNav, 'https://scrumboy.invalid');
+    if (reparsed.origin !== 'https://scrumboy.invalid' || reparsed.pathname !== decodedPath) return '/';
+    return finalNav;
   } catch {
     return '/';
   }

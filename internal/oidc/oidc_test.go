@@ -123,6 +123,7 @@ func TestDiscoverProvider(t *testing.T) {
 }
 
 func TestSanitizeReturnTo(t *testing.T) {
+	oauth := "/oauth/authorize?response_type=code&redirect_uri=https%3A%2F%2Fclient.example%2Fcallback&return_to=https://attacker.example&state=a%2Bb"
 	tests := []struct {
 		name string
 		in   string
@@ -133,22 +134,32 @@ func TestSanitizeReturnTo(t *testing.T) {
 		{"simple path", "/dashboard", "/dashboard"},
 		{"attachment download", "/attachments/11111111-1111-4111-8111-111111111111", "/attachments/11111111-1111-4111-8111-111111111111"},
 		{"path with query", "/board?slug=abc", "/board?slug=abc"},
-		{
-			"oauth authorize with encoded redirect and external-looking query value",
-			"/oauth/authorize?response_type=code&redirect_uri=https%3A%2F%2Fclient.example%2Fcallback&return_to=https://attacker.example&state=a%2Bb",
-			"/oauth/authorize?response_type=code&redirect_uri=https%3A%2F%2Fclient.example%2Fcallback&return_to=https://attacker.example&state=a%2Bb",
-		},
+		{"spaces around valid path", "  /projects?from=auth  ", "/projects?from=auth"},
+		{"oauth authorize with encoded redirect and external-looking query value", oauth, oauth},
+		{"encoded tab in query is preserved", "/board?q=a%09b", "/board?q=a%09b"},
+		{"literal percent in query", "/search?q=100%25+done", "/search?q=100%25+done"},
 		{"double slash", "//evil.com", "/"},
 		{"scheme", "https://evil.com", "/"},
 		{"backslash", "/foo\\bar", "/"},
+		{"encoded backslash", "/foo%5cbar", "/"},
 		{"encoded double slash", "%2f%2f", "/"},
 		{"encoded protocol-relative path", "/%2f%2fevil.example/path", "/"},
+		{"encoded protocol-relative uppercase", "/%2F%2Fevil.example/path", "/"},
 		{"dot traversal", "/../../etc/passwd", "/"},
 		{"single dot segment", "/foo/./bar", "/"},
 		{"double dot segment", "/foo/../bar", "/"},
 		{"newline", "/foo\nbar", "/"},
 		{"carriage return", "/foo\rbar", "/"},
 		{"null byte", "/foo\x00bar", "/"},
+		{"tab", "/foo\tbar", "/"},
+		{"encoded tab", "/foo%09bar", "/"},
+		{"leading tab", "\t/dashboard", "/"},
+		{"trailing tab", "/dashboard\t", "/"},
+		{"leading encoded tab", "%09/dashboard", "/"},
+		{"del", "/foo\x7fbar", "/"},
+		{"encoded del", "/foo%7Fbar", "/"},
+		{"literal tab in query", "/board?q=foo\tbar", "/"},
+		{"invalid percent", "/foo%", "/"},
 		{"fragment", "/foo#bar", "/"},
 		{"no leading slash", "dashboard", "/"},
 		{"protocol relative", "//evil.com/path", "/"},
@@ -163,6 +174,85 @@ func TestSanitizeReturnTo(t *testing.T) {
 				t.Errorf("SanitizeReturnTo(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
+	}
+
+	for c := rune(0); c <= 0x1F; c++ {
+		literal := "/foo" + string(c) + "bar"
+		if got := SanitizeReturnTo(literal); got != "/" {
+			t.Errorf("literal C0 U+%02X: SanitizeReturnTo(%q) = %q, want /", c, literal, got)
+		}
+		encoded := "/foo%" + strings.ToUpper(hexByte(byte(c))) + "bar"
+		if got := SanitizeReturnTo(encoded); got != "/" {
+			t.Errorf("encoded C0 U+%02X: SanitizeReturnTo(%q) = %q, want /", c, encoded, got)
+		}
+	}
+}
+
+func hexByte(b byte) string {
+	const digits = "0123456789ABCDEF"
+	return string([]byte{digits[b>>4], digits[b&0x0F]})
+}
+
+func TestSafeReturnToPath(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want bool
+	}{
+		{"empty", "", false},
+		{"root", "/", true},
+		{"local path", "/dashboard", true},
+		{"local path with nested segments", "/projects/alpha/board", true},
+		{"protocol-relative", "//evil.example", false},
+		{"backslash in second position", "/\\evil.example", false},
+		{"no leading slash", "dashboard", false},
+		{"scheme in path", "/http://evil.example", false},
+		{"fragment", "/dashboard#x", false},
+		{"dot segment", "/foo/./bar", false},
+		{"dotdot segment", "/foo/../bar", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := safeReturnToPath(tc.in); got != tc.want {
+				t.Fatalf("safeReturnToPath(%q) = %v, want %v", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTrustedReturnToIsNotASubstituteSanitizer(t *testing.T) {
+	encodedTab := "/foo%09bar"
+	if got := SanitizeReturnTo(encodedTab); got != "/" {
+		t.Fatalf("SanitizeReturnTo(%q) = %q, want /", encodedTab, got)
+	}
+	if got := TrustedReturnTo(encodedTab); got == "/" {
+		t.Fatalf("TrustedReturnTo unexpectedly rejected unsanitized %q; the weaker validator must stay off untrusted input", encodedTab)
+	}
+
+	oauth := "/oauth/authorize?response_type=code&redirect_uri=https%3A%2F%2Fclient.example%2Fcallback&return_to=https://attacker.example&state=a%2Bb"
+	sanitized := SanitizeReturnTo(oauth)
+	if sanitized != oauth {
+		t.Fatalf("SanitizeReturnTo mutated OAuth query: got %q", sanitized)
+	}
+	if got := TrustedReturnTo(sanitized); got != sanitized {
+		t.Fatalf("TrustedReturnTo mutated already-sanitized OAuth dest: got %q want %q", got, sanitized)
+	}
+	if got := SanitizeReturnTo(sanitized); got != sanitized {
+		t.Fatalf("second SanitizeReturnTo mutated already-sanitized OAuth dest: got %q", got)
+	}
+
+	attachment := "/attachments/11111111-1111-4111-8111-111111111111"
+	if got := TrustedReturnTo(SanitizeReturnTo(attachment)); got != attachment {
+		t.Fatalf("repeated sanitization changed attachment dest: %q", got)
+	}
+
+	encodedPercent := "/files/100%25done"
+	literalPercent := SanitizeReturnTo(encodedPercent)
+	if literalPercent != "/files/100%done" {
+		t.Fatalf("SanitizeReturnTo(%q) = %q, want /files/100%%done", encodedPercent, literalPercent)
+	}
+	if got := TrustedReturnTo(literalPercent); got != literalPercent {
+		t.Fatalf("TrustedReturnTo decoded an already-sanitized literal percent: got %q want %q", got, literalPercent)
 	}
 }
 

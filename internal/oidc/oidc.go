@@ -126,6 +126,8 @@ type AuthorizationRequest struct {
 
 // LoginRedirectURL builds the ordinary top-level authorization redirect. The
 // sensitive account-method flows use AuthorizationRequest form POSTs instead.
+// returnTo must already be the output of SanitizeReturnTo (or a same-origin
+// literal); this method does not percent-decode untrusted input.
 func (s *Service) LoginRedirectURL(ctx context.Context, returnTo string) (string, error) {
 	req, err := s.LoginAuthorizationRequest(ctx, returnTo)
 	if err != nil {
@@ -143,6 +145,9 @@ func (s *Service) LoginRedirectURL(ctx context.Context, returnTo string) (string
 	return u.String(), nil
 }
 
+// LoginAuthorizationRequest starts a login flow. returnTo must already be the
+// output of SanitizeReturnTo (or a same-origin literal); untrusted query, form,
+// and JSON values must be sanitized by the HTTP handler first.
 func (s *Service) LoginAuthorizationRequest(ctx context.Context, returnTo string) (*AuthorizationRequest, error) {
 	return s.startAuthorization(ctx, FlowLogin, 0, "", returnTo, 0, "")
 }
@@ -183,6 +188,15 @@ func (s *Service) ExpireStoredStateForTest(raw string) bool {
 	return s.states.expireForTest(raw)
 }
 
+// ReplaceStoredReturnToForTest overwrites a stored destination so tests can
+// simulate a pre-fix persisted value. It does not log state contents.
+func (s *Service) ReplaceStoredReturnToForTest(raw, returnTo string) bool {
+	if s == nil || s.states == nil {
+		return false
+	}
+	return s.states.replaceReturnToForTest(raw, returnTo)
+}
+
 func (s *Service) startAuthorization(ctx context.Context, purpose FlowPurpose, userID int64, sessionToken, returnTo string, recoveryCodeID int64, recoveryCodeHash string) (*AuthorizationRequest, error) {
 	provider, _, err := s.ensureProvider(ctx)
 	if err != nil {
@@ -205,7 +219,7 @@ func (s *Service) startAuthorization(ctx context.Context, purpose FlowPurpose, u
 		Purpose:          purpose,
 		Nonce:            nonce,
 		PKCEVerifier:     verifier,
-		ReturnTo:         SanitizeReturnTo(returnTo),
+		ReturnTo:         TrustedReturnTo(returnTo),
 		UserID:           userID,
 		SessionTokenHash: sessionHash(sessionToken),
 		CreatedAt:        time.Now(),
@@ -352,7 +366,7 @@ func (s *Service) HandleCallback(ctx context.Context, r *http.Request) (*Callbac
 		Subject:          idToken.Subject,
 		Email:            strings.ToLower(email),
 		Name:             name,
-		ReturnTo:         ls.ReturnTo,
+		ReturnTo:         TrustedReturnTo(ls.ReturnTo),
 		Purpose:          ls.Purpose,
 		UserID:           ls.UserID,
 		SessionTokenHash: ls.SessionTokenHash,
@@ -372,8 +386,13 @@ func isEmailVerified(v any) bool {
 	return false
 }
 
-// SanitizeReturnTo validates a return_to value against open-redirect attacks.
+// SanitizeReturnTo validates untrusted return_to / next values against
+// open-redirect attacks. It percent-decodes the path (not the query) and is
+// the only function that may process query, form, or JSON input.
 func SanitizeReturnTo(raw string) string {
+	if hasProhibitedReturnToRune(raw) {
+		return "/"
+	}
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "/"
@@ -382,52 +401,75 @@ func SanitizeReturnTo(raw string) string {
 	// (for example an OAuth authorize request's encoded redirect_uri). Decode
 	// and validate only the path so query values cannot be mistaken for target
 	// URL structure, while preserving the query exactly for the continuation.
-	pathPart := raw
-	queryPart := ""
-	if idx := strings.IndexByte(raw, '?'); idx >= 0 {
-		pathPart = raw[:idx]
-		queryPart = raw[idx:]
-	}
+	pathPart, queryPart := splitReturnTo(raw)
 	decodedPath, err := url.PathUnescape(pathPart)
 	if err != nil {
+		return "/"
+	}
+	if hasProhibitedReturnToRune(decodedPath) {
 		return "/"
 	}
 	decodedPath = strings.TrimSpace(decodedPath)
 	if decodedPath == "" {
 		return "/"
 	}
-
-	for _, c := range raw {
-		if c == '\\' || c == '\r' || c == '\n' || c == 0 {
-			return "/"
-		}
-	}
-	for _, c := range decodedPath {
-		if c == '\\' || c == '\r' || c == '\n' || c == 0 {
-			return "/"
-		}
-	}
-
-	if !strings.HasPrefix(decodedPath, "/") {
+	if !safeReturnToPath(decodedPath) || strings.Contains(raw, "#") {
 		return "/"
 	}
-	if strings.HasPrefix(decodedPath, "//") {
-		return "/"
-	}
-	if strings.Contains(decodedPath, "://") {
-		return "/"
-	}
-	if strings.Contains(raw, "#") || strings.Contains(decodedPath, "#") {
-		return "/"
-	}
-
-	for _, seg := range strings.Split(decodedPath, "/") {
-		if seg == "." || seg == ".." {
-			return "/"
-		}
-	}
-
 	return decodedPath + queryPart
+}
+
+// TrustedReturnTo checks a destination already produced by SanitizeReturnTo
+// (or a same-origin literal such as "/?auth_method=set_password"). It does not
+// percent-decode the path and MUST NOT be used as a substitute sanitizer for
+// untrusted input.
+func TrustedReturnTo(stored string) string {
+	if hasProhibitedReturnToRune(stored) {
+		return "/"
+	}
+	stored = strings.TrimSpace(stored)
+	if stored == "" {
+		return "/"
+	}
+	pathPart, queryPart := splitReturnTo(stored)
+	if !safeReturnToPath(pathPart) || strings.Contains(stored, "#") {
+		return "/"
+	}
+	return pathPart + queryPart
+}
+
+func splitReturnTo(raw string) (pathPart, queryPart string) {
+	if idx := strings.IndexByte(raw, '?'); idx >= 0 {
+		return raw[:idx], raw[idx:]
+	}
+	return raw, ""
+}
+
+func hasProhibitedReturnToRune(s string) bool {
+	for _, c := range s {
+		if c <= 0x1F || c == 0x7F || c == '\\' {
+			return true
+		}
+	}
+	return false
+}
+
+func safeReturnToPath(path string) bool {
+	if !strings.HasPrefix(path, "/") {
+		return false
+	}
+	if len(path) > 1 && (path[1] == '/' || path[1] == '\\') {
+		return false
+	}
+	if strings.Contains(path, "://") || strings.Contains(path, "#") {
+		return false
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // NormalizeIssuer produces IssuerCanonical from a raw env value.
