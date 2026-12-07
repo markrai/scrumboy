@@ -231,36 +231,36 @@ func toolCatalogDefinitions() map[string]mcpToolDef {
 			}, []string{"projectSlug", "localId", "targetLocalId"}),
 		},
 		"integrations_resourcesList": {
-			Name: "integrations_resourcesList",
+			Name:        "integrations_resourcesList",
 			Description: "List external resources explicitly associated with a durable project. Requires membership.",
 			InputSchema: jsonSchema("object", map[string]any{
 				"projectSlug": jsonProp("string", "Project slug"),
 			}, []string{"projectSlug"}),
 		},
 		"todos_externalLinksList": {
-			Name: "todos_externalLinksList",
+			Name:        "todos_externalLinksList",
 			Description: "List external references linked to a card, separate from linked stories.",
 			InputSchema: jsonSchema("object", map[string]any{
 				"projectSlug": jsonProp("string", "Project slug"),
-				"localId": jsonProp("integer", "Project-scoped card ID"),
+				"localId":     jsonProp("integer", "Project-scoped card ID"),
 			}, []string{"projectSlug", "localId"}),
 		},
 		"todos_externalLinkAdd": {
-			Name: "todos_externalLinkAdd",
+			Name:        "todos_externalLinkAdd",
 			Description: "Attach a project-associated external resource to a card. Contributor or higher required.",
 			InputSchema: jsonSchema("object", map[string]any{
 				"projectSlug": jsonProp("string", "Project slug"),
-				"localId": jsonProp("integer", "Project-scoped card ID"),
-				"resourceId": jsonProp("integer", "ID from integrations_resourcesList"),
+				"localId":     jsonProp("integer", "Project-scoped card ID"),
+				"resourceId":  jsonProp("integer", "ID from integrations_resourcesList"),
 			}, []string{"projectSlug", "localId", "resourceId"}),
 		},
 		"todos_externalLinkRemove": {
-			Name: "todos_externalLinkRemove",
+			Name:        "todos_externalLinkRemove",
 			Description: "Unlink an external reference from a card without affecting the provider.",
 			InputSchema: jsonSchema("object", map[string]any{
 				"projectSlug": jsonProp("string", "Project slug"),
-				"localId": jsonProp("integer", "Project-scoped card ID"),
-				"resourceId": jsonProp("integer", "Linked resource ID"),
+				"localId":     jsonProp("integer", "Project-scoped card ID"),
+				"resourceId":  jsonProp("integer", "Linked resource ID"),
 			}, []string{"projectSlug", "localId", "resourceId"}),
 		},
 		"sprints_list": {
@@ -385,7 +385,8 @@ func toolCatalogDefinitions() map[string]mcpToolDef {
 			Name:        "members_list",
 			Description: "List members of a project.",
 			InputSchema: jsonSchema("object", map[string]any{
-				"projectSlug": jsonProp("string", "Project identifier (slug)"),
+				"projectSlug":   jsonProp("string", "Project identifier (slug)"),
+				"includeImages": jsonProp("boolean", "Include inline member images (default true). Set false to omit the base64 image data and shrink the response."),
 			}, []string{"projectSlug"}),
 		},
 		"members_listAvailable": {
@@ -399,9 +400,10 @@ func toolCatalogDefinitions() map[string]mcpToolDef {
 			Name:        "members_add",
 			Description: "Add a user to a project with the given role.",
 			InputSchema: jsonSchema("object", map[string]any{
-				"projectSlug": jsonProp("string", "Project identifier (slug)"),
-				"userId":      jsonProp("integer", "User ID"),
-				"role":        jsonProp("string", "Project role"),
+				"projectSlug":   jsonProp("string", "Project identifier (slug)"),
+				"userId":        jsonProp("integer", "User ID"),
+				"role":          jsonProp("string", "Project role"),
+				"includeImages": jsonProp("boolean", "Include the inline member image in the result (default true). Set false to omit it."),
 			}, []string{"projectSlug", "userId", "role"}),
 		},
 		"members_updateRole": {

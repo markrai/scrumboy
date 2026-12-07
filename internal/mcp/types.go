@@ -206,7 +206,19 @@ type membersAddInput struct {
 	ProjectSlug string `json:"projectSlug"`
 	UserID      int64  `json:"userId"`
 	Role        string `json:"role"`
+	// IncludeImages is honored by members_add only; nil means true (images included).
+	IncludeImages *bool `json:"includeImages,omitempty"`
 }
+
+// membersListInput is the input for members_list.
+type membersListInput struct {
+	ProjectSlug string `json:"projectSlug"`
+	// IncludeImages nil means true (images included, the historical behavior).
+	IncludeImages *bool `json:"includeImages,omitempty"`
+}
+
+// wantMemberImages reports whether the caller wants inline member images (default true).
+func wantMemberImages(v *bool) bool { return v == nil || *v }
 
 // membersRemoveInput is the input for members_remove (projectSlug + userId only).
 type membersRemoveInput struct {
