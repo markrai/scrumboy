@@ -27,6 +27,7 @@ func TestManagementCommandsMapToTools(t *testing.T) {
 		{[]string{"tag", "color", "--mine", "--id", "5", "#00ff00"}, "tags_updateMineColor", map[string]any{"tagId": 5.0, "color": "#00ff00"}},
 		{[]string{"tag", "delete", "--id", "5", "--yes"}, "tags_deleteProject", map[string]any{"projectSlug": "demo", "tagId": 5.0}},
 		{[]string{"tag", "delete", "--mine", "--id", "5", "--yes"}, "tags_deleteMine", map[string]any{"tagId": 5.0}},
+		{[]string{"member", "list"}, "members_list", map[string]any{"projectSlug": "demo", "includeImages": false}},
 		{[]string{"member", "available"}, "members_listAvailable", map[string]any{"projectSlug": "demo"}},
 		{[]string{"member", "add", "9", "--role", "viewer"}, "members_add", map[string]any{"userId": 9.0, "role": "viewer"}},
 		{[]string{"member", "role", "9", "contributor"}, "members_updateRole", map[string]any{"userId": 9.0, "role": "contributor"}},
@@ -124,8 +125,29 @@ func TestBareNounStillLists(t *testing.T) {
 	if code := h.run("member", "-p", "other"); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
-	if (*calls)[0].Tool != "members_list" || (*calls)[0].Input["projectSlug"] != "other" {
+	if (*calls)[0].Tool != "members_list" || (*calls)[0].Input["projectSlug"] != "other" || (*calls)[0].Input["includeImages"] != false {
 		t.Errorf("calls = %+v", *calls)
+	}
+}
+
+func TestMemberListJSONKeepsLegacyImageProjection(t *testing.T) {
+	const response = `{"ok":true,"data":{"items":[{"userId":8,"name":"Mark","email":"mark@example.test","role":"maintainer","image":"data:image/png;base64,YXZhdGFy"}]},"meta":{}}`
+	srv, calls := fakeServer(t, map[string]string{"members_list": response})
+	h := newHarness(t, srv.URL, map[string]string{envProject: "demo"})
+	if code := h.run("member", "list", "--json"); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.err)
+	}
+	if _, projected := (*calls)[0].Input["includeImages"]; projected {
+		t.Fatalf("member list must keep the default full projection for --json compatibility: %+v", (*calls)[0].Input)
+	}
+	var payload struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(h.out.String()), &payload); err != nil {
+		t.Fatalf("decode output: %v", err)
+	}
+	if got := payload.Items[0]["image"]; got != "data:image/png;base64,YXZhdGFy" {
+		t.Fatalf("image = %#v, want legacy JSON field preserved", got)
 	}
 }
 

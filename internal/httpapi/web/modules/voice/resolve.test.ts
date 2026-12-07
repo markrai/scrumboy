@@ -234,7 +234,7 @@ describe('voice command resolution', () => {
     });
 
     expect(callTool).toHaveBeenCalledTimes(1);
-    expect(callTool).toHaveBeenCalledWith('members_list', { projectSlug: 'alpha' });
+    expect(callTool).toHaveBeenCalledWith('members_list', { projectSlug: 'alpha', includeImages: false });
     expect(resolved).toMatchObject({
       ok: true,
       value: { ir: { intent: 'todos.assign', entities: { localId: 56, assigneeUserId: 8 } } },

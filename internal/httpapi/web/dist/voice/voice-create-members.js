@@ -12,7 +12,7 @@ function isVoiceCreateMember(value) {
 }
 /** Shared production/dry-run adapter for the richer MCP member projection. */
 export async function readVoiceCreateMembers(projectSlug, signal, callTool = callMcpTool) {
-    const result = await callTool('members_list', { projectSlug }, { signal });
+    const result = await callTool('members_list', { projectSlug, includeImages: false }, { signal });
     if (!Array.isArray(result.items) || !result.items.every(isVoiceCreateMember)) {
         throw new VoiceCreatePlanError('network');
     }

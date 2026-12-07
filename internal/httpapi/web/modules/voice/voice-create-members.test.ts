@@ -11,7 +11,7 @@ describe('Voice Create authoritative member adapter', () => {
 
     const members = await readVoiceCreateMembers('alpha', signal, callTool as never);
 
-    expect(callTool).toHaveBeenCalledWith('members_list', { projectSlug: 'alpha' }, { signal });
+    expect(callTool).toHaveBeenCalledWith('members_list', { projectSlug: 'alpha', includeImages: false }, { signal });
     expect(members).toEqual([{ userId: 8, name: 'Mark Rai', email: 'mark@example.test', role: 'maintainer' }]);
     expect(Object.isFrozen(members)).toBe(true);
     expect(Object.isFrozen(members[0])).toBe(true);

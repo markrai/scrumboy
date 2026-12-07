@@ -778,13 +778,17 @@ historical associations.
 
 | Tool | Input | Output |
 |------|-------|--------|
-| `members_list` | `projectSlug` | `data.items` (member rows with normalized roles where implemented) |
+| `members_list` | `projectSlug`; optional `includeImages` (boolean, default `true`) | `data.items` (member rows with normalized roles where implemented) |
 | `members_listAvailable` | `projectSlug` | `data.items` (users not in project) - **maintainer+** |
-| `members_add` | `projectSlug`, `userId`, `role` (`maintainer` \| `contributor` \| `viewer` only) | `data.member` |
-| `members_updateRole` | `projectSlug`, `userId`, `role` (same three) | `data.member` |
+| `members_add` | `projectSlug`, `userId`, `role` (`maintainer` \| `contributor` \| `viewer` only); optional `includeImages` (boolean, default `true`) | `data.member` |
+| `members_updateRole` | `projectSlug`, `userId`, `role` (same three); optional `includeImages` (boolean, default `true`) | `data.member` |
 | `members_remove` | `projectSlug`, `userId` | `data.removed` `{ projectSlug, userId }` |
 
 Member list payloads normalize legacy role strings where the adapter applies mapping (`owner`→`maintainer`, `editor`→`contributor`).
+
+For `members_list`, `members_add`, and `members_updateRole`, omitting `includeImages` or setting it to `true` preserves the backward-compatible member-image response: a stored avatar is serialized in the member object's `image` property. Setting `includeImages` to `false` omits the `image` property entirely from every returned member object, rather than returning it as `null` or an empty value. All other member fields are unchanged. This behavior is the same over legacy MCP and JSON-RPC; it does not apply to `members_listAvailable` or change the REST API.
+
+`includeImages` is a response projection only. Using `false` reduces the serialized response size, but the underlying member query or mutation still retrieves the member image from the database.
 
 `members_updateRole`: self-demotion and last-maintainer demotion → `CONFLICT`.  
 `members_remove`: last maintainer removal → `VALIDATION_ERROR` (store mapping).

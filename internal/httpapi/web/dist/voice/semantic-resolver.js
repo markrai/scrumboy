@@ -338,6 +338,7 @@ async function projectMembers(context, requireRefresh) {
     try {
         const response = await context.callTool('members_list', {
             projectSlug: context.projectSlug,
+            includeImages: false,
         });
         if (!Array.isArray(response?.items))
             return context.members;

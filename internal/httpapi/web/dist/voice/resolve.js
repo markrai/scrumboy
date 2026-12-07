@@ -120,6 +120,7 @@ async function resolveMember(rawUser, context) {
         try {
             const data = await context.callTool("members_list", {
                 projectSlug: context.projectSlug,
+                includeImages: false,
             });
             if (Array.isArray(data?.items)) {
                 matches = findMatchingMembers(rawUser, data.items);

@@ -410,9 +410,10 @@ func toolCatalogDefinitions() map[string]mcpToolDef {
 			Name:        "members_updateRole",
 			Description: "Change a project member's role.",
 			InputSchema: jsonSchema("object", map[string]any{
-				"projectSlug": jsonProp("string", "Project identifier (slug)"),
-				"userId":      jsonProp("integer", "User ID"),
-				"role":        jsonProp("string", "Project role"),
+				"projectSlug":   jsonProp("string", "Project identifier (slug)"),
+				"userId":        jsonProp("integer", "User ID"),
+				"role":          jsonProp("string", "Project role"),
+				"includeImages": jsonProp("boolean", "Include the inline member image in the result (default true). Set false to omit it."),
 			}, []string{"projectSlug", "userId", "role"}),
 		},
 		"members_remove": {

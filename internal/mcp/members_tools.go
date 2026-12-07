@@ -321,12 +321,16 @@ func (a *Adapter) handleMembersUpdateRole(ctx context.Context, input any) (any, 
 		return nil, nil, mapMembershipUpdateRoleError(updateErr)
 	}
 
+	updateImage := member.Image
+	if !wantMemberImages(in.IncludeImages) {
+		updateImage = nil
+	}
 	item := projectMemberItem{
 		ProjectSlug: in.ProjectSlug,
 		UserID:      member.UserID,
 		Email:       member.Email,
 		Name:        member.Name,
-		Image:       member.Image,
+		Image:       updateImage,
 		Role:        normalizeProjectMemberRoleForMCP(string(member.Role)),
 		IsService:   member.IsService,
 		CreatedAt:   member.CreatedAt,

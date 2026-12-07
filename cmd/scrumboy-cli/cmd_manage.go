@@ -353,7 +353,13 @@ var roleFlag = flagDef{name: "role", usage: "maintainer, contributor or viewer",
 
 var memberSpecs = map[string]spec{
 	"list": {usage: "member list [-p slug]", needProject: true,
-		build: func(*cmdCtx, *flagVals) (string, map[string]any, error) { return "members_list", map[string]any{}, nil },
+		build: func(c *cmdCtx, _ *flagVals) (string, map[string]any, error) {
+			input := map[string]any{}
+			if !c.json {
+				input["includeImages"] = false
+			}
+			return "members_list", input, nil
+		},
 		render: itemsRender([]string{"USER", "NAME", "EMAIL", "ROLE"}, func(m map[string]any) []string {
 			return []string{str(m, "userId"), str(m, "name"), str(m, "email"), str(m, "role")}
 		})},
