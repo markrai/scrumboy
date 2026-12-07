@@ -27,7 +27,7 @@ func TestManagementCommandsMapToTools(t *testing.T) {
 		{[]string{"tag", "color", "--mine", "--id", "5", "#00ff00"}, "tags_updateMineColor", map[string]any{"tagId": 5.0, "color": "#00ff00"}},
 		{[]string{"tag", "delete", "--id", "5", "--yes"}, "tags_deleteProject", map[string]any{"projectSlug": "demo", "tagId": 5.0}},
 		{[]string{"tag", "delete", "--mine", "--id", "5", "--yes"}, "tags_deleteMine", map[string]any{"tagId": 5.0}},
-		{[]string{"member", "list"}, "members_list", map[string]any{"projectSlug": "demo", "includeImages": false}},
+		{[]string{"member", "list"}, "members_list", map[string]any{"projectSlug": "demo"}},
 		{[]string{"member", "available"}, "members_listAvailable", map[string]any{"projectSlug": "demo"}},
 		{[]string{"member", "add", "9", "--role", "viewer"}, "members_add", map[string]any{"userId": 9.0, "role": "viewer"}},
 		{[]string{"member", "role", "9", "contributor"}, "members_updateRole", map[string]any{"userId": 9.0, "role": "contributor"}},
@@ -125,7 +125,7 @@ func TestBareNounStillLists(t *testing.T) {
 	if code := h.run("member", "-p", "other"); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.err)
 	}
-	if (*calls)[0].Tool != "members_list" || (*calls)[0].Input["projectSlug"] != "other" || (*calls)[0].Input["includeImages"] != false {
+	if (*calls)[0].Tool != "members_list" || (*calls)[0].Input["projectSlug"] != "other" || len((*calls)[0].Input) != 1 {
 		t.Errorf("calls = %+v", *calls)
 	}
 }
