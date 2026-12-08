@@ -163,6 +163,7 @@ async function resolveMember(rawUser: string, context: ResolveContext): Promise<
     try {
       const data = await context.callTool<MembersListResponse>("members_list", {
         projectSlug: context.projectSlug,
+        includeImages: false,
       });
       if (Array.isArray(data?.items)) {
         matches = findMatchingMembers(rawUser, data.items);

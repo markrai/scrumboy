@@ -90,7 +90,7 @@ func (a *Adapter) handleMembersList(ctx context.Context, input any) (any, map[st
 		return nil, nil, newAdapterError(http.StatusUnauthorized, CodeAuthRequired, "Sign-in required for this tool", nil)
 	}
 
-	var in sprintProjectInput
+	var in membersListInput
 	if err := decodeInput(input, &in); err != nil {
 		return nil, nil, newAdapterError(http.StatusBadRequest, CodeValidationError, "invalid input", map[string]any{"detail": err.Error()})
 	}
@@ -115,12 +115,16 @@ func (a *Adapter) handleMembersList(ctx context.Context, input any) (any, map[st
 
 	items := make([]projectMemberItem, 0, len(members))
 	for _, m := range members {
+		img := m.Image
+		if !wantMemberImages(in.IncludeImages) {
+			img = nil
+		}
 		items = append(items, projectMemberItem{
 			ProjectSlug: in.ProjectSlug,
 			UserID:      m.UserID,
 			Email:       m.Email,
 			Name:        m.Name,
-			Image:       m.Image,
+			Image:       img,
 			Role:        normalizeProjectMemberRoleForMCP(string(m.Role)),
 			IsService:   m.IsService,
 			CreatedAt:   m.CreatedAt,
@@ -244,12 +248,16 @@ func (a *Adapter) handleMembersAdd(ctx context.Context, input any) (any, map[str
 		return nil, nil, mapMembershipAddError(addErr)
 	}
 
+	addImage := member.Image
+	if !wantMemberImages(in.IncludeImages) {
+		addImage = nil
+	}
 	item := projectMemberItem{
 		ProjectSlug: in.ProjectSlug,
 		UserID:      member.UserID,
 		Email:       member.Email,
 		Name:        member.Name,
-		Image:       member.Image,
+		Image:       addImage,
 		Role:        normalizeProjectMemberRoleForMCP(string(member.Role)),
 		IsService:   member.IsService,
 		CreatedAt:   member.CreatedAt,
@@ -313,12 +321,16 @@ func (a *Adapter) handleMembersUpdateRole(ctx context.Context, input any) (any, 
 		return nil, nil, mapMembershipUpdateRoleError(updateErr)
 	}
 
+	updateImage := member.Image
+	if !wantMemberImages(in.IncludeImages) {
+		updateImage = nil
+	}
 	item := projectMemberItem{
 		ProjectSlug: in.ProjectSlug,
 		UserID:      member.UserID,
 		Email:       member.Email,
 		Name:        member.Name,
-		Image:       member.Image,
+		Image:       updateImage,
 		Role:        normalizeProjectMemberRoleForMCP(string(member.Role)),
 		IsService:   member.IsService,
 		CreatedAt:   member.CreatedAt,

@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"encoding/json"
+	"errors"
 	"time"
 
 	"scrumboy/internal/store"
@@ -201,12 +203,44 @@ type projectMemberItem struct {
 	CreatedAt   time.Time `json:"createdAt"`
 }
 
-// membersAddInput is the input for members_add and members_updateRole (projectSlug + userId + canonical role only).
+// memberImagesOption distinguishes an omitted includeImages input from an
+// explicit boolean while rejecting JSON null, which is not part of the tool schema.
+type memberImagesOption struct {
+	set   bool
+	value bool
+}
+
+func (v *memberImagesOption) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return errors.New("includeImages must be a boolean")
+	}
+	var decoded bool
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	v.set = true
+	v.value = decoded
+	return nil
+}
+
+// membersAddInput is the input for members_add and members_updateRole.
 type membersAddInput struct {
 	ProjectSlug string `json:"projectSlug"`
 	UserID      int64  `json:"userId"`
 	Role        string `json:"role"`
+	// An omitted IncludeImages means true (images included, the historical behavior).
+	IncludeImages memberImagesOption `json:"includeImages"`
 }
+
+// membersListInput is the input for members_list.
+type membersListInput struct {
+	ProjectSlug string `json:"projectSlug"`
+	// An omitted IncludeImages means true (images included, the historical behavior).
+	IncludeImages memberImagesOption `json:"includeImages"`
+}
+
+// wantMemberImages reports whether the caller wants inline member images (default true).
+func wantMemberImages(v memberImagesOption) bool { return !v.set || v.value }
 
 // membersRemoveInput is the input for members_remove (projectSlug + userId only).
 type membersRemoveInput struct {

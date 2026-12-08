@@ -533,6 +533,7 @@ async function projectMembers(
   try {
     const response = await context.callTool<MembersListResponse>('members_list', {
       projectSlug: context.projectSlug,
+      includeImages: false,
     });
     if (!Array.isArray(response?.items)) return context.members;
     return uniqueMembers(response.items);

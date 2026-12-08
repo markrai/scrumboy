@@ -26,7 +26,7 @@ export async function readVoiceCreateMembers(
   signal: AbortSignal,
   callTool: typeof callMcpTool = callMcpTool,
 ): Promise<readonly VoiceCreateMember[]> {
-  const result = await callTool<{ items?: unknown[] }>('members_list', { projectSlug }, { signal });
+  const result = await callTool<{ items?: unknown[] }>('members_list', { projectSlug, includeImages: false }, { signal });
   if (!Array.isArray(result.items) || !result.items.every(isVoiceCreateMember)) {
     throw new VoiceCreatePlanError('network');
   }

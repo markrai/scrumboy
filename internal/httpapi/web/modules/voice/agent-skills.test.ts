@@ -164,6 +164,13 @@ describe('bounded skill registry', () => {
     if (name === 'todos.assign') h.todo.assigneeUserId = 8;
     if (name === 'todos.add_tag') h.todo.tags = ['urgent'];
     expect((await h.loop.submit('already satisfied', h.signal)).phase).toBe('success'); expect(h.execute).not.toHaveBeenCalled();
+    if (name === 'todos.assign') {
+      expect(h.callTool).toHaveBeenCalledWith(
+        'members_list',
+        { projectSlug: 'alpha', includeImages: false },
+        { signal: h.signal },
+      );
+    }
   });
   it.each(['member', 'tag', 'lane'] as const)('rejects fabricated %s handles before authority lookup', async field => {
     const name = field === 'member' ? 'todos.assign' : field === 'tag' ? 'todos.add_tag' : 'todos.move';

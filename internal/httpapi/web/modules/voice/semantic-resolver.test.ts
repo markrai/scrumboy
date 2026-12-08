@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Board, Todo } from '../types.js';
 import type { BoardMember } from '../state/state.js';
 import { createVoiceConversationSession } from './conversation-session.js';
@@ -266,6 +266,7 @@ describe('semantic VoiceFlow domain resolution', () => {
   it('rejects an offered member choice removed from the freshly listed project members', async () => {
     const session = createVoiceConversationSession();
     session.setActiveProject({ projectId: 1, projectSlug: 'alpha' });
+    const callTool = vi.fn(async () => ({ items: [members[1]] }));
     const result = await resolveVoiceSemanticIntent({
       kind: 'assign-todo',
       target: { kind: 'title', text: 'Bogus' },
@@ -275,12 +276,16 @@ describe('semantic VoiceFlow domain resolution', () => {
         members[0],
         { userId: 9, name: 'Mark Smith', email: 'mark.smith@example.com', role: 'contributor' },
       ]),
-      callTool: async () => ({ items: [members[1]] }),
+      callTool,
     }, {
       member: { selectedUserId: 7, allowedUserIds: [7, 9] },
     });
 
     expect(result).toMatchObject({ ok: false, code: 'stale_context' });
+    expect(callTool).toHaveBeenCalledWith('members_list', {
+      projectSlug: 'alpha',
+      includeImages: false,
+    });
   });
 
   it('revalidates an offered todo choice against fresh authoritative state', async () => {

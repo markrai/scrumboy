@@ -403,6 +403,10 @@ edge. See [API.md](../API.md#todos) for the full semantics.
 - `members_updateRole`
 - `members_remove`
 
+`members_list`, `members_add`, and `members_updateRole` each accept an optional boolean `includeImages`. Omit it or set it to `true` to preserve the backward-compatible response shape: when a member has a stored avatar, the returned member object includes its `image` property. Set it to `false` to omit the `image` property entirely from the serialized member objects returned in `items` or `member`; it is not emitted as `null` or an empty value. All other member fields, role normalization, permissions, and mutation behavior are unchanged. `members_listAvailable` is unaffected.
+
+The option applies consistently to legacy MCP and JSON-RPC responses and does not change the REST API. It is a response projection that reduces serialized response size only: the database query or mutation still retrieves the member image even when `includeImages` is `false`.
+
 **Board**
 
 - `board_get`

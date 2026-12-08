@@ -24,7 +24,7 @@ func TestPhase6AgoraRejectsHostileBrowserOriginBeforeToolExecution(t *testing.T)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
+	registerAgoraTestDBCleanup(t, sqlDB)
 	if err := migrate.Apply(context.Background(), sqlDB); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}

@@ -27,6 +27,8 @@ import (
 
 var agoraTestBearerTokens sync.Map
 
+const agoraTestShutdownTimeout = 5 * time.Second
+
 type bindingMCPHandler struct {
 	http.Handler
 	bind func(todoapp.CreatorNotificationRequestPublisher)
@@ -36,7 +38,28 @@ func (h *bindingMCPHandler) BindCreatorNotificationRequestPublisher(publisher to
 	h.bind(publisher)
 }
 
-func newAgoraTestServer(t *testing.T, mode string, withAgora bool) (*httptest.Server, *sql.DB, func()) {
+func registerAgoraTestDBCleanup(t *testing.T, sqlDB *sql.DB) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Errorf("close Agora test database: %v", err)
+		}
+	})
+}
+
+func registerAgoraTestAppCleanup(t *testing.T, srv *httpapi.Server) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), agoraTestShutdownTimeout)
+		defer cancel()
+		srv.Close(ctx)
+		if err := ctx.Err(); err != nil {
+			t.Errorf("shut down Agora test application services: %v", err)
+		}
+	})
+}
+
+func newAgoraTestServer(t *testing.T, mode string, withAgora bool) (*httptest.Server, *sql.DB) {
 	t.Helper()
 	dir := t.TempDir()
 	sqlDB, err := db.Open(filepath.Join(dir, "app.db"), db.Options{
@@ -47,8 +70,8 @@ func newAgoraTestServer(t *testing.T, mode string, withAgora bool) (*httptest.Se
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
+	registerAgoraTestDBCleanup(t, sqlDB)
 	if err := migrate.Apply(context.Background(), sqlDB); err != nil {
-		_ = sqlDB.Close()
 		t.Fatalf("migrate: %v", err)
 	}
 	st := store.New(sqlDB, nil)
@@ -65,14 +88,13 @@ func newAgoraTestServer(t *testing.T, mode string, withAgora bool) (*httptest.Se
 		opts.AgoraHandler = agora.New(mcpH, agora.Options{MaxRequestBytes: maxB})
 	}
 	srv := httpapi.NewServer(st, opts)
+	registerAgoraTestAppCleanup(t, srv)
 	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
 	if mode == "full" {
 		registerAgoraTestStaticToken(t, ts.URL, st)
 	}
-	return ts, sqlDB, func() {
-		ts.Close()
-		_ = sqlDB.Close()
-	}
+	return ts, sqlDB
 }
 
 func registerAgoraTestStaticToken(t *testing.T, baseURL string, st *store.Store) {
@@ -121,10 +143,8 @@ func TestAgora_MCPJSONRPCUnchangedWithAgoraWired(t *testing.T) {
 	const listBody = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
 	const callBody = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"system_getCapabilities","arguments":{}}}`
 
-	ts1, _, c1 := newAgoraTestServer(t, "full", false)
-	defer c1()
-	ts2, _, c2 := newAgoraTestServer(t, "full", true)
-	defer c2()
+	ts1, _ := newAgoraTestServer(t, "full", false)
+	ts2, _ := newAgoraTestServer(t, "full", true)
 	cl := &http.Client{}
 
 	for _, tc := range []struct {
@@ -155,8 +175,7 @@ func TestAgora_MCPJSONRPCUnchangedWithAgoraWired(t *testing.T) {
 
 func TestAgora_DiscoverSuccess(t *testing.T) {
 	t.Parallel()
-	ts, _, cleanup := newAgoraTestServer(t, "full", true)
-	defer cleanup()
+	ts, _ := newAgoraTestServer(t, "full", true)
 	cl := &http.Client{}
 	resp := postRaw(t, cl, ts.URL+"/agora/v1/discover", "application/json", nil)
 	if resp.StatusCode != http.StatusOK {
@@ -196,8 +215,7 @@ func TestAgora_DiscoverSuccess(t *testing.T) {
 
 func TestAgora_InvokeSuccessStructured(t *testing.T) {
 	t.Parallel()
-	ts, _, cleanup := newAgoraTestServer(t, "full", true)
-	defer cleanup()
+	ts, _ := newAgoraTestServer(t, "full", true)
 	cl := &http.Client{}
 	body := []byte(`{"tool":"system_getCapabilities","arguments":{}}`)
 	resp := postRaw(t, cl, ts.URL+"/agora/v1/invoke", "application/json", body)
@@ -226,8 +244,7 @@ func TestAgora_InvokeSuccessStructured(t *testing.T) {
 
 func TestAgora_BearerPassthroughInvoke(t *testing.T) {
 	t.Parallel()
-	ts, _, cleanup := newAgoraTestServer(t, "full", true)
-	defer cleanup()
+	ts, _ := newAgoraTestServer(t, "full", true)
 	cl := &http.Client{}
 	body := []byte(`{"tool":"projects_list","arguments":{}}`)
 	req, err := http.NewRequest(http.MethodPost, ts.URL+"/agora/v1/invoke", bytes.NewReader(body))
@@ -273,8 +290,7 @@ func TestAgora_BearerPassthroughInvoke(t *testing.T) {
 
 func TestAgora_DoesNotAcceptMCPResourceOAuthToken(t *testing.T) {
 	t.Parallel()
-	ts, sqlDB, cleanup := newAgoraTestServer(t, "full", true)
-	defer cleanup()
+	ts, sqlDB := newAgoraTestServer(t, "full", true)
 	st := store.New(sqlDB, nil)
 	user, err := st.GetUserByEmail(context.Background(), "agora@example.com")
 	if err != nil {
@@ -322,7 +338,6 @@ func TestAgora_DoesNotAcceptMCPResourceOAuthToken(t *testing.T) {
 func TestAgora_InvokeArgumentsNonObjectRejected(t *testing.T) {
 	t.Parallel()
 	sqlDB := setupTestDB(t)
-	defer func() { _ = sqlDB.Close() }()
 	var mcpCalls int
 	mcpH := mcp.New(store.New(sqlDB, nil), mcp.Options{Mode: "full"})
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -354,8 +369,7 @@ func TestAgora_InvokeArgumentsNonObjectRejected(t *testing.T) {
 
 func TestAgora_UnknownAgoraPathJSON404(t *testing.T) {
 	t.Parallel()
-	ts, _, cleanup := newAgoraTestServer(t, "full", true)
-	defer cleanup()
+	ts, _ := newAgoraTestServer(t, "full", true)
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/agora/v1/unknown", nil)
 	req.Header.Set("Content-Type", "application/json")
 	cl := &http.Client{}
@@ -381,7 +395,6 @@ func TestAgora_UnknownAgoraPathJSON404(t *testing.T) {
 func TestAgora_InvokeTopLevelUnknownRejected(t *testing.T) {
 	t.Parallel()
 	sqlDB := setupTestDB(t)
-	defer func() { _ = sqlDB.Close() }()
 	var mcpCalls int
 	mcpH := mcp.New(store.New(sqlDB, nil), mcp.Options{Mode: "full"})
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -408,7 +421,6 @@ func TestAgora_InvokeArgumentsPassThrough(t *testing.T) {
 	t.Parallel()
 	var lastMCP []byte
 	sqlDB := setupTestDB(t)
-	defer func() { _ = sqlDB.Close() }()
 	st := store.New(sqlDB, nil)
 	core := mcp.New(st, mcp.Options{Mode: "full"})
 	wrap := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -453,8 +465,7 @@ func TestAgora_InvokeArgumentsPassThrough(t *testing.T) {
 
 func TestAgora_InvokeToolError(t *testing.T) {
 	t.Parallel()
-	ts, _, cleanup := newAgoraTestServer(t, "full", true)
-	defer cleanup()
+	ts, _ := newAgoraTestServer(t, "full", true)
 	cl := &http.Client{}
 	body := []byte(`{"tool":"__no_such_tool__","arguments":{}}`)
 	resp := postRaw(t, cl, ts.URL+"/agora/v1/invoke", "application/json", body)
@@ -548,8 +559,7 @@ func TestAgora_JSONRPCErrorDataPassthrough(t *testing.T) {
 
 func TestAgora_InvokeMissingArgumentsKey(t *testing.T) {
 	t.Parallel()
-	ts, _, cleanup := newAgoraTestServer(t, "full", true)
-	defer cleanup()
+	ts, _ := newAgoraTestServer(t, "full", true)
 	cl := &http.Client{}
 	resp := postRaw(t, cl, ts.URL+"/agora/v1/invoke", "application/json", []byte(`{"tool":"system_getCapabilities"}`))
 	b, _ := io.ReadAll(resp.Body)
@@ -572,8 +582,7 @@ func TestAgora_InvokeMissingArgumentsKey(t *testing.T) {
 
 func TestAgora_InvokeArgumentsJSONNullNormalizes(t *testing.T) {
 	t.Parallel()
-	ts, _, cleanup := newAgoraTestServer(t, "full", true)
-	defer cleanup()
+	ts, _ := newAgoraTestServer(t, "full", true)
 	cl := &http.Client{}
 	resp := postRaw(t, cl, ts.URL+"/agora/v1/invoke", "application/json", []byte(`{"tool":"system_getCapabilities","arguments":null}`))
 	b, _ := io.ReadAll(resp.Body)
@@ -622,8 +631,7 @@ func TestAgora_InvokeResultAllowsArrayFromStructuredContent(t *testing.T) {
 
 func TestAgora_DiscoverEnvelopeHasRequiredTopLevelKeys(t *testing.T) {
 	t.Parallel()
-	ts, _, cleanup := newAgoraTestServer(t, "full", true)
-	defer cleanup()
+	ts, _ := newAgoraTestServer(t, "full", true)
 	cl := &http.Client{}
 	resp := postRaw(t, cl, ts.URL+"/agora/v1/discover", "application/json", []byte(`{}`))
 	b, _ := io.ReadAll(resp.Body)
@@ -644,8 +652,7 @@ func TestAgora_DiscoverEnvelopeHasRequiredTopLevelKeys(t *testing.T) {
 
 func TestAgora_AgoraRouteNotUnderMCP(t *testing.T) {
 	t.Parallel()
-	ts, _, cleanup := newAgoraTestServer(t, "full", true)
-	defer cleanup()
+	ts, _ := newAgoraTestServer(t, "full", true)
 	cl := &http.Client{}
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/agora/v1/discover", nil)
 	resp, _ := cl.Do(req)
@@ -657,8 +664,7 @@ func TestAgora_AgoraRouteNotUnderMCP(t *testing.T) {
 
 func TestAgora_AgoraV1RootJSON404(t *testing.T) {
 	t.Parallel()
-	ts, _, cleanup := newAgoraTestServer(t, "full", true)
-	defer cleanup()
+	ts, _ := newAgoraTestServer(t, "full", true)
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		req, _ := http.NewRequest(method, ts.URL+"/agora/v1", nil)
 		resp, err := http.DefaultClient.Do(req)
@@ -689,8 +695,7 @@ func TestAgora_AgoraV1RootJSON404(t *testing.T) {
 
 func TestAgora_DiscoverWhitespaceBodyOK(t *testing.T) {
 	t.Parallel()
-	ts, _, cleanup := newAgoraTestServer(t, "full", true)
-	defer cleanup()
+	ts, _ := newAgoraTestServer(t, "full", true)
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/agora/v1/discover", bytes.NewBufferString("   \n\t  "))
 	req.Header.Set("Content-Type", "application/json")
 	authorizeAgoraTestRequest(req)
@@ -721,11 +726,10 @@ func TestAgora_CookiePassthroughParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerAgoraTestDBCleanup(t, sqlDB)
 	if err := migrate.Apply(context.Background(), sqlDB); err != nil {
-		_ = sqlDB.Close()
 		t.Fatal(err)
 	}
-	defer func() { _ = sqlDB.Close() }()
 	st := store.New(sqlDB, nil)
 	user, err := st.BootstrapUser(context.Background(), "cookie@example.com", "Password123!", "Cookie Test")
 	if err != nil {
@@ -750,8 +754,9 @@ func TestAgora_CookiePassthroughParity(t *testing.T) {
 		MCPHandler:     wrapped,
 		AgoraHandler:   agora.New(wrapped, agora.Options{MaxRequestBytes: 1 << 20}),
 	})
+	registerAgoraTestAppCleanup(t, srv)
 	ts := httptest.NewServer(srv)
-	defer ts.Close()
+	t.Cleanup(ts.Close)
 	cl := &http.Client{}
 	want := "scrumboy_session=" + sessionToken
 	r1, _ := http.NewRequest(http.MethodPost, ts.URL+"/agora/v1/invoke", bytes.NewBufferString(`{"tool":"system_getCapabilities","arguments":{}}`))
@@ -790,8 +795,7 @@ func TestAgora_CookiePassthroughParity(t *testing.T) {
 
 func TestAgora_DiscoverToolsPayloadMatchesMCPToolsList(t *testing.T) {
 	t.Parallel()
-	ts, _, cleanup := newAgoraTestServer(t, "full", true)
-	defer cleanup()
+	ts, _ := newAgoraTestServer(t, "full", true)
 	cl := &http.Client{}
 	rpcBody := []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	rMCP := postRaw(t, cl, ts.URL+"/mcp/rpc", "application/json", rpcBody)
@@ -823,8 +827,7 @@ func TestAgora_DiscoverToolsPayloadMatchesMCPToolsList(t *testing.T) {
 
 func TestAgora_InvokeEmptyOrWhitespaceBodyMissingTool(t *testing.T) {
 	t.Parallel()
-	ts, _, cleanup := newAgoraTestServer(t, "full", true)
-	defer cleanup()
+	ts, _ := newAgoraTestServer(t, "full", true)
 	cl := &http.Client{}
 	for _, body := range []string{"", "   \n\t  "} {
 		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/agora/v1/invoke", bytes.NewBufferString(body))
@@ -855,7 +858,6 @@ func TestAgora_InvokeEmptyOrWhitespaceBodyMissingTool(t *testing.T) {
 func TestAgora_StandaloneHandlerNonAgoraPathJSON404(t *testing.T) {
 	t.Parallel()
 	sqlDB := setupTestDB(t)
-	defer func() { _ = sqlDB.Close() }()
 	h := agora.New(mcp.New(store.New(sqlDB, nil), mcp.Options{Mode: "full"}), agora.Options{MaxRequestBytes: 1 << 20})
 	ts := httptest.NewServer(h)
 	defer ts.Close()
@@ -888,8 +890,8 @@ func setupTestDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerAgoraTestDBCleanup(t, sqlDB)
 	if err := migrate.Apply(context.Background(), sqlDB); err != nil {
-		_ = sqlDB.Close()
 		t.Fatal(err)
 	}
 	return sqlDB

@@ -185,7 +185,10 @@ export class VoiceAgentSkillRegistry {
             boundCall = { ...call, arguments: { ...call.arguments, lane: task.handles.issue({ kind: 'lane', key: lane.key }) } };
         }
         if ('member' in args && args.member !== undefined) {
-            const response = await this.tool('members_list', { projectSlug: context.projectSlug }, signal);
+            const response = await this.tool('members_list', {
+                projectSlug: context.projectSlug,
+                includeImages: false,
+            }, signal);
             if (!Array.isArray(response.items))
                 return fail('stale');
             const members = [...new Map(response.items.map(member => [member.userId, member])).values()];
