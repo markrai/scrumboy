@@ -258,6 +258,7 @@ Malformed, invalid, expired, revoked, unbound, or wrong-resource Bearer tokens r
     "admin_createServiceAccount",
     "admin_listServiceAccounts",
     "admin_deleteServiceAccount",
+    "admin_setServiceAccountAutoJoin",
     "admin_createServiceToken",
     "admin_listServiceTokens",
     "admin_revokeServiceToken",
@@ -561,7 +562,7 @@ most 12 tiers and must retain one; an in-use tier cannot be deleted.
 **Administration**
 
 - `admin_listUsers`, `admin_updateUserRole`, `admin_updateUser`, `admin_deleteUser`
-- `admin_createServiceAccount`, `admin_listServiceAccounts`, `admin_deleteServiceAccount`
+- `admin_createServiceAccount`, `admin_listServiceAccounts`, `admin_deleteServiceAccount`, `admin_setServiceAccountAutoJoin`
 - `admin_createServiceToken`, `admin_listServiceTokens`, `admin_revokeServiceToken`
 
 Service-account administration is available only in authenticated Full Mode. Authorization is checked against the authenticated principal in the store transaction; request fields cannot substitute an actor, role, or identity classification.
@@ -571,6 +572,7 @@ Service-account administration is available only in authenticated Full Mode. Aut
 | `admin_createServiceAccount` | Allow | Allow | Deny | Deny |
 | `admin_listServiceAccounts` | Allow | Allow | Deny | Deny |
 | `admin_deleteServiceAccount` | Allow | Deny | Deny | Deny |
+| `admin_setServiceAccountAutoJoin` | Allow | Deny | Deny | Deny |
 | `admin_createServiceToken` | Allow | Deny | Deny | Deny |
 | `admin_listServiceTokens` | Allow | Allow | Deny | Deny |
 | `admin_revokeServiceToken` | Allow | Allow | Deny | Deny |
@@ -702,6 +704,7 @@ admin_deleteUser
 admin_createServiceAccount
 admin_listServiceAccounts
 admin_deleteServiceAccount
+admin_setServiceAccountAutoJoin
 admin_createServiceToken
 admin_listServiceTokens
 admin_revokeServiceToken

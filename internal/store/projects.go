@@ -809,6 +809,11 @@ func (s *Store) CreateProjectWithWorkflow(ctx context.Context, name string, work
 		}
 	}
 
+	// Opted-in service accounts (service_account_auto_join) join every new durable project.
+	if err := autoJoinServiceAccountsTx(ctx, tx, id, ownerUserID, nowMs); err != nil {
+		return Project{}, err
+	}
+
 	if workflow == nil {
 		if err := s.ensureDefaultWorkflowColumnsTx(ctx, tx, id); err != nil {
 			return Project{}, err

@@ -717,6 +717,16 @@ var adminSpecs = map[string]map[string]spec{
 			build: func(c *cmdCtx, _ *flagVals) (string, map[string]any, error) {
 				return "admin_createServiceAccount", map[string]any{"name": c.pos[0]}, nil
 			}},
+		"auto-join": {usage: "admin service-account auto-join <user-id> <viewer|contributor|maintainer|off>", pos: 2,
+			build: func(c *cmdCtx, _ *flagVals) (string, map[string]any, error) {
+				id, err := posInt(c, 0, "user id")
+				in := map[string]any{"userId": id}
+				if role := c.pos[1]; role != "off" {
+					in["role"] = role
+				}
+				return "admin_setServiceAccountAutoJoin", in, err
+			},
+			done: func(c *cmdCtx, _ *Result) string { return "Service account " + c.pos[0] + " auto-join: " + c.pos[1] }},
 		"delete": {usage: "admin service-account delete <user-id> [--yes]", pos: 1,
 			confirm: func(c *cmdCtx, _ *flagVals) string { return "delete service account " + c.pos[0] },
 			build: func(c *cmdCtx, _ *flagVals) (string, map[string]any, error) {

@@ -520,7 +520,7 @@ Grouped by domain. All are listed in `implementedTools` from capabilities.
 **admin**
 
 - `admin_listUsers`, `admin_updateUserRole`, `admin_updateUser`, `admin_deleteUser` - System-level user management (owner/admin system role, not project role).
-- `admin_createServiceAccount`, `admin_listServiceAccounts`, `admin_deleteServiceAccount` - Service-identity lifecycle with per-tool Owner/Admin authorization.
+- `admin_createServiceAccount`, `admin_listServiceAccounts`, `admin_deleteServiceAccount`, `admin_setServiceAccountAutoJoin` - Service-identity lifecycle with per-tool Owner/Admin authorization.
 - `admin_createServiceToken`, `admin_listServiceTokens`, `admin_revokeServiceToken` - One-time credential issuance and metadata-only discovery/revocation. See [the MCP permission matrix and examples](docs/mcp.md#available-tools).
 
 **webhooks**
@@ -908,6 +908,7 @@ System-level user management, gated by **system role** (owner/admin), not projec
 | `admin_createServiceAccount` | `name` | `data.account` with `userId`, `stableUserId`, `name`, `isService`, `createdAt`; requires **owner or admin** and issues no credential |
 | `admin_listServiceAccounts` | optional `limit`, `cursor` | `data.items`, bounded to service identities only; requires **owner or admin** |
 | `admin_deleteServiceAccount` | `userId` | `data` with `status: "deleted"`, `userId`; requires **owner**, refuses human targets and sole-Maintainer/owned-project conflicts |
+| `admin_setServiceAccountAutoJoin` | `userId`, optional `role` (`viewer`, `contributor`, `maintainer`; null/omitted turns it off) | `data` with `userId`, `autoJoin`, `role`, `projectsJoined`; requires **owner**. Opt-in, off by default: the account joins every durable project it is not yet in, and each durable project created afterwards, at `role`. Turning it off keeps memberships already granted |
 | `admin_createServiceToken` | `userId`, optional `name` | `data.token` with one-time `token` plus safe metadata; requires **owner** and a genuine service identity target |
 | `admin_listServiceTokens` | `userId`, optional `limit`, `cursor` | `data.items` with metadata only, never plaintext or hashes; requires **owner or admin** |
 | `admin_revokeServiceToken` | `tokenId` | `data` with `status: "revoked"`, `tokenId`; requires **owner or admin**, is idempotent, and never selects human-owned tokens |

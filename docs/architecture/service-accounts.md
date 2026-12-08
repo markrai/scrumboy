@@ -178,6 +178,7 @@ The Status column names the MCP tools. The Settings → Users **Service accounts
 | Create service account | Yes | Yes | No | No | Implemented: `admin_createServiceAccount` |
 | List service accounts | Yes | Yes | No | No | Implemented: `admin_listServiceAccounts` |
 | Delete service account | Yes | No | No | No | Implemented: `admin_deleteServiceAccount` |
+| Set auto-join (join every durable project) | Yes | **No** | No | No | Implemented: `admin_setServiceAccountAutoJoin` |
 | Mint service token | Yes | **No** | No | No | Implemented: `admin_createServiceToken` |
 | List service tokens (metadata) | Yes | Yes | No | No | Implemented: `admin_listServiceTokens` |
 | Revoke service token | Yes | Yes | No | No | Implemented: `admin_revokeServiceToken` |
@@ -207,6 +208,18 @@ Owners already have comparable reach, because an Owner can issue a password-rese
 - Only the system **Owner** may mint credentials for a service account in the initial implementation.
 - An **Admin** may create and list service accounts but cannot mint their credentials, so credential issuance cannot be used to impersonate an identity with project permissions the Admin lacks.
 - Owners and Admins may revoke, because revoking only reduces access.
+
+### Optional auto-join
+
+**Implemented. Off by default.** Project access for a service account is explicit, so a new board has no integration access until a Maintainer adds the account. An integration that should see every board can be opted in with `admin_setServiceAccountAutoJoin` (`scrumboy-cli admin service-account auto-join <id> <role>`), which stores one row in `service_account_auto_join` (migration 104).
+
+- Enabling adds the account, at the chosen role (`viewer`, `contributor` or `maintainer`, never `owner`), to every **durable** project it is not already in, in the same transaction. Memberships it already has keep their role.
+- `CreateProjectWithWorkflow` and the durable Trello import then add every opted-in account to the new project, in the project's creating transaction. Expiring link boards, backup restores and bulk imports are not covered; enabling again (same role) backfills them.
+- Changing the role affects future projects only. Seats already granted keep their old role, so lowering the role does not reduce existing access.
+- Disabling removes only the setting. Memberships already granted stay, so ordinary member management can revoke them.
+- Only the system **Owner** may change it. An Admin cannot, because `AddProjectMember` has no system-role override and this would otherwise be a way around it (the same reasoning as decision A).
+- An Owner who enables it at `maintainer` and mints a token for the account can reach every project, including ones created later. An Owner already has comparable reach (see "Minting is an indirect project-access path"), but the grant is standing, so prefer `viewer` or `contributor` unless the integration manages boards.
+- Enabling and disabling write an instance audit event (`service_account_auto_join_set` / `_cleared`). Each join also writes the usual `member_added` project audit event, with `auto_join: true` in its metadata.
 
 ### A service Maintainer has the whole Maintainer role
 

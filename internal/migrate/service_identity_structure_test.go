@@ -169,6 +169,8 @@ var userReferenceClasses = map[string]string{
 	"projects.owner_user_id":   "project",
 	"projects.creator_user_id": "project",
 	"project_members.user_id":  "project",
+	// An Owner-only opt-in that adds the account to projects through project_members.
+	"service_account_auto_join.user_id": "project",
 
 	// The machine-authentication channel, deliberately open to service accounts.
 	"api_tokens.user_id": "machine",

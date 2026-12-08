@@ -7,10 +7,12 @@ import (
 )
 
 const (
-	instanceActionServiceAccountCreated = "service_account_created"
-	instanceActionServiceAccountDeleted = "service_account_deleted"
-	instanceActionServiceTokenCreated   = "service_token_created"
-	instanceActionServiceTokenRevoked   = "service_token_revoked"
+	instanceActionServiceAccountCreated  = "service_account_created"
+	instanceActionServiceAccountDeleted  = "service_account_deleted"
+	instanceActionServiceAutoJoinSet     = "service_account_auto_join_set"
+	instanceActionServiceAutoJoinCleared = "service_account_auto_join_cleared"
+	instanceActionServiceTokenCreated    = "service_token_created"
+	instanceActionServiceTokenRevoked    = "service_token_revoked"
 )
 
 func userPublicIDTx(ctx context.Context, tx *sql.Tx, userID int64) (string, error) {

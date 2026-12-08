@@ -233,6 +233,9 @@ func (s *Store) insertTrelloDurableProjectRow(ctx context.Context, tx *sql.Tx, n
 				return 0, Project{}, fmt.Errorf("ensure Trello maintainer membership: %w", err)
 			}
 		}
+		if err := autoJoinServiceAccountsTx(ctx, tx, projectID, ownerUserID, nowMs); err != nil {
+			return 0, Project{}, err
+		}
 		return projectID, Project{
 			ID:                 projectID,
 			Name:               name,
