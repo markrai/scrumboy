@@ -131,6 +131,45 @@ func TestServiceAccountREST_AdminCanListAndCreateButNotMintOrDelete(t *testing.T
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("admin delete: %d %s, want 403", resp.StatusCode, body)
 	}
+	autoJoinURL := fmt.Sprintf("%s/api/admin/service-accounts/%d/auto-join", f.ts, f.svc.ID)
+	resp, body = doJSON(t, admin, http.MethodPatch, autoJoinURL, map[string]any{"role": "viewer"}, nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("admin auto-join mutation: %d %s, want 403", resp.StatusCode, body)
+	}
+}
+
+func TestServiceAccountREST_AutoJoinPolicyAndExplicitBackfill(t *testing.T) {
+	f, _ := newServiceAccountHTTPFixture(t)
+	ctx := store.WithUserID(context.Background(), f.ownerID)
+	project, err := f.st.CreateProject(ctx, "Existing auto-join project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := fmt.Sprintf("%s/api/admin/service-accounts/%d/auto-join", f.ts, f.svc.ID)
+
+	resp, body := doJSON(t, f.owner, http.MethodPatch, url, map[string]any{"role": "viewer"}, nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"projectsJoined":0`) {
+		t.Fatalf("policy update: %d %s", resp.StatusCode, body)
+	}
+	if role, err := f.st.GetProjectRole(context.Background(), project.ID, f.svc.ID); err != nil || role != "" {
+		t.Fatalf("ordinary policy update restored membership: role=%q err=%v", role, err)
+	}
+
+	resp, body = doJSON(t, f.owner, http.MethodPatch, url, map[string]any{"role": "viewer", "backfill": true}, nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"projectsJoined":1`) {
+		t.Fatalf("explicit backfill: %d %s", resp.StatusCode, body)
+	}
+	if role, err := f.st.GetProjectRole(context.Background(), project.ID, f.svc.ID); err != nil || role != store.RoleViewer {
+		t.Fatalf("backfilled role=%q err=%v", role, err)
+	}
+
+	resp, body = doJSON(t, f.owner, http.MethodPatch, url, map[string]any{"role": nil}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("disable: %d %s", resp.StatusCode, body)
+	}
+	if role, err := f.st.GetProjectRole(context.Background(), project.ID, f.svc.ID); err != nil || role != store.RoleViewer {
+		t.Fatalf("disable revoked membership: role=%q err=%v", role, err)
+	}
 }
 
 // Admins may revoke service tokens (reducing access only); Owners mint, Admins revoke.
@@ -179,6 +218,7 @@ func TestServiceAccountREST_PlainUserAndAnonymousAreRejected(t *testing.T) {
 		{http.MethodGet, tokensURL},
 		{http.MethodPost, tokensURL},
 		{http.MethodDelete, fmt.Sprintf("%s/api/admin/service-accounts/%d", f.ts, f.svc.ID)},
+		{http.MethodPatch, fmt.Sprintf("%s/api/admin/service-accounts/%d/auto-join", f.ts, f.svc.ID)},
 		{http.MethodDelete, f.ts + "/api/admin/service-tokens/1"},
 	} {
 		resp, body := doJSON(t, user, tc.method, tc.url, map[string]any{"name": "x"}, nil)
@@ -206,6 +246,8 @@ func TestServiceAccountREST_Validation(t *testing.T) {
 		{"huge limit", http.MethodGet, base + "?limit=100000", nil, http.StatusBadRequest},
 		{"bad id", http.MethodDelete, base + "/abc", nil, http.StatusBadRequest},
 		{"wrong method on id", http.MethodGet, fmt.Sprintf("%s/%d", base, f.svc.ID), nil, http.StatusMethodNotAllowed},
+		{"invalid auto-join role", http.MethodPatch, fmt.Sprintf("%s/%d/auto-join", base, f.svc.ID), map[string]any{"role": "owner"}, http.StatusBadRequest},
+		{"backfill while disabled", http.MethodPatch, fmt.Sprintf("%s/%d/auto-join", base, f.svc.ID), map[string]any{"backfill": true}, http.StatusBadRequest},
 		{"unknown subpath", http.MethodGet, fmt.Sprintf("%s/%d/nope", base, f.svc.ID), nil, http.StatusNotFound},
 		{"bad token cursor", http.MethodGet, fmt.Sprintf("%s/%d/tokens?cursor=x", base, f.svc.ID), nil, http.StatusBadRequest},
 		{"bad token id", http.MethodDelete, f.ts + "/api/admin/service-tokens/0", nil, http.StatusBadRequest},
@@ -386,6 +428,7 @@ func TestServiceAccountREST_CSRFRequiredOnMutations(t *testing.T) {
 	}{
 		{http.MethodPost, f.ts + "/api/admin/service-accounts"},
 		{http.MethodDelete, fmt.Sprintf("%s/api/admin/service-accounts/%d", f.ts, f.svc.ID)},
+		{http.MethodPatch, fmt.Sprintf("%s/api/admin/service-accounts/%d/auto-join", f.ts, f.svc.ID)},
 		{http.MethodPost, fmt.Sprintf("%s/api/admin/service-accounts/%d/tokens", f.ts, f.svc.ID)},
 		{http.MethodDelete, f.ts + "/api/admin/service-tokens/1"},
 	}

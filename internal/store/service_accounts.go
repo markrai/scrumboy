@@ -161,7 +161,7 @@ VALUES (?, ?, ?, NULL, 0, 'user', ?, 1)`, id, email, name, nowMs); err != nil {
 		if err != nil {
 			return User{}, err
 		}
-		if err := s.insertInstanceAuditEventTx(ctx, tx, requesterID, actorPublicID, instanceActionServiceAccountCreated, id, publicID, nil); err != nil {
+		if err := s.insertInstanceAuditEventTx(ctx, tx, requesterID, actorPublicID, instanceActionServiceAccountCreated, id, publicID, nil, nil); err != nil {
 			return User{}, err
 		}
 	}

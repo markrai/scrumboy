@@ -54,6 +54,8 @@ func TestManagementCommandsMapToTools(t *testing.T) {
 		{[]string{"admin", "users", "delete", "2", "--yes"}, "admin_deleteUser", map[string]any{"userId": 2.0}},
 		{[]string{"admin", "service-account", "create", "ci-bot"}, "admin_createServiceAccount", map[string]any{"name": "ci-bot"}},
 		{[]string{"admin", "service-account", "list"}, "admin_listServiceAccounts", map[string]any{}},
+		{[]string{"admin", "service-account", "auto-join", "8", "viewer", "--backfill", "--yes"}, "admin_setServiceAccountAutoJoin", map[string]any{"userId": 8.0, "role": "viewer", "backfill": true}},
+		{[]string{"admin", "service-account", "auto-join", "8", "off"}, "admin_setServiceAccountAutoJoin", map[string]any{"userId": 8.0, "backfill": false}},
 		{[]string{"admin", "service-account", "delete", "8", "--yes"}, "admin_deleteServiceAccount", map[string]any{"userId": 8.0}},
 		{[]string{"admin", "service-token", "create", "8", "--name", "ci"}, "admin_createServiceToken", map[string]any{"userId": 8.0, "name": "ci"}},
 		{[]string{"admin", "service-token", "list", "8"}, "admin_listServiceTokens", map[string]any{"userId": 8.0}},
@@ -101,13 +103,15 @@ func TestManagementUsageErrors(t *testing.T) {
 	srv, calls := fakeServer(t, nil)
 	h := newHarness(t, srv.URL, nil) // no default project
 	for _, args := range [][]string{
-		{"member", "list"},                                             // needs a project
-		{"member", "add", "9"},                                         // --role missing
-		{"column", "update", "doing", "--name", "x"},                   // --color missing
-		{"column", "update", "doing", "--name", "x", "--color", "red"}, // bad color
-		{"webhook", "create", "https://x.test"},                        // no events
-		{"sprint", "update", "3"},                                      // nothing to update
-		{"tag", "color", "bug"},                                        // missing color
+		{"member", "list"},                                                  // needs a project
+		{"member", "add", "9"},                                              // --role missing
+		{"column", "update", "doing", "--name", "x"},                        // --color missing
+		{"column", "update", "doing", "--name", "x", "--color", "red"},      // bad color
+		{"webhook", "create", "https://x.test"},                             // no events
+		{"sprint", "update", "3"},                                           // nothing to update
+		{"tag", "color", "bug"},                                             // missing color
+		{"admin", "service-account", "auto-join", "8", "owner"},             // invalid project role
+		{"admin", "service-account", "auto-join", "8", "off", "--backfill"}, // cannot backfill while disabling
 		{"admin", "bogus"},
 	} {
 		if code := h.run(args...); code != 2 {
@@ -116,6 +120,32 @@ func TestManagementUsageErrors(t *testing.T) {
 	}
 	if len(*calls) != 0 {
 		t.Errorf("invalid invocations must not reach the server")
+	}
+}
+
+func TestServiceAccountAutoJoinBackfillConfirmationAndResult(t *testing.T) {
+	const response = `{"ok":true,"data":{"userId":8,"autoJoin":true,"previousRole":"contributor","role":"viewer","projectsJoined":17,"operation":"policy_role_changed_and_backfill"},"meta":{}}`
+	srv, calls := fakeServer(t, map[string]string{"admin_setServiceAccountAutoJoin": response})
+	h := newHarness(t, srv.URL, nil)
+	h.app.isTTY = true
+	h.app.in = strings.NewReader("n\n")
+	if code := h.run("admin", "service-account", "auto-join", "8", "viewer", "--backfill"); code != 1 {
+		t.Fatalf("declined backfill exit = %d, want 1", code)
+	}
+	if len(*calls) != 0 {
+		t.Fatal("declined backfill must not reach the server")
+	}
+	if !strings.Contains(h.err.String(), "every existing durable project") {
+		t.Fatalf("confirmation did not describe broad scope: %q", h.err)
+	}
+
+	h.err.Reset()
+	h.app.in = strings.NewReader("y\n")
+	if code := h.run("admin", "service-account", "auto-join", "8", "viewer", "--backfill"); code != 0 {
+		t.Fatalf("accepted backfill exit = %d: %s", code, h.err)
+	}
+	if !strings.Contains(h.out.String(), "added 17 existing membership(s)") {
+		t.Fatalf("result did not report actual membership count: %q", h.out)
 	}
 }
 

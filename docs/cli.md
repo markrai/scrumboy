@@ -102,6 +102,9 @@ scrumboy-cli todo move demo/12 done
 scrumboy-cli todo link demo/12 15 --type blocks
 scrumboy-cli sprint create "Sprint 4" --start 2026-12-01 --end 2026-12-14 -p demo
 scrumboy-cli member add 7 --role contributor -p demo
+scrumboy-cli admin service-account auto-join 8 viewer
+scrumboy-cli admin service-account auto-join 8 viewer --backfill # prompts before the broad grant
+scrumboy-cli admin service-account auto-join 8 off             # does not revoke memberships
 scrumboy-cli webhook create https://example.com/hook --event todo.created -p demo
 scrumboy-cli dashboard todos
 scrumboy-cli metrics burndown -p demo
@@ -146,6 +149,14 @@ Commands (run `scrumboy-cli <command> -h` for flags):
   filter.
 - Destructive commands (anything named `delete`, `remove` or `revoke`) need
   `--yes` unless run interactively.
+- `admin service-account auto-join <id> <viewer|contributor|maintainer|off>` is
+  Owner-only and changes the future-project policy. It is off by default and
+  existing membership roles are never overwritten. `--backfill` explicitly
+  adds missing memberships on all existing durable projects, reports the
+  actual inserted count, and requires interactive confirmation or `--yes`.
+  Turning the policy `off` never revokes memberships. A Maintainer service
+  account receives the full established project Maintainer authority,
+  including project administration and deletion where permitted.
 - `--json` prints JSON for scripting. Many list commands emit a JSON array of
   rows; `todo archived --json` instead emits an object
   `{ "items", "nextCursor", "hasMore" }` so single-page output keeps pagination

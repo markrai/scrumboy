@@ -31,8 +31,9 @@ Service accounts are managed under Settings → Users in a dedicated **Service a
 | List / revoke service tokens | Yes | Yes |
 | Mint a service token | Yes | No |
 | Delete a service account | Yes | No |
+| Set future-project auto-join / explicitly backfill | Yes | No |
 
-Service accounts hold **no** system role. Project access is membership-only (`project_members`), never implied by Owner/Admin status on the actor or the account. In the UI they are excluded from the human User Management table; `GET /api/admin/users` still returns them with `isService: true`.
+Service accounts hold **no** system role. Project access is membership-only (`project_members`), never implied by Owner/Admin status on the actor or the account. Auto-join is opt-in and off by default: policy edits affect future durable projects, while a separate explicit backfill adds missing existing-project memberships. Existing roles are preserved, and disabling does not revoke. A service account granted Maintainer has the full project Maintainer role, including project administration and deletion where permitted, but no system administration. In the UI service identities are excluded from the human User Management table; `GET /api/admin/users` still returns them with `isService: true`.
 
 ---
 

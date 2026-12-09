@@ -9,8 +9,10 @@ import (
 	"testing"
 )
 
-// requiredServiceTriggers maps each protective trigger to the table it must be attached to.
-func requiredServiceTriggers() map[string]string {
+// requiredServiceTriggersThrough081 maps the service-identity triggers present at the end of
+// migration 081. Historical upgrade tests use this boundary rather than requiring protections
+// introduced by later migrations.
+func requiredServiceTriggersThrough081() map[string]string {
 	required := map[string]string{
 		"trg_users_is_service_immutable":                  "users",
 		"trg_users_service_reject_inherited_references":   "users",
@@ -25,11 +27,23 @@ func requiredServiceTriggers() map[string]string {
 	return required
 }
 
-// missingServiceProtections lists every part of migrations 080 and 081's protection absent from a schema.
+// requiredServiceTriggers is the complete protection set at the end of the current chain.
+func requiredServiceTriggers() map[string]string {
+	required := requiredServiceTriggersThrough081()
+	required["trg_service_account_auto_join_require_service_insert"] = "service_account_auto_join"
+	required["trg_service_account_auto_join_require_service_update"] = "service_account_auto_join"
+	return required
+}
+
+// missingServiceProtections lists every service-identity protection absent from the final schema.
 func missingServiceProtections(t *testing.T, sqlDB *sql.DB) []string {
+	return missingServiceProtectionsFor(t, sqlDB, requiredServiceTriggers())
+}
+
+func missingServiceProtectionsFor(t *testing.T, sqlDB *sql.DB, required map[string]string) []string {
 	t.Helper()
 	var missing []string
-	for name, table := range requiredServiceTriggers() {
+	for name, table := range required {
 		var attachedTo, body string
 		err := sqlDB.QueryRow(`SELECT tbl_name, sql FROM sqlite_master WHERE type = 'trigger' AND name = ?`, name).Scan(&attachedTo, &body)
 		switch {
@@ -67,23 +81,27 @@ func TestMigration080ProtectionsSurviveChain(t *testing.T) {
 	if missing := missingServiceProtections(t, sqlDB); len(missing) != 0 {
 		t.Fatalf("the migration chain lost service-account protection:\n  %s", strings.Join(missing, "\n  "))
 	}
-	if n := len(requiredServiceTriggers()); n != 16 {
-		t.Fatalf("required trigger list has %d entries, want 16", n)
+	if n := len(requiredServiceTriggers()); n != 18 {
+		t.Fatalf("required trigger list has %d entries, want 18", n)
 	}
 	// Names can survive while behaviour does not, so exercise the protections on the final schema.
 	insertServiceRow(t, sqlDB, 1, validServiceEmail)
+	if _, err := sqlDB.Exec(`INSERT INTO users(id, email, name, created_at, system_role, is_service) VALUES (2, 'human@example.com', 'human', 1, 'user', 0)`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := sqlDB.Exec(`INSERT INTO projects(id, name, slug, estimation_mode, last_activity_at, created_at, updated_at) VALUES (1, 'host', 'svc-host', 'MODIFIED_FIBONACCI', 1, 1, 1)`); err != nil {
 		t.Fatal(err)
 	}
 	const checkFailure, triggerFailure = "users_service_identity", "service identity:"
 	for name, tc := range map[string]struct{ stmt, want string }{
-		"role":       {`UPDATE users SET system_role = 'owner' WHERE id = 1`, checkFailure},
-		"password":   {`UPDATE users SET password_hash = 'x' WHERE id = 1`, checkFailure},
-		"type":       {`UPDATE users SET is_service = 0 WHERE id = 1`, triggerFailure},
-		"session":    {`INSERT INTO sessions(user_id, token_hash, created_at, expires_at, last_seen_at) VALUES (1, 'h', 1, 2, 1)`, triggerFailure},
-		"project":    {`INSERT INTO projects(name, slug, estimation_mode, owner_user_id, last_activity_at, created_at, updated_at) VALUES ('p', 'svc-owned', 'MODIFIED_FIBONACCI', 1, 1, 1, 1)`, triggerFailure},
-		"temp board": {`INSERT INTO projects(name, slug, estimation_mode, creator_user_id, last_activity_at, expires_at, created_at, updated_at) VALUES ('p', 'svc-temp', 'MODIFIED_FIBONACCI', 1, 1, 2, 1, 1)`, triggerFailure},
-		"owner role": {`INSERT INTO project_members(project_id, user_id, role, created_at) VALUES (1, 1, 'owner', 1)`, triggerFailure},
+		"role":            {`UPDATE users SET system_role = 'owner' WHERE id = 1`, checkFailure},
+		"password":        {`UPDATE users SET password_hash = 'x' WHERE id = 1`, checkFailure},
+		"type":            {`UPDATE users SET is_service = 0 WHERE id = 1`, triggerFailure},
+		"session":         {`INSERT INTO sessions(user_id, token_hash, created_at, expires_at, last_seen_at) VALUES (1, 'h', 1, 2, 1)`, triggerFailure},
+		"project":         {`INSERT INTO projects(name, slug, estimation_mode, owner_user_id, last_activity_at, created_at, updated_at) VALUES ('p', 'svc-owned', 'MODIFIED_FIBONACCI', 1, 1, 1, 1)`, triggerFailure},
+		"temp board":      {`INSERT INTO projects(name, slug, estimation_mode, creator_user_id, last_activity_at, expires_at, created_at, updated_at) VALUES ('p', 'svc-temp', 'MODIFIED_FIBONACCI', 1, 1, 2, 1, 1)`, triggerFailure},
+		"owner role":      {`INSERT INTO project_members(project_id, user_id, role, created_at) VALUES (1, 1, 'owner', 1)`, triggerFailure},
+		"human auto-join": {`INSERT INTO service_account_auto_join(user_id, role, created_at) VALUES (2, 'viewer', 1)`, triggerFailure},
 	} {
 		// Name the expected failure: an unrelated constraint rejecting the row would prove nothing.
 		if _, err := sqlDB.Exec(tc.stmt); err == nil || !strings.Contains(err.Error(), tc.want) {

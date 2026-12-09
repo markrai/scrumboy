@@ -211,15 +211,16 @@ Owners already have comparable reach, because an Owner can issue a password-rese
 
 ### Optional auto-join
 
-**Implemented. Off by default.** Project access for a service account is explicit, so a new board has no integration access until a Maintainer adds the account. An integration that should see every board can be opted in with `admin_setServiceAccountAutoJoin` (`scrumboy-cli admin service-account auto-join <id> <role>`), which stores one row in `service_account_auto_join` (migration 104).
+**Implemented. Off by default.** Project access for a service account is explicit, so a new board has no integration access until a Maintainer adds the account. An integration that should see every future durable board can be opted in through Settings, `admin_setServiceAccountAutoJoin`, or `scrumboy-cli admin service-account auto-join <id> <role>`. The policy stores one row in `service_account_auto_join` (migration 104); database triggers require the target to remain a genuine service identity.
 
-- Enabling adds the account, at the chosen role (`viewer`, `contributor` or `maintainer`, never `owner`), to every **durable** project it is not already in, in the same transaction. Memberships it already has keep their role.
-- `CreateProjectWithWorkflow` and the durable Trello import then add every opted-in account to the new project, in the project's creating transaction. Expiring link boards, backup restores and bulk imports are not covered; enabling again (same role) backfills them.
-- Changing the role affects future projects only. Seats already granted keep their old role, so lowering the role does not reduce existing access.
-- Disabling removes only the setting. Memberships already granted stay, so ordinary member management can revoke them.
+- Setting or changing the role (`viewer`, `contributor` or `maintainer`, never `owner`) changes the **future-project policy only**. It does not scan existing projects. Existing memberships retain their roles.
+- An explicit `backfill: true` request (CLI `--backfill`) reconciles missing memberships on existing durable, promoted projects. It uses targeted conflict handling, preserves every existing role and reports the number of rows actually inserted. Because ordinary policy edits never reconcile, a membership deliberately removed by a project Maintainer stays removed until an Owner explicitly backfills again.
+- Every durable creation path applies current policies in its creating transaction: ordinary creation, durable Trello import, backup Create Copy, a new Merge destination, and promoted Replace/SBZ imports. Staged imports are granted only in the final promotion transaction. Temporary, expiring, staged, failed and otherwise unpromoted projects never receive a grant.
+- Disabling removes only the setting. It never revokes existing memberships; ordinary member management is the explicit revocation path.
 - Only the system **Owner** may change it. An Admin cannot, because `AddProjectMember` has no system-role override and this would otherwise be a way around it (the same reasoning as decision A).
 - An Owner who enables it at `maintainer` and mints a token for the account can reach every project, including ones created later. An Owner already has comparable reach (see "Minting is an indirect project-access path"), but the grant is standing, so prefer `viewer` or `contributor` unless the integration manages boards.
-- Enabling and disabling write an instance audit event (`service_account_auto_join_set` / `_cleared`). Each join also writes the usual `member_added` project audit event, with `auto_join: true` in its metadata.
+- Enabling, changing, reconciling and disabling write an instance audit event (`service_account_auto_join_set` / `_cleared`) with `previous_role`, `new_role`, `membership_grant_count` and `operation_type`. Each actual join writes the usual `member_added` project audit event with `auto_join: true` and its operation type; manual additions use `operation_type: manual`.
+- Store audit records are part of the mutation transaction. The authenticated REST surface publishes the existing member-update realtime events only after a successful commit and only for rows actually inserted. MCP retains its established request/response-only membership mutation contract.
 
 ### A service Maintainer has the whole Maintainer role
 
@@ -331,7 +332,7 @@ The archive never holds a plaintext or hash, so an archived token can never auth
 - The same event shape as [audit-trail.md](../audit-trail.md): actor, past-tense action, target type, target ID, JSON metadata from a Go map, and a Unix-millisecond timestamp generated in Go.
 - Append-only, enforced by triggers.
 - The actor and target are not foreign keys, so history outlives the account. Service identities are identified by their stable `public_id`.
-- The events to record: account creation and deletion, and token minting and revocation, with actor, target public ID, token ID, and time. The shared `DeleteUser` transaction reads `users.is_service` for the target and records every successful service-identity deletion, including generic MCP and REST administration paths; it never infers identity from email or token lifecycle flags. A refused deletion changes nothing and records nothing.
+- The events to record: account creation and deletion, token minting and revocation, and auto-join policy/backfill operations, with actor, target public ID and time. Auto-join metadata also records the previous/new role, actual inserted-membership count and operation type. The shared `DeleteUser` transaction reads `users.is_service` for the target and records every successful service-identity deletion, including generic MCP and REST administration paths; it never infers identity from email or token lifecycle flags. A refused deletion changes nothing and records nothing.
 
 **Transactional guarantee:** when the stream is enabled, an event is written on the same transaction as the action it records, through one helper in the style of `insertAuditEventTx`. They commit or roll back together, so a failed audit write fails the action rather than leaving it unrecorded.
 

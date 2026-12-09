@@ -63,7 +63,7 @@ func TestServiceAccount_AutoJoinCoversTrelloImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	role := store.RoleViewer
-	if _, err := st.SetServiceAccountAutoJoin(ctx, owner.ID, svc.ID, &role); err != nil {
+	if _, err := st.SetServiceAccountAutoJoin(ctx, owner.ID, svc.ID, &role, false); err != nil {
 		t.Fatal(err)
 	}
 	bundle := buildBundle(t)

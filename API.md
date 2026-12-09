@@ -376,6 +376,7 @@ Thin session-cookie REST surface for the Settings → Users **Service accounts**
 |--------|------|------|-------|---------|
 | `GET` | `/api/admin/service-accounts?limit=&cursor=` | — | Owner or Admin | `200` `{ "items": [ serviceAccountJSON ], "nextCursor": string \| null }` |
 | `POST` | `/api/admin/service-accounts` | `{ "name" }` | Owner or Admin | `201` `serviceAccountJSON` |
+| `PATCH` | `/api/admin/service-accounts/{id}/auto-join` | `{ "role": "viewer" \| "contributor" \| "maintainer" \| null, "backfill"?: boolean }` | Owner only | `200` `{ "userId", "autoJoin", "previousRole"?, "role"?, "projectsJoined", "operation" }` |
 | `DELETE` | `/api/admin/service-accounts/{id}` | — | Owner only | `200` `{ "status": "deleted", "userId" }` |
 | `GET` | `/api/admin/service-accounts/{id}/tokens?limit=&cursor=` | — | Owner or Admin | `200` `{ "items": [ serviceTokenJSON ], "nextCursor": string \| null }` |
 | `POST` | `/api/admin/service-accounts/{id}/tokens` | `{ "name"? }` | Owner only | `201` `serviceTokenJSON` fields plus `"token"` (plaintext once); `Cache-Control: no-store` |
@@ -383,13 +384,13 @@ Thin session-cookie REST surface for the Settings → Users **Service accounts**
 
 **Schemas (Go JSON):**
 
-- `serviceAccountJSON`: `{ "userId", "stableUserId", "name", "createdAt" }`
+- `serviceAccountJSON`: `{ "userId", "stableUserId", "name", "createdAt", "autoJoinRole"? }`
 - `serviceTokenJSON`: `{ "tokenId", "userId", "name?", "createdAt", "lastUsedAt?", "revokedAt?" }`
 - Mint (`POST …/tokens`) returns the metadata fields above plus `"token"` — the opaque secret is shown **only on create**; listings never include plaintext or hashes.
 
 **Pagination:** `limit` defaults to **20**, maximum **100**. Pass `cursor` from the previous page’s `nextCursor`; `nextCursor` is `null` when there is no further page.
 
-**Roles:** list accounts, create accounts, list tokens, and revoke tokens require system **Owner or Admin**. Delete account and mint token are **Owner only**. Service accounts hold no system role; project access is membership-only (see [`docs/roles-and-permissions.md`](docs/roles-and-permissions.md) and [`docs/architecture/service-accounts.md`](docs/architecture/service-accounts.md)).
+**Roles:** list accounts, create accounts, list tokens, and revoke tokens require system **Owner or Admin**. Delete account, mint token and change auto-join are **Owner only**. Service accounts hold no system role; project access is membership-only (see [`docs/roles-and-permissions.md`](docs/roles-and-permissions.md) and [`docs/architecture/service-accounts.md`](docs/architecture/service-accounts.md)). Auto-join is off by default. A role update affects future durable projects only; `backfill: true` explicitly adds missing memberships to existing durable projects and returns the number actually inserted. Existing roles are preserved, and disabling the policy does not revoke memberships.
 
 ### Service token archive
 
@@ -908,7 +909,7 @@ System-level user management, gated by **system role** (owner/admin), not projec
 | `admin_createServiceAccount` | `name` | `data.account` with `userId`, `stableUserId`, `name`, `isService`, `createdAt`; requires **owner or admin** and issues no credential |
 | `admin_listServiceAccounts` | optional `limit`, `cursor` | `data.items`, bounded to service identities only; requires **owner or admin** |
 | `admin_deleteServiceAccount` | `userId` | `data` with `status: "deleted"`, `userId`; requires **owner**, refuses human targets and sole-Maintainer/owned-project conflicts |
-| `admin_setServiceAccountAutoJoin` | `userId`, optional `role` (`viewer`, `contributor`, `maintainer`; null/omitted turns it off) | `data` with `userId`, `autoJoin`, `role`, `projectsJoined`; requires **owner**. Opt-in, off by default: the account joins every durable project it is not yet in, and each durable project created afterwards, at `role`. Turning it off keeps memberships already granted |
+| `admin_setServiceAccountAutoJoin` | `userId`, optional `role` (`viewer`, `contributor`, `maintainer`; null/omitted turns it off), optional `backfill` | `data` with `userId`, `autoJoin`, optional `previousRole`/`role`, actual `projectsJoined`, and `operation`; requires **owner**. Opt-in and off by default. Policy edits affect future durable projects only; `backfill: true` explicitly fills missing existing-project memberships. Existing roles are preserved and turning it off never revokes membership |
 | `admin_createServiceToken` | `userId`, optional `name` | `data.token` with one-time `token` plus safe metadata; requires **owner** and a genuine service identity target |
 | `admin_listServiceTokens` | `userId`, optional `limit`, `cursor` | `data.items` with metadata only, never plaintext or hashes; requires **owner or admin** |
 | `admin_revokeServiceToken` | `tokenId` | `data` with `status: "revoked"`, `tokenId`; requires **owner or admin**, is idempotent, and never selects human-owned tokens |

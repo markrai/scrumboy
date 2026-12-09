@@ -75,6 +75,7 @@ export async function renderServiceAccountsSectionHTML(isOwner) {
           <thead>
             <tr>
               <th data-i18n-text="settings.serviceAccounts.table.name">Name</th>
+              <th data-i18n-text="settings.serviceAccounts.autoJoin.column">Auto-join</th>
               <th data-i18n-text="settings.serviceAccounts.table.created">Created</th>
               <th data-i18n-text="settings.users.table.actions">Actions</th>
             </tr>
@@ -83,10 +84,24 @@ export async function renderServiceAccountsSectionHTML(isOwner) {
             ${items.map((a) => `
               <tr>
                 <td>${escapeHTML(a.name)}</td>
+                <td>
+                  ${isOwner ? `
+                    <div class="users-table__actions">
+                      <label class="sr-only" for="saAutoJoinRole-${a.userId}" data-i18n-text="settings.serviceAccounts.autoJoin.roleLabel">Role for future projects</label>
+                      <select class="input" id="saAutoJoinRole-${a.userId}" data-action="sa-auto-join-role" data-sa-id="${a.userId}" aria-describedby="serviceAccountAutoJoinHelp">
+                        <option value="viewer" ${!a.autoJoinRole || a.autoJoinRole === "viewer" ? "selected" : ""} data-i18n-text="board.members.role.viewer">Viewer</option>
+                        <option value="contributor" ${a.autoJoinRole === "contributor" ? "selected" : ""} data-i18n-text="board.members.role.contributor">Contributor</option>
+                        <option value="maintainer" ${a.autoJoinRole === "maintainer" ? "selected" : ""} data-i18n-text="board.members.role.maintainer">Maintainer</option>
+                      </select>
+                      <button class="btn btn--ghost btn--small" data-action="sa-auto-join-save" data-sa-id="${a.userId}" data-i18n-text="settings.serviceAccounts.autoJoin.save">${a.autoJoinRole ? "Update" : "Enable"}</button>
+                      ${a.autoJoinRole ? `<button class="btn btn--ghost btn--small" data-action="sa-auto-join-disable" data-sa-id="${a.userId}" data-i18n-text="settings.serviceAccounts.autoJoin.disable">Disable</button>` : ""}
+                    </div>` : `<span>${a.autoJoinRole ? escapeHTML(a.autoJoinRole) : `<span class="muted" data-i18n-text="settings.serviceAccounts.autoJoin.off">Off</span>`}</span>`}
+                </td>
                 <td>${escapeHTML(formatDate(a.createdAt, DATE_OPTS))}</td>
                 <td>
                   <div class="users-table__actions">
                     <button class="btn btn--ghost btn--small" data-action="sa-tokens" data-sa-id="${a.userId}" data-sa-name="${escapeHTML(a.name)}" data-i18n-text="settings.serviceAccounts.actions.tokens">Tokens</button>
+                    ${isOwner ? `<button class="btn btn--ghost btn--small" data-action="sa-auto-join-backfill" data-sa-id="${a.userId}" data-sa-name="${escapeHTML(a.name)}" data-i18n-text="settings.serviceAccounts.autoJoin.backfill">Add to existing projects</button>` : ""}
                     ${isOwner ? `<button class="btn btn--danger btn--small" data-action="sa-delete" data-sa-id="${a.userId}" data-sa-name="${escapeHTML(a.name)}" data-i18n-text="settings.serviceAccounts.actions.delete">Delete</button>` : ""}
                   </div>
                 </td>
@@ -101,6 +116,7 @@ export async function renderServiceAccountsSectionHTML(isOwner) {
     <div class="settings-section" style="margin-top: 24px;">
       <div class="settings-section__title" data-i18n-text="settings.serviceAccounts.title">Service accounts</div>
       <div class="settings-section__description muted" data-i18n-text="settings.serviceAccounts.description">Non-interactive identities for integrations. A service account can't sign in, holds no system role, and reaches only the projects it is added to as a member.</div>
+      <p class="muted" id="serviceAccountAutoJoinHelp" data-i18n-text="settings.serviceAccounts.autoJoin.help">Auto-join is off by default. The selected role applies to future durable projects. Maintainer grants project administration, including deletion where permitted. Disabling auto-join does not remove existing memberships.</p>
       ${body}
       <form id="createServiceAccountForm" class="api-tokens-create">
         <label class="field api-tokens-create__name">
@@ -439,6 +455,72 @@ export function bindServiceAccountsInteractions({ signal, rerender, isOwner }) {
             if (!Number.isFinite(id) || id <= 0)
                 return;
             void showServiceAccountTokensDialog(id, btn.getAttribute("data-sa-name") ?? "", isOwner);
+        }, { signal });
+    });
+    const updateAutoJoin = async (btn, body) => {
+        const id = btn.getAttribute("data-sa-id");
+        if (!id || signal.aborted || btn instanceof HTMLButtonElement && btn.disabled)
+            return;
+        const lifecycleGen = serviceAccountsLifecycleGeneration;
+        if (btn instanceof HTMLButtonElement)
+            btn.disabled = true;
+        try {
+            const result = await apiFetch(`/api/admin/service-accounts/${encodeURIComponent(id)}/auto-join`, {
+                method: "PATCH",
+                body: JSON.stringify(body),
+            });
+            if (signal.aborted || !lifecycleStillValid(lifecycleGen))
+                return;
+            if (body.backfill) {
+                showToast(t("settings.serviceAccounts.autoJoin.toast.backfilled", { count: result?.projectsJoined ?? 0 }));
+            }
+            else if (body.role === null) {
+                showToast(t("settings.serviceAccounts.autoJoin.toast.disabled"));
+            }
+            else {
+                showToast(t("settings.serviceAccounts.autoJoin.toast.updated"));
+            }
+            try {
+                await rerender();
+            }
+            catch {
+                // The policy mutation already committed; refresh is best-effort.
+            }
+        }
+        catch (err) {
+            if (signal.aborted || !lifecycleStillValid(lifecycleGen))
+                return;
+            showToast(apiErrorMessageOrRaw(err, { fallbackKey: "settings.serviceAccounts.autoJoin.toast.failed" }));
+            if (btn instanceof HTMLButtonElement)
+                btn.disabled = false;
+        }
+    };
+    document.querySelectorAll('[data-action="sa-auto-join-save"]').forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const id = btn.getAttribute("data-sa-id");
+            const role = document.querySelector(`[data-action="sa-auto-join-role"][data-sa-id="${id}"]`)?.value;
+            if (role === "viewer" || role === "contributor" || role === "maintainer") {
+                void updateAutoJoin(btn, { role });
+            }
+        }, { signal });
+    });
+    document.querySelectorAll('[data-action="sa-auto-join-disable"]').forEach((btn) => {
+        btn.addEventListener("click", () => void updateAutoJoin(btn, { role: null }), { signal });
+    });
+    document.querySelectorAll('[data-action="sa-auto-join-backfill"]').forEach((btn) => {
+        btn.addEventListener("click", async () => {
+            const id = btn.getAttribute("data-sa-id");
+            const name = btn.getAttribute("data-sa-name") ?? "";
+            const select = document.querySelector(`[data-action="sa-auto-join-role"][data-sa-id="${id}"]`);
+            const role = select?.value;
+            if (role !== "viewer" && role !== "contributor" && role !== "maintainer")
+                return;
+            const roleLabel = select.selectedOptions[0]?.textContent?.trim() || role;
+            const lifecycleGen = serviceAccountsLifecycleGeneration;
+            const confirmed = await showConfirmDialog(t("settings.serviceAccounts.autoJoin.backfillConfirmMessage", { name, role: roleLabel }), t("settings.serviceAccounts.autoJoin.backfillConfirmTitle"), t("settings.serviceAccounts.autoJoin.backfillConfirmAction"));
+            if (!confirmed || signal.aborted || !lifecycleStillValid(lifecycleGen))
+                return;
+            await updateAutoJoin(btn, { role, backfill: true });
         }, { signal });
     });
     document.querySelectorAll('[data-action="sa-delete"]').forEach((btn) => {

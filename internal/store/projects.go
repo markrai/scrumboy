@@ -803,8 +803,9 @@ func (s *Store) CreateProjectWithWorkflow(ctx context.Context, name string, work
 	// Create maintainer membership if project has an owner.
 	if ownerUserID != nil {
 		if _, err := tx.ExecContext(ctx, `
-		INSERT OR IGNORE INTO project_members (project_id, user_id, role, created_at)
-		VALUES (?, ?, ?, ?)`, id, *ownerUserID, RoleMaintainer, nowMs); err != nil {
+		INSERT INTO project_members (project_id, user_id, role, created_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(project_id, user_id) DO NOTHING`, id, *ownerUserID, RoleMaintainer, nowMs); err != nil {
 			return Project{}, fmt.Errorf("ensure maintainer membership: %w", err)
 		}
 	}

@@ -96,11 +96,13 @@ func (sp spec) run(a *app, name string, args []string) error {
 	}
 	if sp.confirm != nil {
 		prompt := sp.confirm(c, v)
-		if sp.needProject {
+		if prompt != "" && sp.needProject {
 			prompt += " in project " + c.s.Project // never act on an ambient project silently
 		}
-		if err := c.confirm(yes, prompt); err != nil {
-			return err
+		if prompt != "" {
+			if err := c.confirm(yes, prompt); err != nil {
+				return err
+			}
 		}
 	}
 	tool, in, err := sp.build(c, v)
@@ -710,23 +712,53 @@ var adminSpecs = map[string]map[string]spec{
 			build: func(_ *cmdCtx, v *flagVals) (string, map[string]any, error) {
 				return "admin_listServiceAccounts", pageInput(v), nil
 			},
-			render: itemsRender([]string{"ID", "NAME", "CREATED"}, func(m map[string]any) []string {
-				return []string{str(m, "userId"), str(m, "name"), str(m, "createdAt")}
+			render: itemsRender([]string{"ID", "NAME", "AUTO-JOIN", "CREATED"}, func(m map[string]any) []string {
+				role := str(m, "autoJoinRole")
+				if role == "" {
+					role = "off"
+				}
+				return []string{str(m, "userId"), str(m, "name"), role, str(m, "createdAt")}
 			})},
 		"create": {usage: "admin service-account create <name>", pos: 1,
 			build: func(c *cmdCtx, _ *flagVals) (string, map[string]any, error) {
 				return "admin_createServiceAccount", map[string]any{"name": c.pos[0]}, nil
 			}},
-		"auto-join": {usage: "admin service-account auto-join <user-id> <viewer|contributor|maintainer|off>", pos: 2,
-			build: func(c *cmdCtx, _ *flagVals) (string, map[string]any, error) {
+		"auto-join": {usage: "admin service-account auto-join <user-id> <viewer|contributor|maintainer|off> [--backfill] [--yes]", pos: 2,
+			flags: []flagDef{{"backfill", "add missing memberships on existing durable projects", 'b', ""}},
+			confirm: func(c *cmdCtx, v *flagVals) string {
+				if !v.Bool("backfill") {
+					return ""
+				}
+				return "add service account " + c.pos[0] + " to every existing durable project where it is not already a member"
+			},
+			build: func(c *cmdCtx, v *flagVals) (string, map[string]any, error) {
 				id, err := posInt(c, 0, "user id")
-				in := map[string]any{"userId": id}
-				if role := c.pos[1]; role != "off" {
+				if err != nil {
+					return "", nil, err
+				}
+				role := c.pos[1]
+				if role != "off" && role != "viewer" && role != "contributor" && role != "maintainer" {
+					return "", nil, usagef("invalid auto-join role %q (want viewer, contributor, maintainer, or off)", role)
+				}
+				if role == "off" && v.Bool("backfill") {
+					return "", nil, usagef("--backfill requires viewer, contributor, or maintainer")
+				}
+				in := map[string]any{"userId": id, "backfill": v.Bool("backfill")}
+				if role != "off" {
 					in["role"] = role
 				}
-				return "admin_setServiceAccountAutoJoin", in, err
+				return "admin_setServiceAccountAutoJoin", in, nil
 			},
-			done: func(c *cmdCtx, _ *Result) string { return "Service account " + c.pos[0] + " auto-join: " + c.pos[1] }},
+			done: func(c *cmdCtx, res *Result) string {
+				var out struct {
+					ProjectsJoined int `json:"projectsJoined"`
+				}
+				_ = res.Decode(&out)
+				if c.pos[1] == "off" {
+					return "Disabled auto-join for service account " + c.pos[0] + "; existing memberships were preserved"
+				}
+				return fmt.Sprintf("Set service account %s future-project role to %s; added %d existing membership(s)", c.pos[0], c.pos[1], out.ProjectsJoined)
+			}},
 		"delete": {usage: "admin service-account delete <user-id> [--yes]", pos: 1,
 			confirm: func(c *cmdCtx, _ *flagVals) string { return "delete service account " + c.pos[0] },
 			build: func(c *cmdCtx, _ *flagVals) (string, map[string]any, error) {

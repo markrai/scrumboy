@@ -376,7 +376,7 @@ func TestMCPServiceAccountAutoJoinAcrossTransports(t *testing.T) {
 				assertTodoLinkMCPError(t, transport, resp, out, http.StatusBadRequest, "VALIDATION_ERROR", "invalid role")
 			}
 
-			resp, out = callTodoUpdateMCP(t, fx.ownerClient, fx.ts.URL, transport, "admin_setServiceAccountAutoJoin", map[string]any{"userId": serviceUserID, "role": "contributor"})
+			resp, out = callTodoUpdateMCP(t, fx.ownerClient, fx.ts.URL, transport, "admin_setServiceAccountAutoJoin", map[string]any{"userId": serviceUserID, "role": "contributor", "backfill": true})
 			data = serviceAdminMCPData(t, transport, resp, out)
 			if data["autoJoin"] != true || data["role"] != "contributor" || data["projectsJoined"].(float64) < 1 {
 				t.Fatalf("enable result = %+v", data)

@@ -53,8 +53,9 @@ type createServiceAccountInput struct {
 }
 
 type setServiceAccountAutoJoinInput struct {
-	UserID int64   `json:"userId"`
-	Role   *string `json:"role"`
+	UserID   int64   `json:"userId"`
+	Role     *string `json:"role"`
+	Backfill bool    `json:"backfill"`
 }
 
 type createServiceTokenInput struct {
@@ -220,11 +221,17 @@ func (a *Adapter) handleAdminSetServiceAccountAutoJoin(ctx context.Context, inpu
 		}
 		role = &parsed
 	}
-	joined, err := a.store.SetServiceAccountAutoJoin(ctx, requesterID, in.UserID, role)
+	result, err := a.store.SetServiceAccountAutoJoin(ctx, requesterID, in.UserID, role, in.Backfill)
 	if err != nil {
 		return nil, nil, mapPrivilegedStoreError(err)
 	}
-	out := map[string]any{"userId": in.UserID, "autoJoin": role != nil, "projectsJoined": joined}
+	out := map[string]any{
+		"userId": in.UserID, "autoJoin": role != nil, "projectsJoined": len(result.ProjectIDs),
+		"operation": result.Operation,
+	}
+	if result.PreviousRole != "" {
+		out["previousRole"] = string(result.PreviousRole)
+	}
 	if role != nil {
 		out["role"] = string(*role)
 	}
