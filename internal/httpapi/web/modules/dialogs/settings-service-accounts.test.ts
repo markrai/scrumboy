@@ -81,13 +81,14 @@ function mockAccountsList(
 async function mountOwnerSection(
   items: typeof SAMPLE_ACCOUNT[] = [SAMPLE_ACCOUNT],
   isOwner = true,
+  controller = new AbortController(),
 ): Promise<ReturnType<typeof vi.fn>> {
   mockAccountsList(items);
   const rerender = vi.fn().mockResolvedValue(undefined);
   const html = await renderServiceAccountsSectionHTML(isOwner);
   document.body.innerHTML = html;
   bindServiceAccountsInteractions({
-    signal: new AbortController().signal,
+    signal: controller.signal,
     rerender,
     isOwner,
   });
@@ -113,6 +114,18 @@ async function openTokensDialog(
   if (!(tokensBtn instanceof HTMLElement)) throw new Error('missing tokens button');
   tokensBtn.dispatchEvent(new Event('click', { bubbles: true }));
   await flushPromises();
+}
+
+async function openAutoJoinDialog(
+  account: typeof SAMPLE_ACCOUNT & { autoJoinRole?: string } = SAMPLE_ACCOUNT,
+  controller = new AbortController(),
+): Promise<ReturnType<typeof vi.fn>> {
+  const rerender = await mountOwnerSection([account], true, controller);
+  const manage = document.querySelector('[data-action="sa-auto-join-manage"]');
+  if (!(manage instanceof HTMLElement)) throw new Error('missing auto-join settings button');
+  manage.dispatchEvent(new Event('click', { bubbles: true }));
+  await flushPromises();
+  return rerender;
 }
 
 describe('settings-service-accounts', () => {
@@ -146,15 +159,16 @@ describe('settings-service-accounts', () => {
       const ownerHtml = await renderServiceAccountsSectionHTML(true);
       expect(ownerHtml).toContain('data-action="sa-delete"');
       expect(ownerHtml).toContain('data-action="sa-tokens"');
-      expect(ownerHtml).toContain('data-action="sa-auto-join-save"');
-      expect(ownerHtml).toContain('<option value="viewer" selected');
+      expect(ownerHtml).toContain('data-action="sa-auto-join-manage"');
+      expect(ownerHtml).toContain('data-sa-auto-join-status');
+      expect(ownerHtml).not.toContain('data-action="sa-auto-join-save"');
 
       apiFetchMock.mockReset();
       mockAccountsList([SAMPLE_ACCOUNT]);
       const adminHtml = await renderServiceAccountsSectionHTML(false);
       expect(adminHtml).toContain('data-action="sa-tokens"');
       expect(adminHtml).not.toContain('data-action="sa-delete"');
-      expect(adminHtml).not.toContain('data-action="sa-auto-join-save"');
+      expect(adminHtml).not.toContain('data-action="sa-auto-join-manage"');
     });
 
     it('shows the empty state when there are no service accounts', async () => {
@@ -184,9 +198,9 @@ describe('settings-service-accounts', () => {
 
   describe('auto-join policy', () => {
     it('updates only the future-project policy without implicit backfill', async () => {
-      const rerender = await mountOwnerSection();
-      apiFetchMock.mockResolvedValueOnce({ projectsJoined: 0 });
-      const select = document.querySelector('[data-action="sa-auto-join-role"]');
+      const rerender = await openAutoJoinDialog();
+      apiFetchMock.mockResolvedValueOnce({ autoJoin: true, role: 'maintainer' });
+      const select = document.querySelector('[data-action="sa-auto-join-policy-role"]');
       const save = document.querySelector('[data-action="sa-auto-join-save"]');
       if (!(select instanceof HTMLSelectElement) || !(save instanceof HTMLElement)) throw new Error('missing auto-join controls');
       select.value = 'maintainer';
@@ -203,7 +217,7 @@ describe('settings-service-accounts', () => {
 
     it('confirms explicit broad backfill and reports actual inserted memberships', async () => {
       showConfirmDialogMock.mockResolvedValueOnce(true);
-      const rerender = await mountOwnerSection([{ ...SAMPLE_ACCOUNT, autoJoinRole: 'contributor' }]);
+      const rerender = await openAutoJoinDialog({ ...SAMPLE_ACCOUNT, autoJoinRole: 'contributor' });
       apiFetchMock.mockResolvedValueOnce({ projectsJoined: 3 });
       const backfill = document.querySelector('[data-action="sa-auto-join-backfill"]');
       if (!(backfill instanceof HTMLElement)) throw new Error('missing backfill control');
@@ -211,21 +225,21 @@ describe('settings-service-accounts', () => {
       await flushPromises();
 
       expect(showConfirmDialogMock).toHaveBeenCalledWith(
-        'Add plans-bot to every existing durable project where it is not already a member, using the selected Contributor role? Existing roles will be preserved.',
+        'Add plans-bot to every existing durable project where it is not already a member, using the selected Viewer role? Existing roles will be preserved.',
         'Add to existing projects',
         'Add memberships',
       );
-      expect(apiFetchMock).toHaveBeenLastCalledWith('/api/admin/service-accounts/7/auto-join', {
-        method: 'PATCH',
-        body: JSON.stringify({ role: 'contributor', backfill: true }),
+      expect(apiFetchMock).toHaveBeenLastCalledWith('/api/admin/service-accounts/7/project-memberships/backfill', {
+        method: 'POST',
+        body: JSON.stringify({ role: 'viewer' }),
       });
       expect(showToastMock).toHaveBeenCalledWith('Added 3 existing membership(s).');
       expect(rerender).toHaveBeenCalledTimes(1);
     });
 
     it('disables future grants while communicating that memberships remain', async () => {
-      await mountOwnerSection([{ ...SAMPLE_ACCOUNT, autoJoinRole: 'viewer' }]);
-      apiFetchMock.mockResolvedValueOnce({ projectsJoined: 0 });
+      await openAutoJoinDialog({ ...SAMPLE_ACCOUNT, autoJoinRole: 'viewer' });
+      apiFetchMock.mockResolvedValueOnce({ autoJoin: false });
       document.querySelector('[data-action="sa-auto-join-disable"]')?.dispatchEvent(new Event('click', { bubbles: true }));
       await flushPromises();
       expect(apiFetchMock).toHaveBeenLastCalledWith('/api/admin/service-accounts/7/auto-join', {
@@ -233,6 +247,136 @@ describe('settings-service-accounts', () => {
         body: JSON.stringify({ role: null }),
       });
       expect(showToastMock).toHaveBeenCalledWith('Auto-join disabled. Existing memberships were preserved.');
+    });
+
+    it('shows persisted status and keeps Viewer as the safe one-time default', async () => {
+      await openAutoJoinDialog({ ...SAMPLE_ACCOUNT, autoJoinRole: 'maintainer' });
+      expect(document.querySelector('[data-sa-auto-join-status]')?.textContent).toContain('Enabled: Maintainer');
+      expect(document.querySelector('[data-sa-auto-join-current]')?.textContent).toBe('Current policy: Enabled: Maintainer');
+      expect((document.querySelector('[data-action="sa-auto-join-backfill-role"]') as HTMLSelectElement).value).toBe('viewer');
+      expect(document.body.textContent).toContain('without enabling or changing the future-project policy');
+    });
+
+    it('associates the dialog with its title and restores focus to the management button', async () => {
+      await openAutoJoinDialog();
+      const manage = document.querySelector<HTMLElement>('[data-action="sa-auto-join-manage"]')!;
+      const dialog = document.querySelector<HTMLDialogElement>('[data-sa-auto-join-dialog]')!;
+      const titleId = dialog.getAttribute('aria-labelledby');
+      expect(titleId).toBe('saAutoJoinTitle-7');
+      expect(document.getElementById(titleId!)?.textContent).toBe('Project access for plans-bot');
+
+      dialog.querySelector<HTMLElement>('[data-action="sa-auto-join-close"]')?.click();
+      await flushPromises();
+      expect(document.querySelector('[data-sa-auto-join-dialog]')).toBeNull();
+      expect(document.activeElement).toBe(manage);
+    });
+
+    it('serializes overlapping confirmations and sends one backfill', async () => {
+      let resolveConfirm!: (value: boolean) => void;
+      showConfirmDialogMock.mockImplementationOnce(() => new Promise((resolve) => { resolveConfirm = resolve; }));
+      await openAutoJoinDialog();
+      const backfill = document.querySelector('[data-action="sa-auto-join-backfill"]');
+      if (!(backfill instanceof HTMLElement)) throw new Error('missing backfill');
+      backfill.dispatchEvent(new Event('click', { bubbles: true }));
+      backfill.dispatchEvent(new Event('click', { bubbles: true }));
+      await flushPromises();
+      expect(showConfirmDialogMock).toHaveBeenCalledTimes(1);
+      resolveConfirm(true);
+      apiFetchMock.mockResolvedValueOnce({ projectsJoined: 0 });
+      await flushPromises();
+      expect(apiFetchMock.mock.calls.filter(([url]) => String(url).includes('/project-memberships/backfill'))).toHaveLength(1);
+    });
+
+    it('blocks save and disable from competing for the same account', async () => {
+      await openAutoJoinDialog({ ...SAMPLE_ACCOUNT, autoJoinRole: 'viewer' });
+      let resolveSave!: (value: unknown) => void;
+      apiFetchMock.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve; }));
+      document.querySelector('[data-action="sa-auto-join-save"]')?.dispatchEvent(new Event('click', { bubbles: true }));
+      document.querySelector('[data-action="sa-auto-join-disable"]')?.dispatchEvent(new Event('click', { bubbles: true }));
+      await flushPromises();
+      expect(apiFetchMock.mock.calls.filter(([url]) => String(url).endsWith('/auto-join'))).toHaveLength(1);
+      resolveSave({ autoJoin: true, role: 'viewer' });
+      await flushPromises();
+    });
+
+    it('keeps the management button, status, and reopened dialog synchronized when refresh fails after commit', async () => {
+      const rerender = await openAutoJoinDialog();
+      rerender.mockRejectedValueOnce(new Error('refresh failed'));
+      apiFetchMock.mockResolvedValueOnce({ autoJoin: true, role: 'contributor' });
+      const select = document.querySelector('[data-action="sa-auto-join-policy-role"]') as HTMLSelectElement;
+      select.value = 'contributor';
+      document.querySelector('[data-action="sa-auto-join-save"]')?.dispatchEvent(new Event('click', { bubbles: true }));
+      await flushPromises();
+      expect(document.querySelector('[data-sa-auto-join-status]')?.textContent).toContain('Enabled: Contributor');
+      const manage = document.querySelector<HTMLElement>('[data-action="sa-auto-join-manage"]')!;
+      expect(manage.getAttribute('data-sa-role')).toBe('contributor');
+      expect((document.querySelector('[data-action="sa-auto-join-save"]') as HTMLButtonElement).disabled).toBe(false);
+      expect(showToastMock).toHaveBeenCalledWith('Auto-join policy updated.');
+
+      document.querySelector<HTMLElement>('[data-action="sa-auto-join-close"]')?.click();
+      expect(document.querySelector('[data-sa-auto-join-dialog]')).toBeNull();
+      manage.click();
+      await flushPromises();
+      expect((document.querySelector('[data-action="sa-auto-join-policy-role"]') as HTMLSelectElement).value).toBe('contributor');
+      expect(document.querySelector('[data-sa-auto-join-current]')?.textContent).toBe('Current policy: Enabled: Contributor');
+      expect((document.querySelector('[data-action="sa-auto-join-disable"]') as HTMLButtonElement).hidden).toBe(false);
+    });
+
+    it('reopens busy while a mutation is pending, then adopts the committed policy and unlocks', async () => {
+      await openAutoJoinDialog();
+      let resolveSave!: (value: unknown) => void;
+      apiFetchMock.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve; }));
+      const select = document.querySelector('[data-action="sa-auto-join-policy-role"]') as HTMLSelectElement;
+      select.value = 'maintainer';
+      document.querySelector<HTMLElement>('[data-action="sa-auto-join-save"]')?.click();
+      await flushPromises();
+
+      document.querySelector<HTMLElement>('[data-action="sa-auto-join-close"]')?.click();
+      const manage = document.querySelector<HTMLElement>('[data-action="sa-auto-join-manage"]')!;
+      manage.click();
+      await flushPromises();
+      const reopenedSave = document.querySelector('[data-action="sa-auto-join-save"]') as HTMLButtonElement;
+      expect(reopenedSave.disabled).toBe(true);
+      expect((document.querySelector('[data-action="sa-auto-join-policy-role"]') as HTMLSelectElement).value).toBe('viewer');
+      expect(apiFetchMock.mock.calls.filter(([url]) => String(url).endsWith('/auto-join'))).toHaveLength(1);
+
+      resolveSave({ autoJoin: true, role: 'maintainer' });
+      await flushPromises();
+      expect(reopenedSave.disabled).toBe(false);
+      expect((document.querySelector('[data-action="sa-auto-join-policy-role"]') as HTMLSelectElement).value).toBe('maintainer');
+      expect(document.querySelector('[data-sa-auto-join-current]')?.textContent).toBe('Current policy: Enabled: Maintainer');
+      expect(document.querySelector('[data-sa-auto-join-status]')?.textContent).toContain('Enabled: Maintainer');
+      expect(manage.getAttribute('data-sa-role')).toBe('maintainer');
+    });
+
+    it('keeps the account dialog operable after a successful Settings refresh aborts old table listeners', async () => {
+      const controller = new AbortController();
+      const rerender = await openAutoJoinDialog(SAMPLE_ACCOUNT, controller);
+      rerender.mockImplementationOnce(async () => { controller.abort(); });
+      apiFetchMock.mockResolvedValueOnce({ autoJoin: true, role: 'viewer' });
+      document.querySelector('[data-action="sa-auto-join-save"]')?.dispatchEvent(new Event('click', { bubbles: true }));
+      await flushPromises();
+      expect((document.querySelector('[data-action="sa-auto-join-backfill-role"]') as HTMLSelectElement).disabled).toBe(false);
+
+      showConfirmDialogMock.mockResolvedValueOnce(true);
+      apiFetchMock.mockResolvedValueOnce({ projectsJoined: 0 });
+      document.querySelector('[data-action="sa-auto-join-backfill"]')?.dispatchEvent(new Event('click', { bubbles: true }));
+      await flushPromises();
+      expect(apiFetchMock.mock.calls.filter(([url]) => String(url).includes('/project-memberships/backfill'))).toHaveLength(1);
+    });
+
+    it('drops stale mutation completions after lifecycle invalidation', async () => {
+      const rerender = await openAutoJoinDialog();
+      let resolveSave!: (value: unknown) => void;
+      apiFetchMock.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve; }));
+      document.querySelector('[data-action="sa-auto-join-save"]')?.dispatchEvent(new Event('click', { bubbles: true }));
+      await flushPromises();
+      invalidateServiceAccountsLifecycle();
+      resolveSave({ autoJoin: true, role: 'viewer' });
+      await flushPromises();
+      expect(rerender).not.toHaveBeenCalled();
+      expect(showToastMock).not.toHaveBeenCalledWith('Auto-join policy updated.');
+      expect(document.querySelector('[data-sa-auto-join-dialog]')).toBeNull();
     });
   });
 

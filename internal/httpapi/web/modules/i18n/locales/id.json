@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "Aktif",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "Aktif: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "Pengaturan gabung otomatis",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "Akses proyek untuk {name}",
+  "settings.serviceAccounts.autoJoin.futureTitle": "Kebijakan proyek mendatang",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "Kebijakan saat ini: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "Pemberian satu kali untuk proyek yang ada",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "Menambahkan keanggotaan yang belum ada satu kali tanpa mengaktifkan atau mengubah kebijakan proyek mendatang. Peran yang ada dipertahankan.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "Peran untuk pemberian satu kali ini",
   "settings.serviceAccounts.autoJoin.column": "Gabung otomatis",
   "settings.serviceAccounts.autoJoin.roleLabel": "Peran untuk proyek mendatang",
   "settings.serviceAccounts.autoJoin.save": "Simpan kebijakan",

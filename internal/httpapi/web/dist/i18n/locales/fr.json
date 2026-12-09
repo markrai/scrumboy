@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "Activée",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "Activée : {role}",
+  "settings.serviceAccounts.autoJoin.manage": "Paramètres d’adhésion automatique",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "Accès aux projets pour {name}",
+  "settings.serviceAccounts.autoJoin.futureTitle": "Règle pour les futurs projets",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "Règle actuelle : {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "Ajout unique aux projets existants",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "Ajoute une seule fois les appartenances manquantes sans activer ni modifier la règle des futurs projets. Les rôles existants sont conservés.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "Rôle pour cet ajout unique",
   "settings.serviceAccounts.autoJoin.column": "Adhésion automatique",
   "settings.serviceAccounts.autoJoin.roleLabel": "Rôle pour les futurs projets",
   "settings.serviceAccounts.autoJoin.save": "Enregistrer la règle",

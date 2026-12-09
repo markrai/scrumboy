@@ -491,7 +491,7 @@ func TestMCPSystemGetCapabilities_FullPreBootstrap(t *testing.T) {
 		"dashboard_getSummary", "dashboard_listTodos",
 		"metrics_getBurndown", "metrics_getBacklogSize",
 		"admin_listUsers", "admin_updateUserRole", "admin_updateUser", "admin_deleteUser",
-		"admin_createServiceAccount", "admin_listServiceAccounts", "admin_deleteServiceAccount", "admin_setServiceAccountAutoJoin",
+		"admin_createServiceAccount", "admin_listServiceAccounts", "admin_deleteServiceAccount", "admin_setServiceAccountAutoJoin", "admin_backfillServiceAccountProjects",
 		"admin_createServiceToken", "admin_listServiceTokens", "admin_revokeServiceToken",
 		"webhooks_create", "webhooks_list", "webhooks_delete",
 	}

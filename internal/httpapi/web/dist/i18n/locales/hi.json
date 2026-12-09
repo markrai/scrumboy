@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "सक्षम",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "सक्षम: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "स्वतः जुड़ने की सेटिंग",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "{name} के लिए परियोजना पहुँच",
+  "settings.serviceAccounts.autoJoin.futureTitle": "भविष्य की परियोजना नीति",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "वर्तमान नीति: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "मौजूदा परियोजनाओं के लिए एकमुश्त अनुदान",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "भविष्य की परियोजना नीति को सक्षम या बदले बिना एक बार अनुपस्थित सदस्यताएँ जोड़ता है। मौजूदा भूमिकाएँ सुरक्षित रहती हैं।",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "इस एकमुश्त अनुदान की भूमिका",
   "settings.serviceAccounts.autoJoin.column": "स्वतः जुड़ना",
   "settings.serviceAccounts.autoJoin.roleLabel": "भविष्य की परियोजनाओं के लिए भूमिका",
   "settings.serviceAccounts.autoJoin.save": "नीति सहेजें",

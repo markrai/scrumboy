@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "مفعّل",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "مفعّل: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "إعدادات الانضمام التلقائي",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "وصول المشاريع لـ {name}",
+  "settings.serviceAccounts.autoJoin.futureTitle": "سياسة المشاريع المستقبلية",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "السياسة الحالية: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "منح لمرة واحدة للمشاريع الحالية",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "يضيف العضويات المفقودة مرة واحدة دون تمكين أو تغيير سياسة المشاريع المستقبلية. يتم الاحتفاظ بالأدوار الحالية.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "الدور لهذا المنح لمرة واحدة",
   "settings.serviceAccounts.autoJoin.column": "الانضمام التلقائي",
   "settings.serviceAccounts.autoJoin.roleLabel": "الدور في المشاريع المستقبلية",
   "settings.serviceAccounts.autoJoin.save": "حفظ السياسة",

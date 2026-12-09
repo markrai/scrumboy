@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "활성화됨",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "활성화됨: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "자동 참여 설정",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "{name}의 프로젝트 액세스",
+  "settings.serviceAccounts.autoJoin.futureTitle": "향후 프로젝트 정책",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "현재 정책: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "기존 프로젝트에 대한 일회성 부여",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "향후 프로젝트 정책을 활성화하거나 변경하지 않고 누락된 멤버십을 한 번 추가합니다. 기존 역할은 유지됩니다.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "이 일회성 부여의 역할",
   "settings.serviceAccounts.autoJoin.column": "자동 참여",
   "settings.serviceAccounts.autoJoin.roleLabel": "향후 프로젝트 역할",
   "settings.serviceAccounts.autoJoin.save": "정책 저장",

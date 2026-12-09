@@ -45,10 +45,12 @@ func TestMCP_ServiceAccountBearerIsAuthenticatedButUnprivileged(t *testing.T) {
 	}
 
 	for name, input := range map[string]map[string]any{
-		"admin_listUsers":      {},
-		"admin_updateUserRole": {"userId": svc.ID, "role": "admin"},
-		"admin_updateUser":     {"userId": svc.ID, "name": "renamed"},
-		"admin_deleteUser":     {"userId": ownerID},
+		"admin_listUsers":                      {},
+		"admin_updateUserRole":                 {"userId": svc.ID, "role": "admin"},
+		"admin_updateUser":                     {"userId": svc.ID, "name": "renamed"},
+		"admin_deleteUser":                     {"userId": ownerID},
+		"admin_setServiceAccountAutoJoin":      {"userId": svc.ID, "role": "viewer"},
+		"admin_backfillServiceAccountProjects": {"userId": svc.ID, "role": "viewer"},
 	} {
 		resp, out := postMCPWithBearer(t, bare, ts.URL, raw, map[string]any{"tool": name, "input": input})
 		if resp.StatusCode != http.StatusForbidden {

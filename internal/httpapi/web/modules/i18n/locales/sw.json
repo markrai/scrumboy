@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "Imewashwa",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "Imewashwa: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "Mipangilio ya kujiunga kiotomatiki",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "Ufikiaji wa miradi kwa {name}",
+  "settings.serviceAccounts.autoJoin.futureTitle": "Sera ya miradi ya baadaye",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "Sera ya sasa: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "Ruzuku ya mara moja kwa miradi iliyopo",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "Huongeza uanachama unaokosekana mara moja bila kuwasha au kubadilisha sera ya miradi ya baadaye. Majukumu yaliyopo yanahifadhiwa.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "Jukumu la ruzuku hii ya mara moja",
   "settings.serviceAccounts.autoJoin.column": "Kujiunga kiotomatiki",
   "settings.serviceAccounts.autoJoin.roleLabel": "Jukumu kwa miradi ya baadaye",
   "settings.serviceAccounts.autoJoin.save": "Hifadhi sera",

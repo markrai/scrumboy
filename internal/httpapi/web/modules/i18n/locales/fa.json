@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "فعال",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "فعال: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "تنظیمات پیوستن خودکار",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "دسترسی پروژه برای {name}",
+  "settings.serviceAccounts.autoJoin.futureTitle": "خط‌مشی پروژه‌های آینده",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "خط‌مشی فعلی: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "اعطای یک‌باره به پروژه‌های موجود",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "عضویت‌های موجودِ ناقص را یک‌بار و بدون فعال یا تغییر دادن خط‌مشی پروژه‌های آینده اضافه می‌کند. نقش‌های موجود حفظ می‌شوند.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "نقش برای این اعطای یک‌باره",
   "settings.serviceAccounts.autoJoin.column": "پیوستن خودکار",
   "settings.serviceAccounts.autoJoin.roleLabel": "نقش برای پروژه‌های آینده",
   "settings.serviceAccounts.autoJoin.save": "ذخیره خط‌مشی",

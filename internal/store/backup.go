@@ -2531,6 +2531,7 @@ func (s *Store) importMergeUpdate(ctx context.Context, data *ExportData, mode Mo
 
 	// Process each project in import
 	processedProjectIDs := make([]int64, 0, len(data.Projects))
+	autoJoinProjectIDs := make([]int64, 0, len(data.Projects))
 	for pi, pExport := range data.Projects {
 		// Validate required fields
 		if pExport.Slug == "" {
@@ -2739,9 +2740,7 @@ func (s *Store) importMergeUpdate(ctx context.Context, data *ExportData, mode Mo
 					return nil, fmt.Errorf("ensure maintainer membership for imported project: %w", err)
 				}
 			}
-			if err := autoJoinServiceAccountsTx(ctx, tx, projectID, ownerUserID, nowMs); err != nil {
-				return nil, err
-			}
+			autoJoinProjectIDs = append(autoJoinProjectIDs, projectID)
 
 			// Workflow columns: custom from export or default
 			if len(pExport.WorkflowColumns) >= 2 {
@@ -3009,6 +3008,18 @@ func (s *Store) importMergeUpdate(ctx context.Context, data *ExportData, mode Mo
 			return nil, err
 		}
 	}
+	// Imported numeric user IDs are database-local. Apply policy grants only after all imported
+	// assignee and creator resolution has completed, so a coincident service-account ID cannot make
+	// an otherwise unresolved imported identity appear eligible.
+	var autoJoinActor *int64
+	if actorID, ok := UserIDFromContext(ctx); ok {
+		autoJoinActor = &actorID
+	}
+	for _, projectID := range autoJoinProjectIDs {
+		if err := autoJoinServiceAccountsTx(ctx, tx, projectID, autoJoinActor, time.Now().UTC().UnixMilli()); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit: %w", err)
 	}
@@ -3032,6 +3043,7 @@ func (s *Store) importCreateCopy(ctx context.Context, data *ExportData, mode Mod
 
 	// Map old project slugs to new project IDs
 	projectIDMap := make(map[string]int64)
+	autoJoinProjectIDs := make([]int64, 0, len(data.Projects))
 
 	// Process each project
 	for pi, pExport := range data.Projects {
@@ -3160,9 +3172,7 @@ func (s *Store) importCreateCopy(ctx context.Context, data *ExportData, mode Mod
 				return nil, fmt.Errorf("ensure maintainer membership for imported project: %w", err)
 			}
 		}
-		if err := autoJoinServiceAccountsTx(ctx, tx, newProjectID, ownerUserID, nowMs); err != nil {
-			return nil, err
-		}
+		autoJoinProjectIDs = append(autoJoinProjectIDs, newProjectID)
 
 		// Workflow columns: custom from export or default
 		if len(pExport.WorkflowColumns) >= 2 {
@@ -3334,6 +3344,18 @@ func (s *Store) importCreateCopy(ctx context.Context, data *ExportData, mode Mod
 		result.Created++
 	}
 
+	// Resolve every imported identity before policy membership is introduced. This prevents raw
+	// numeric IDs from a foreign JSON/SBZ export from resolving solely because auto-join happened
+	// to add a same-numbered local service account.
+	var autoJoinActor *int64
+	if actorID, ok := UserIDFromContext(ctx); ok {
+		autoJoinActor = &actorID
+	}
+	for _, projectID := range autoJoinProjectIDs {
+		if err := autoJoinServiceAccountsTx(ctx, tx, projectID, autoJoinActor, time.Now().UTC().UnixMilli()); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit: %w", err)
 	}

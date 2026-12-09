@@ -11,6 +11,8 @@ export const MAX_LIST_PAGES = 100;
 let serviceAccountsLifecycleGeneration = 0;
 /** Closers for open SA management / plaintext dialogs; invoked on lifecycle invalidation. */
 const openServiceAccountDialogClosers = new Set();
+/** Account-scoped locks include the lifecycle generation so an old session cannot block a new one. */
+const serviceAccountMutationLocks = new Set();
 function registerServiceAccountDialogCloser(close) {
     openServiceAccountDialogClosers.add(close);
     return () => {
@@ -41,6 +43,25 @@ export function getServiceAccountsLifecycleGeneration() {
 }
 function lifecycleStillValid(generation) {
     return generation === serviceAccountsLifecycleGeneration;
+}
+function projectRoleI18nKey(role) {
+    switch (role) {
+        case "viewer": return "board.members.role.viewer";
+        case "contributor": return "board.members.role.contributor";
+        case "maintainer": return "board.members.role.maintainer";
+        default: return null;
+    }
+}
+function localizedProjectRole(role) {
+    const key = projectRoleI18nKey(role);
+    return key ? t(key) : role;
+}
+function persistedAutoJoinStatusHTML(role) {
+    const key = role ? projectRoleI18nKey(role) : null;
+    if (!key) {
+        return `<span class="muted" data-i18n-text="settings.serviceAccounts.autoJoin.off">Off</span>`;
+    }
+    return `<span class="status-pill status-pill--active"><span data-i18n-text="settings.serviceAccounts.autoJoin.statusEnabled">Enabled</span>: <span data-i18n-text="${key}">${escapeHTML(localizedProjectRole(role))}</span></span>`;
 }
 /** Follows nextCursor to the end so no account or token is hidden behind a page boundary. */
 export async function fetchAllPages(path) {
@@ -84,24 +105,12 @@ export async function renderServiceAccountsSectionHTML(isOwner) {
             ${items.map((a) => `
               <tr>
                 <td>${escapeHTML(a.name)}</td>
-                <td>
-                  ${isOwner ? `
-                    <div class="users-table__actions">
-                      <label class="sr-only" for="saAutoJoinRole-${a.userId}" data-i18n-text="settings.serviceAccounts.autoJoin.roleLabel">Role for future projects</label>
-                      <select class="input" id="saAutoJoinRole-${a.userId}" data-action="sa-auto-join-role" data-sa-id="${a.userId}" aria-describedby="serviceAccountAutoJoinHelp">
-                        <option value="viewer" ${!a.autoJoinRole || a.autoJoinRole === "viewer" ? "selected" : ""} data-i18n-text="board.members.role.viewer">Viewer</option>
-                        <option value="contributor" ${a.autoJoinRole === "contributor" ? "selected" : ""} data-i18n-text="board.members.role.contributor">Contributor</option>
-                        <option value="maintainer" ${a.autoJoinRole === "maintainer" ? "selected" : ""} data-i18n-text="board.members.role.maintainer">Maintainer</option>
-                      </select>
-                      <button class="btn btn--ghost btn--small" data-action="sa-auto-join-save" data-sa-id="${a.userId}" data-i18n-text="settings.serviceAccounts.autoJoin.save">${a.autoJoinRole ? "Update" : "Enable"}</button>
-                      ${a.autoJoinRole ? `<button class="btn btn--ghost btn--small" data-action="sa-auto-join-disable" data-sa-id="${a.userId}" data-i18n-text="settings.serviceAccounts.autoJoin.disable">Disable</button>` : ""}
-                    </div>` : `<span>${a.autoJoinRole ? escapeHTML(a.autoJoinRole) : `<span class="muted" data-i18n-text="settings.serviceAccounts.autoJoin.off">Off</span>`}</span>`}
-                </td>
+                <td data-sa-auto-join-status data-sa-id="${a.userId}">${persistedAutoJoinStatusHTML(a.autoJoinRole)}</td>
                 <td>${escapeHTML(formatDate(a.createdAt, DATE_OPTS))}</td>
                 <td>
                   <div class="users-table__actions">
                     <button class="btn btn--ghost btn--small" data-action="sa-tokens" data-sa-id="${a.userId}" data-sa-name="${escapeHTML(a.name)}" data-i18n-text="settings.serviceAccounts.actions.tokens">Tokens</button>
-                    ${isOwner ? `<button class="btn btn--ghost btn--small" data-action="sa-auto-join-backfill" data-sa-id="${a.userId}" data-sa-name="${escapeHTML(a.name)}" data-i18n-text="settings.serviceAccounts.autoJoin.backfill">Add to existing projects</button>` : ""}
+                    ${isOwner ? `<button class="btn btn--ghost btn--small" data-action="sa-auto-join-manage" data-sa-id="${a.userId}" data-sa-name="${escapeHTML(a.name)}" data-sa-role="${escapeHTML(a.autoJoinRole ?? "")}" data-i18n-text="settings.serviceAccounts.autoJoin.manage">Auto-join settings</button>` : ""}
                     ${isOwner ? `<button class="btn btn--danger btn--small" data-action="sa-delete" data-sa-id="${a.userId}" data-sa-name="${escapeHTML(a.name)}" data-i18n-text="settings.serviceAccounts.actions.delete">Delete</button>` : ""}
                   </div>
                 </td>
@@ -414,6 +423,227 @@ async function showServiceAccountTokensDialog(accountId, accountName, isOwner) {
     });
     await refresh();
 }
+function isAutoJoinProjectRole(role) {
+    return role === "viewer" || role === "contributor" || role === "maintainer";
+}
+function autoJoinMutationLockKey(lifecycleGeneration, userId) {
+    return `${lifecycleGeneration}:${userId}`;
+}
+function autoJoinDialogFor(userId) {
+    return document.querySelector(`[data-sa-auto-join-dialog][data-sa-id="${userId}"]`);
+}
+function setAutoJoinDialogBusy(dialog, busy) {
+    dialog.querySelectorAll("button").forEach((button) => {
+        if (button.getAttribute("data-action") !== "sa-auto-join-close")
+            button.disabled = busy;
+    });
+    dialog.querySelectorAll("select").forEach((select) => { select.disabled = busy; });
+}
+function syncAutoJoinDialogPolicyText(dialog, role) {
+    const current = dialog.querySelector("[data-sa-auto-join-current]");
+    if (current) {
+        const status = role
+            ? t("settings.serviceAccounts.autoJoin.statusEnabledWithRole", { role: localizedProjectRole(role) })
+            : t("settings.serviceAccounts.autoJoin.off");
+        current.textContent = t("settings.serviceAccounts.autoJoin.currentPolicy", { status });
+    }
+}
+function syncAutoJoinDialogPolicy(dialog, role) {
+    dialog.dataset.saRole = role ?? "";
+    syncAutoJoinDialogPolicyText(dialog, role);
+    const policyRole = dialog.querySelector('[data-action="sa-auto-join-policy-role"]');
+    if (policyRole)
+        policyRole.value = role ?? "viewer";
+    const disable = dialog.querySelector('[data-action="sa-auto-join-disable"]');
+    if (disable)
+        disable.hidden = role == null;
+}
+function commitAutoJoinPolicyToVisibleState(userId, role) {
+    const statusCell = document.querySelector(`[data-sa-auto-join-status][data-sa-id="${userId}"]`);
+    if (statusCell) {
+        statusCell.innerHTML = persistedAutoJoinStatusHTML(role);
+        hydrateI18n(statusCell);
+    }
+    document.querySelectorAll(`[data-action="sa-auto-join-manage"][data-sa-id="${userId}"]`).forEach((button) => {
+        button.setAttribute("data-sa-role", role ?? "");
+    });
+    const dialog = autoJoinDialogFor(userId);
+    if (dialog)
+        syncAutoJoinDialogPolicy(dialog, role);
+}
+function showServiceAccountAutoJoinDialog(account, rerender, returnFocus) {
+    const existing = autoJoinDialogFor(account.userId);
+    if (existing) {
+        existing.focus();
+        return;
+    }
+    const lifecycleGen = serviceAccountsLifecycleGeneration;
+    const dialog = document.createElement("dialog");
+    dialog.className = "dialog";
+    dialog.dataset.saAutoJoinDialog = "1";
+    dialog.dataset.saId = String(account.userId);
+    const persistedRole = isAutoJoinProjectRole(account.autoJoinRole) ? account.autoJoinRole : undefined;
+    dialog.dataset.saRole = persistedRole ?? "";
+    const titleId = `saAutoJoinTitle-${account.userId}`;
+    const futureTitleId = `saAutoJoinFutureTitle-${account.userId}`;
+    const backfillTitleId = `saAutoJoinBackfillTitle-${account.userId}`;
+    dialog.setAttribute("aria-labelledby", titleId);
+    dialog.innerHTML = `
+    <div class="dialog__form">
+      <div class="dialog__header">
+        <div class="dialog__title" id="${titleId}"></div>
+        <button class="btn btn--ghost" type="button" data-action="sa-auto-join-close" aria-label="Close" data-i18n-aria-label="common.close">✕</button>
+      </div>
+      <section aria-labelledby="${futureTitleId}">
+        <h3 id="${futureTitleId}" data-i18n-text="settings.serviceAccounts.autoJoin.futureTitle">Future-project policy</h3>
+        <p class="muted" data-sa-auto-join-current></p>
+        <p class="muted" data-i18n-text="settings.serviceAccounts.autoJoin.help">Auto-join is off by default. The selected role applies to future durable projects. Maintainer grants project administration, including deletion where permitted. Disabling auto-join does not remove existing memberships.</p>
+        <label class="field" for="saAutoJoinPolicyRole-${account.userId}">
+          <span class="field__label" data-i18n-text="settings.serviceAccounts.autoJoin.roleLabel">Role for future projects</span>
+          <select class="input" id="saAutoJoinPolicyRole-${account.userId}" data-action="sa-auto-join-policy-role">
+            <option value="viewer" ${!persistedRole || persistedRole === "viewer" ? "selected" : ""} data-i18n-text="board.members.role.viewer">Viewer</option>
+            <option value="contributor" ${persistedRole === "contributor" ? "selected" : ""} data-i18n-text="board.members.role.contributor">Contributor</option>
+            <option value="maintainer" ${persistedRole === "maintainer" ? "selected" : ""} data-i18n-text="board.members.role.maintainer">Maintainer</option>
+          </select>
+        </label>
+        <div class="dialog__footer">
+          <button type="button" class="btn" data-action="sa-auto-join-save" data-i18n-text="settings.serviceAccounts.autoJoin.save">Save policy</button>
+          <button type="button" class="btn btn--ghost" data-action="sa-auto-join-disable" ${persistedRole ? "" : "hidden"} data-i18n-text="settings.serviceAccounts.autoJoin.disable">Disable</button>
+        </div>
+      </section>
+      <hr />
+      <section aria-labelledby="${backfillTitleId}">
+        <h3 id="${backfillTitleId}" data-i18n-text="settings.serviceAccounts.autoJoin.backfillTitle">One-time existing-project grant</h3>
+        <p class="muted" data-i18n-text="settings.serviceAccounts.autoJoin.backfillDescription">Adds missing memberships once without enabling or changing the future-project policy. Existing roles are preserved.</p>
+        <label class="field" for="saAutoJoinBackfillRole-${account.userId}">
+          <span class="field__label" data-i18n-text="settings.serviceAccounts.autoJoin.backfillRoleLabel">Role for this one-time grant</span>
+          <select class="input" id="saAutoJoinBackfillRole-${account.userId}" data-action="sa-auto-join-backfill-role">
+            <option value="viewer" selected data-i18n-text="board.members.role.viewer">Viewer</option>
+            <option value="contributor" data-i18n-text="board.members.role.contributor">Contributor</option>
+            <option value="maintainer" data-i18n-text="board.members.role.maintainer">Maintainer</option>
+          </select>
+        </label>
+        <button type="button" class="btn btn--ghost" data-action="sa-auto-join-backfill" data-i18n-text="settings.serviceAccounts.autoJoin.backfill">Add to existing projects</button>
+      </section>
+      <div class="dialog__footer">
+        <div class="spacer"></div>
+        <button type="button" class="btn btn--ghost" data-action="sa-auto-join-close" data-i18n-text="common.close">Close</button>
+      </div>
+    </div>`;
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    const syncLocalizedText = () => {
+        const title = dialog.querySelector(`#${titleId}`);
+        if (title)
+            title.textContent = t("settings.serviceAccounts.autoJoin.dialogTitle", { name: account.name });
+        const currentRole = isAutoJoinProjectRole(dialog.dataset.saRole) ? dialog.dataset.saRole : undefined;
+        syncAutoJoinDialogPolicyText(dialog, currentRole);
+    };
+    const releaseLocale = bindDialogLocale(dialog, syncLocalizedText);
+    syncLocalizedText();
+    let unregister = () => { };
+    const close = attachDialogClose(dialog, releaseLocale, () => {
+        unregister();
+        if (lifecycleStillValid(lifecycleGen)) {
+            const currentButton = document.querySelector(`[data-action="sa-auto-join-manage"][data-sa-id="${account.userId}"]`);
+            const focusTarget = currentButton ?? (returnFocus.isConnected ? returnFocus : null);
+            queueMicrotask(() => {
+                if (focusTarget?.isConnected && lifecycleStillValid(lifecycleGen))
+                    focusTarget.focus();
+            });
+        }
+    });
+    unregister = registerServiceAccountDialogCloser(close);
+    dialog.querySelectorAll('[data-action="sa-auto-join-close"]').forEach((button) => button.addEventListener("click", close));
+    dialog.addEventListener("click", (event) => {
+        if (event.target === dialog)
+            close();
+    });
+    const commitPolicyLocally = (role) => {
+        account.autoJoinRole = role ?? undefined;
+        commitAutoJoinPolicyToVisibleState(account.userId, role ?? undefined);
+    };
+    const runMutation = async (task) => {
+        const lockKey = autoJoinMutationLockKey(lifecycleGen, account.userId);
+        if (serviceAccountMutationLocks.has(lockKey) || !lifecycleStillValid(lifecycleGen))
+            return;
+        serviceAccountMutationLocks.add(lockKey);
+        setAutoJoinDialogBusy(dialog, true);
+        try {
+            await task();
+        }
+        finally {
+            serviceAccountMutationLocks.delete(lockKey);
+            if (lifecycleStillValid(lifecycleGen)) {
+                const currentDialog = autoJoinDialogFor(account.userId);
+                if (currentDialog)
+                    setAutoJoinDialogBusy(currentDialog, false);
+            }
+        }
+    };
+    const mutatePolicy = async (role) => {
+        try {
+            await apiFetch(`/api/admin/service-accounts/${account.userId}/auto-join`, {
+                method: "PATCH", body: JSON.stringify({ role }),
+            });
+            if (!lifecycleStillValid(lifecycleGen))
+                return;
+            commitPolicyLocally(role);
+            showToast(role == null
+                ? t("settings.serviceAccounts.autoJoin.toast.disabled")
+                : t("settings.serviceAccounts.autoJoin.toast.updated"));
+            try {
+                await rerender();
+            }
+            catch {
+                // The committed state above remains visible and controls recover in finally.
+            }
+        }
+        catch (err) {
+            if (!lifecycleStillValid(lifecycleGen))
+                return;
+            showToast(apiErrorMessageOrRaw(err, { fallbackKey: "settings.serviceAccounts.autoJoin.toast.failed" }));
+        }
+    };
+    dialog.querySelector('[data-action="sa-auto-join-save"]')?.addEventListener("click", () => {
+        const role = dialog.querySelector('[data-action="sa-auto-join-policy-role"]')?.value;
+        if (isAutoJoinProjectRole(role))
+            void runMutation(() => mutatePolicy(role));
+    });
+    dialog.querySelector('[data-action="sa-auto-join-disable"]')?.addEventListener("click", () => {
+        void runMutation(() => mutatePolicy(null));
+    });
+    dialog.querySelector('[data-action="sa-auto-join-backfill"]')?.addEventListener("click", () => {
+        const role = dialog.querySelector('[data-action="sa-auto-join-backfill-role"]')?.value;
+        if (!isAutoJoinProjectRole(role))
+            return;
+        void runMutation(async () => {
+            const confirmed = await showConfirmDialog(t("settings.serviceAccounts.autoJoin.backfillConfirmMessage", { name: account.name, role: localizedProjectRole(role) }), t("settings.serviceAccounts.autoJoin.backfillConfirmTitle"), t("settings.serviceAccounts.autoJoin.backfillConfirmAction"));
+            if (!confirmed || !lifecycleStillValid(lifecycleGen))
+                return;
+            try {
+                const result = await apiFetch(`/api/admin/service-accounts/${account.userId}/project-memberships/backfill`, {
+                    method: "POST", body: JSON.stringify({ role }),
+                });
+                if (!lifecycleStillValid(lifecycleGen))
+                    return;
+                showToast(t("settings.serviceAccounts.autoJoin.toast.backfilled", { count: result?.projectsJoined ?? 0 }));
+                try {
+                    await rerender();
+                }
+                catch {
+                    // The one-time grant committed; no persistent policy state needs local repair.
+                }
+            }
+            catch (err) {
+                if (!lifecycleStillValid(lifecycleGen))
+                    return;
+                showToast(apiErrorMessageOrRaw(err, { fallbackKey: "settings.serviceAccounts.autoJoin.toast.failed" }));
+            }
+        });
+    });
+    setAutoJoinDialogBusy(dialog, serviceAccountMutationLocks.has(autoJoinMutationLockKey(lifecycleGen, account.userId)));
+}
 /** Wires the controls rendered by {@link renderServiceAccountsSectionHTML}. */
 export function bindServiceAccountsInteractions({ signal, rerender, isOwner }) {
     const form = document.getElementById("createServiceAccountForm");
@@ -457,70 +687,18 @@ export function bindServiceAccountsInteractions({ signal, rerender, isOwner }) {
             void showServiceAccountTokensDialog(id, btn.getAttribute("data-sa-name") ?? "", isOwner);
         }, { signal });
     });
-    const updateAutoJoin = async (btn, body) => {
-        const id = btn.getAttribute("data-sa-id");
-        if (!id || signal.aborted || btn instanceof HTMLButtonElement && btn.disabled)
-            return;
-        const lifecycleGen = serviceAccountsLifecycleGeneration;
-        if (btn instanceof HTMLButtonElement)
-            btn.disabled = true;
-        try {
-            const result = await apiFetch(`/api/admin/service-accounts/${encodeURIComponent(id)}/auto-join`, {
-                method: "PATCH",
-                body: JSON.stringify(body),
-            });
-            if (signal.aborted || !lifecycleStillValid(lifecycleGen))
-                return;
-            if (body.backfill) {
-                showToast(t("settings.serviceAccounts.autoJoin.toast.backfilled", { count: result?.projectsJoined ?? 0 }));
-            }
-            else if (body.role === null) {
-                showToast(t("settings.serviceAccounts.autoJoin.toast.disabled"));
-            }
-            else {
-                showToast(t("settings.serviceAccounts.autoJoin.toast.updated"));
-            }
-            try {
-                await rerender();
-            }
-            catch {
-                // The policy mutation already committed; refresh is best-effort.
-            }
-        }
-        catch (err) {
-            if (signal.aborted || !lifecycleStillValid(lifecycleGen))
-                return;
-            showToast(apiErrorMessageOrRaw(err, { fallbackKey: "settings.serviceAccounts.autoJoin.toast.failed" }));
-            if (btn instanceof HTMLButtonElement)
-                btn.disabled = false;
-        }
-    };
-    document.querySelectorAll('[data-action="sa-auto-join-save"]').forEach((btn) => {
+    document.querySelectorAll('[data-action="sa-auto-join-manage"]').forEach((btn) => {
         btn.addEventListener("click", () => {
-            const id = btn.getAttribute("data-sa-id");
-            const role = document.querySelector(`[data-action="sa-auto-join-role"][data-sa-id="${id}"]`)?.value;
-            if (role === "viewer" || role === "contributor" || role === "maintainer") {
-                void updateAutoJoin(btn, { role });
-            }
-        }, { signal });
-    });
-    document.querySelectorAll('[data-action="sa-auto-join-disable"]').forEach((btn) => {
-        btn.addEventListener("click", () => void updateAutoJoin(btn, { role: null }), { signal });
-    });
-    document.querySelectorAll('[data-action="sa-auto-join-backfill"]').forEach((btn) => {
-        btn.addEventListener("click", async () => {
-            const id = btn.getAttribute("data-sa-id");
-            const name = btn.getAttribute("data-sa-name") ?? "";
-            const select = document.querySelector(`[data-action="sa-auto-join-role"][data-sa-id="${id}"]`);
-            const role = select?.value;
-            if (role !== "viewer" && role !== "contributor" && role !== "maintainer")
+            const userId = Number(btn.getAttribute("data-sa-id"));
+            if (!Number.isFinite(userId) || userId <= 0)
                 return;
-            const roleLabel = select.selectedOptions[0]?.textContent?.trim() || role;
-            const lifecycleGen = serviceAccountsLifecycleGeneration;
-            const confirmed = await showConfirmDialog(t("settings.serviceAccounts.autoJoin.backfillConfirmMessage", { name, role: roleLabel }), t("settings.serviceAccounts.autoJoin.backfillConfirmTitle"), t("settings.serviceAccounts.autoJoin.backfillConfirmAction"));
-            if (!confirmed || signal.aborted || !lifecycleStillValid(lifecycleGen))
-                return;
-            await updateAutoJoin(btn, { role, backfill: true });
+            showServiceAccountAutoJoinDialog({
+                userId,
+                stableUserId: "",
+                name: btn.getAttribute("data-sa-name") ?? "",
+                autoJoinRole: btn.getAttribute("data-sa-role") || undefined,
+                createdAt: "",
+            }, rerender, btn);
         }, { signal });
     });
     document.querySelectorAll('[data-action="sa-delete"]').forEach((btn) => {

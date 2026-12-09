@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "Увімкнено",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "Увімкнено: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "Налаштування автоприєднання",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "Доступ до проєктів для {name}",
+  "settings.serviceAccounts.autoJoin.futureTitle": "Політика для майбутніх проєктів",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "Поточна політика: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "Одноразове надання доступу до наявних проєктів",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "Одноразово додає відсутні членства, не вмикаючи й не змінюючи політику для майбутніх проєктів. Наявні ролі зберігаються.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "Роль для цього одноразового надання",
   "settings.serviceAccounts.autoJoin.column": "Автоприєднання",
   "settings.serviceAccounts.autoJoin.roleLabel": "Роль для майбутніх проєктів",
   "settings.serviceAccounts.autoJoin.save": "Зберегти політику",

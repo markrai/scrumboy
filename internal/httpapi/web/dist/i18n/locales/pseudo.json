@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "[!! Enabled !!]",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "[!! Enabled: {role} !!]",
+  "settings.serviceAccounts.autoJoin.manage": "[!! Auto-join settings !!]",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "[!! Project access for {name} !!]",
+  "settings.serviceAccounts.autoJoin.futureTitle": "[!! Future-project policy !!]",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "[!! Current policy: {status} !!]",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "[!! One-time existing-project grant !!]",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "[!! Adds missing memberships once without enabling or changing the future-project policy. Existing roles are preserved. !!]",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "[!! Role for this one-time grant !!]",
   "settings.serviceAccounts.autoJoin.column": "[!! Auto-join !!]",
   "settings.serviceAccounts.autoJoin.roleLabel": "[!! Role for future projects !!]",
   "settings.serviceAccounts.autoJoin.save": "[!! Save policy !!]",

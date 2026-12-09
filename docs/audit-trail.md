@@ -141,7 +141,7 @@ There is **no** configurable retention, purge job, or audit export mode today. J
 
 Manual member additions use `operation_type: "manual"`. Service-account policy grants use `operation_type: "auto_join_project_creation"` or `"auto_join_existing_projects_backfill"` and `auto_join: true`, so they can be distinguished without inferring from the actor. Only actual inserted membership rows produce `member_added`; existing roles are preserved.
 
-Service-account lifecycle actions use the separate append-only `instance_audit_events` stream when `SCRUMBOY_INSTANCE_AUDIT_ENABLED` is enabled. Auto-join set/clear events include allowlisted `previous_role`, `new_role`, `membership_grant_count` and `operation_type` metadata. These events are written in the same transaction as the policy and memberships; failed or rolled-back operations leave no audit row.
+Service-account lifecycle actions use the separate append-only `instance_audit_events` stream when `SCRUMBOY_INSTANCE_AUDIT_ENABLED` is enabled. Auto-join set/clear events include allowlisted `previous_role`, `new_role`, zero `membership_grant_count` and `operation_type` metadata. The distinct `service_account_project_memberships_backfilled` action records an explicit one-time grant with the unchanged configured role, the requested `selected_role`, actual `membership_grant_count`, and `operation_type: "existing_projects_backfill"`. These events are written in the same transaction as their policy or membership mutation; failed or rolled-back operations leave no audit row.
 
 ---
 

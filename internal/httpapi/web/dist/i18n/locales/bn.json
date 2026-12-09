@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "সক্রিয়",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "সক্রিয়: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "স্বয়ংক্রিয় যোগদান সেটিংস",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "{name}-এর প্রকল্প অ্যাক্সেস",
+  "settings.serviceAccounts.autoJoin.futureTitle": "ভবিষ্যৎ প্রকল্প নীতি",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "বর্তমান নীতি: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "বিদ্যমান প্রকল্পে এককালীন অনুমতি",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "ভবিষ্যৎ প্রকল্প নীতি সক্রিয় বা পরিবর্তন না করে একবার অনুপস্থিত সদস্যপদ যোগ করে। বিদ্যমান ভূমিকা অপরিবর্তিত থাকে।",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "এই এককালীন অনুমতির ভূমিকা",
   "settings.serviceAccounts.autoJoin.column": "স্বয়ংক্রিয় যোগদান",
   "settings.serviceAccounts.autoJoin.roleLabel": "ভবিষ্যৎ প্রকল্পের ভূমিকা",
   "settings.serviceAccounts.autoJoin.save": "নীতি সংরক্ষণ করুন",

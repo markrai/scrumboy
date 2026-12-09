@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "Etkin",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "Etkin: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "Otomatik katılma ayarları",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "{name} için proje erişimi",
+  "settings.serviceAccounts.autoJoin.futureTitle": "Gelecekteki proje ilkesi",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "Geçerli ilke: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "Mevcut projeler için tek seferlik yetki",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "Gelecekteki proje ilkesini etkinleştirmeden veya değiştirmeden eksik üyelikleri bir kez ekler. Mevcut roller korunur.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "Bu tek seferlik yetkinin rolü",
   "settings.serviceAccounts.autoJoin.column": "Otomatik katılma",
   "settings.serviceAccounts.autoJoin.roleLabel": "Gelecekteki projeler için rol",
   "settings.serviceAccounts.autoJoin.save": "İlkeyi kaydet",

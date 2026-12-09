@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "Включено",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "Включено: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "Настройки автоприсоединения",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "Доступ к проектам для {name}",
+  "settings.serviceAccounts.autoJoin.futureTitle": "Политика для будущих проектов",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "Текущая политика: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "Разовое предоставление доступа к существующим проектам",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "Однократно добавляет отсутствующие членства, не включая и не изменяя политику для будущих проектов. Существующие роли сохраняются.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "Роль для этого разового предоставления",
   "settings.serviceAccounts.autoJoin.column": "Автоприсоединение",
   "settings.serviceAccounts.autoJoin.roleLabel": "Роль для будущих проектов",
   "settings.serviceAccounts.autoJoin.save": "Сохранить политику",

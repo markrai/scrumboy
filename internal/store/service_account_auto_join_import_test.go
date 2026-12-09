@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
+	"time"
 
 	"scrumboy/internal/version"
 )
@@ -16,10 +18,58 @@ func autoJoinImportFixture(t *testing.T) (*serviceProjectFixture, *ExportData) {
 		t.Fatal(err)
 	}
 	role := RoleViewer
-	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &role, false); err != nil {
+	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &role); err != nil {
 		t.Fatal(err)
 	}
 	return f, data
+}
+
+func TestServiceAutoJoinImportIdentityResolutionPrecedesGrant(t *testing.T) {
+	for _, archive := range []bool{false, true} {
+		format := "json"
+		if archive {
+			format = "sbz"
+		}
+		for _, action := range []string{"copy", "merge", "replace"} {
+			t.Run(format+"/"+action, func(t *testing.T) {
+				f, data := autoJoinImportFixture(t)
+				if action == "merge" {
+					data.Projects[0].Slug = "identity-order-merge"
+					data.Projects[0].Name = "Identity Order Merge"
+				}
+				now := time.Now().UTC()
+				foreignID := f.svc.ID // Coincidental numeric equality is not portable identity.
+				data.Projects[0].Todos = append(data.Projects[0].Todos, TodoExport{
+					LocalID: 987654, Title: "foreign-assignee-order-check", Status: "backlog",
+					Rank: 1, AssigneeUserId: &foreignID, CreatedAt: now, UpdatedAt: now,
+				})
+				var err error
+				if archive {
+					data.Version = version.ArchiveExportFormatVersion
+					_, err = f.st.ImportProjectsWithAssets(f.ownerCtx, data, ModeFull, action, &ImportAssetPlan{})
+				} else {
+					_, err = f.st.ImportProjects(f.ownerCtx, data, ModeFull, action)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				var assignee sql.NullInt64
+				var projectID int64
+				if err := f.db.QueryRow(`
+SELECT t.assignee_user_id, t.project_id
+FROM todos t JOIN projects p ON p.id = t.project_id
+WHERE t.title = ? AND p.import_batch_id IS NULL`, "foreign-assignee-order-check").Scan(&assignee, &projectID); err != nil {
+					t.Fatal(err)
+				}
+				if assignee.Valid {
+					t.Fatalf("foreign numeric assignee resolved to local user %d", assignee.Int64)
+				}
+				if got := roleOf(t, f.serviceFixture, projectID, f.svc.ID); got != "viewer" {
+					t.Fatalf("post-resolution auto-join role = %q", got)
+				}
+			})
+		}
+	}
 }
 
 func assertOnlyDurableImportedProjectsAutoJoined(t *testing.T, f *serviceProjectFixture, wantAtLeast int) {

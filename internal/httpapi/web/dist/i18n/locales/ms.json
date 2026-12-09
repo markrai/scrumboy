@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "Didayakan",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "Didayakan: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "Tetapan sertai automatik",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "Akses projek untuk {name}",
+  "settings.serviceAccounts.autoJoin.futureTitle": "Dasar projek akan datang",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "Dasar semasa: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "Pemberian sekali untuk projek sedia ada",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "Menambah keahlian yang tiada sekali sahaja tanpa mendayakan atau mengubah dasar projek akan datang. Peranan sedia ada dikekalkan.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "Peranan untuk pemberian sekali ini",
   "settings.serviceAccounts.autoJoin.column": "Sertai automatik",
   "settings.serviceAccounts.autoJoin.roleLabel": "Peranan untuk projek akan datang",
   "settings.serviceAccounts.autoJoin.save": "Simpan dasar",

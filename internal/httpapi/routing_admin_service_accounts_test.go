@@ -136,6 +136,11 @@ func TestServiceAccountREST_AdminCanListAndCreateButNotMintOrDelete(t *testing.T
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("admin auto-join mutation: %d %s, want 403", resp.StatusCode, body)
 	}
+	backfillURL := fmt.Sprintf("%s/api/admin/service-accounts/%d/project-memberships/backfill", f.ts, f.svc.ID)
+	resp, body = doJSON(t, admin, http.MethodPost, backfillURL, map[string]any{"role": "viewer"}, nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("admin backfill mutation: %d %s, want 403", resp.StatusCode, body)
+	}
 }
 
 func TestServiceAccountREST_AutoJoinPolicyAndExplicitBackfill(t *testing.T) {
@@ -146,29 +151,111 @@ func TestServiceAccountREST_AutoJoinPolicyAndExplicitBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	url := fmt.Sprintf("%s/api/admin/service-accounts/%d/auto-join", f.ts, f.svc.ID)
+	backfillURL := fmt.Sprintf("%s/api/admin/service-accounts/%d/project-memberships/backfill", f.ts, f.svc.ID)
 
 	resp, body := doJSON(t, f.owner, http.MethodPatch, url, map[string]any{"role": "viewer"}, nil)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"projectsJoined":0`) {
+	if resp.StatusCode != http.StatusOK || strings.Contains(string(body), "projectsJoined") {
 		t.Fatalf("policy update: %d %s", resp.StatusCode, body)
 	}
 	if role, err := f.st.GetProjectRole(context.Background(), project.ID, f.svc.ID); err != nil || role != "" {
 		t.Fatalf("ordinary policy update restored membership: role=%q err=%v", role, err)
 	}
+	if events := f.collector.snapshot(); len(events) != 0 {
+		t.Fatalf("policy-only update published membership events: %+v", events)
+	}
 
-	resp, body = doJSON(t, f.owner, http.MethodPatch, url, map[string]any{"role": "viewer", "backfill": true}, nil)
+	resp, body = doJSON(t, f.owner, http.MethodPost, backfillURL, map[string]any{"role": "contributor"}, nil)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"projectsJoined":1`) {
 		t.Fatalf("explicit backfill: %d %s", resp.StatusCode, body)
 	}
-	if role, err := f.st.GetProjectRole(context.Background(), project.ID, f.svc.ID); err != nil || role != store.RoleViewer {
+	if role, err := f.st.GetProjectRole(context.Background(), project.ID, f.svc.ID); err != nil || role != store.RoleContributor {
 		t.Fatalf("backfilled role=%q err=%v", role, err)
+	}
+	accounts, _, err := f.st.ListServiceAccounts(context.Background(), f.ownerID, 10, nil)
+	if err != nil || len(accounts) != 1 || accounts[0].AutoJoinRole != store.RoleViewer {
+		t.Fatalf("backfill changed future policy: accounts=%+v err=%v", accounts, err)
+	}
+	events := f.collector.snapshot()
+	if len(events) != 2 || events[0].Type != "board.members_updated" || events[1].Type != "project.membership" {
+		t.Fatalf("backfill events=%+v, want ordered post-commit membership events", events)
 	}
 
 	resp, body = doJSON(t, f.owner, http.MethodPatch, url, map[string]any{"role": nil}, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("disable: %d %s", resp.StatusCode, body)
 	}
-	if role, err := f.st.GetProjectRole(context.Background(), project.ID, f.svc.ID); err != nil || role != store.RoleViewer {
+	if role, err := f.st.GetProjectRole(context.Background(), project.ID, f.svc.ID); err != nil || role != store.RoleContributor {
 		t.Fatalf("disable revoked membership: role=%q err=%v", role, err)
+	}
+}
+
+func TestServiceAccountREST_BackfillFailurePublishesNothing(t *testing.T) {
+	f, _ := newServiceAccountHTTPFixture(t)
+	ctx := store.WithUserID(context.Background(), f.ownerID)
+	project, err := f.st.CreateProject(ctx, "Backfill event rollback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`
+CREATE TRIGGER fail_rest_auto_join_audit
+BEFORE INSERT ON audit_events
+WHEN NEW.action = 'member_added'
+BEGIN SELECT RAISE(ABORT, 'forced audit failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	url := fmt.Sprintf("%s/api/admin/service-accounts/%d/project-memberships/backfill", f.ts, f.svc.ID)
+	resp, body := doJSON(t, f.owner, http.MethodPost, url, map[string]any{"role": "viewer"}, nil)
+	if resp.StatusCode < 500 {
+		t.Fatalf("failed backfill: %d %s, want server failure", resp.StatusCode, body)
+	}
+	if role, err := f.st.GetProjectRole(context.Background(), project.ID, f.svc.ID); err != nil || role != "" {
+		t.Fatalf("failed backfill membership role=%q err=%v", role, err)
+	}
+	if events := f.collector.snapshot(); len(events) != 0 {
+		t.Fatalf("failed transaction published membership events: %+v", events)
+	}
+}
+
+func TestServiceAccountREST_ServiceTokenCannotAdministerAutoJoin(t *testing.T) {
+	f, _ := newServiceAccountHTTPFixture(t)
+	tokensURL := fmt.Sprintf("%s/api/admin/service-accounts/%d/tokens", f.ts, f.svc.ID)
+	resp, body := doJSON(t, f.owner, http.MethodPost, tokensURL, map[string]any{"name": "restricted"}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("mint prerequisite: %d %s", resp.StatusCode, body)
+	}
+	var minted struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(body, &minted); err != nil || minted.Token == "" {
+		t.Fatalf("decode minted token: %v body=%s", err, body)
+	}
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPatch, fmt.Sprintf("%s/api/admin/service-accounts/%d/auto-join", f.ts, f.svc.ID), `{"role":"viewer"}`},
+		{http.MethodPost, fmt.Sprintf("%s/api/admin/service-accounts/%d/project-memberships/backfill", f.ts, f.svc.ID), `{"role":"viewer"}`},
+	} {
+		req, err := http.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+minted.Token)
+		req.Header.Set("X-Scrumboy", "1")
+		got, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		responseBody, _ := io.ReadAll(got.Body)
+		_ = got.Body.Close()
+		if got.StatusCode != http.StatusUnauthorized {
+			t.Errorf("service token %s %s: %d %s, want session-only 401", tc.method, tc.path, got.StatusCode, responseBody)
+		}
+	}
+	if n := func() int {
+		var n int
+		_ = f.db.QueryRow(`SELECT COUNT(*) FROM service_account_auto_join WHERE user_id = ?`, f.svc.ID).Scan(&n)
+		return n
+	}(); n != 0 {
+		t.Fatalf("service token changed policy: %d rows", n)
 	}
 }
 
@@ -219,6 +306,7 @@ func TestServiceAccountREST_PlainUserAndAnonymousAreRejected(t *testing.T) {
 		{http.MethodPost, tokensURL},
 		{http.MethodDelete, fmt.Sprintf("%s/api/admin/service-accounts/%d", f.ts, f.svc.ID)},
 		{http.MethodPatch, fmt.Sprintf("%s/api/admin/service-accounts/%d/auto-join", f.ts, f.svc.ID)},
+		{http.MethodPost, fmt.Sprintf("%s/api/admin/service-accounts/%d/project-memberships/backfill", f.ts, f.svc.ID)},
 		{http.MethodDelete, f.ts + "/api/admin/service-tokens/1"},
 	} {
 		resp, body := doJSON(t, user, tc.method, tc.url, map[string]any{"name": "x"}, nil)
@@ -247,7 +335,8 @@ func TestServiceAccountREST_Validation(t *testing.T) {
 		{"bad id", http.MethodDelete, base + "/abc", nil, http.StatusBadRequest},
 		{"wrong method on id", http.MethodGet, fmt.Sprintf("%s/%d", base, f.svc.ID), nil, http.StatusMethodNotAllowed},
 		{"invalid auto-join role", http.MethodPatch, fmt.Sprintf("%s/%d/auto-join", base, f.svc.ID), map[string]any{"role": "owner"}, http.StatusBadRequest},
-		{"backfill while disabled", http.MethodPatch, fmt.Sprintf("%s/%d/auto-join", base, f.svc.ID), map[string]any{"backfill": true}, http.StatusBadRequest},
+		{"backfill is not a policy field", http.MethodPatch, fmt.Sprintf("%s/%d/auto-join", base, f.svc.ID), map[string]any{"backfill": true}, http.StatusBadRequest},
+		{"invalid backfill role", http.MethodPost, fmt.Sprintf("%s/%d/project-memberships/backfill", base, f.svc.ID), map[string]any{"role": "owner"}, http.StatusBadRequest},
 		{"unknown subpath", http.MethodGet, fmt.Sprintf("%s/%d/nope", base, f.svc.ID), nil, http.StatusNotFound},
 		{"bad token cursor", http.MethodGet, fmt.Sprintf("%s/%d/tokens?cursor=x", base, f.svc.ID), nil, http.StatusBadRequest},
 		{"bad token id", http.MethodDelete, f.ts + "/api/admin/service-tokens/0", nil, http.StatusBadRequest},
@@ -429,6 +518,7 @@ func TestServiceAccountREST_CSRFRequiredOnMutations(t *testing.T) {
 		{http.MethodPost, f.ts + "/api/admin/service-accounts"},
 		{http.MethodDelete, fmt.Sprintf("%s/api/admin/service-accounts/%d", f.ts, f.svc.ID)},
 		{http.MethodPatch, fmt.Sprintf("%s/api/admin/service-accounts/%d/auto-join", f.ts, f.svc.ID)},
+		{http.MethodPost, fmt.Sprintf("%s/api/admin/service-accounts/%d/project-memberships/backfill", f.ts, f.svc.ID)},
 		{http.MethodPost, fmt.Sprintf("%s/api/admin/service-accounts/%d/tokens", f.ts, f.svc.ID)},
 		{http.MethodDelete, f.ts + "/api/admin/service-tokens/1"},
 	}

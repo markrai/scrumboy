@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -12,14 +13,23 @@ const (
 	autoJoinOperationBackfill        = "auto_join_existing_projects_backfill"
 )
 
-// ServiceAccountAutoJoinResult describes one committed policy mutation and any explicit
-// reconciliation it performed. ProjectIDs contains only memberships actually inserted.
+// ServiceAccountAutoJoinResult describes one committed future-project policy mutation.
 type ServiceAccountAutoJoinResult struct {
 	UserID       int64
 	PreviousRole ProjectRole
 	Role         ProjectRole
 	Operation    string
-	ProjectIDs   []int64
+}
+
+// ServiceAccountBackfillResult describes one committed, one-time existing-project grant.
+// ProjectIDs contains only memberships actually inserted. The persistent future-project policy
+// is not changed by this operation.
+type ServiceAccountBackfillResult struct {
+	UserID         int64
+	ConfiguredRole ProjectRole
+	Role           ProjectRole
+	Operation      string
+	ProjectIDs     []int64
 }
 
 // ParseServiceAutoJoinRole validates the role an auto-joining service account receives. The legacy
@@ -32,16 +42,9 @@ func ParseServiceAutoJoinRole(raw string) (ProjectRole, error) {
 	return "", fmt.Errorf("%w: role must be viewer, contributor or maintainer", ErrValidation)
 }
 
-// SetServiceAccountAutoJoin changes the future-project policy for one service account. Ordinary
-// policy edits never touch existing memberships. When backfill is explicitly true, missing
-// memberships on existing durable projects are inserted in this same transaction. Existing roles
-// are always preserved. Removing a membership therefore remains effective across ordinary policy
-// edits, and is restored only by an explicit later backfill.
-//
-// A nil role disables the policy without revoking any membership. Backfill is invalid while the
-// policy is disabled. Owner authorization and service-identity eligibility are checked on the
-// mutation transaction; migration 104 independently enforces eligibility at the database layer.
-func (s *Store) SetServiceAccountAutoJoin(ctx context.Context, requesterID, serviceUserID int64, role *ProjectRole, backfill bool) (ServiceAccountAutoJoinResult, error) {
+// SetServiceAccountAutoJoin changes only the future-project policy for one service account.
+// Existing memberships are never added, changed, or removed. A nil role disables the policy.
+func (s *Store) SetServiceAccountAutoJoin(ctx context.Context, requesterID, serviceUserID int64, role *ProjectRole) (ServiceAccountAutoJoinResult, error) {
 	result := ServiceAccountAutoJoinResult{UserID: serviceUserID}
 	if role != nil {
 		parsed, err := ParseServiceAutoJoinRole(string(*role))
@@ -49,8 +52,6 @@ func (s *Store) SetServiceAccountAutoJoin(ctx context.Context, requesterID, serv
 			return result, err
 		}
 		role = &parsed
-	} else if backfill {
-		return result, fmt.Errorf("%w: backfill requires an enabled auto-join role", ErrValidation)
 	}
 
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{})
@@ -94,7 +95,7 @@ func (s *Store) SetServiceAccountAutoJoin(ctx context.Context, requesterID, serv
 			return result, fmt.Errorf("clear service auto-join: %w", err)
 		}
 		result.Operation = "policy_disabled"
-		metadata := autoJoinInstanceAuditMetadata(result)
+		metadata := autoJoinInstanceAuditMetadata(result.PreviousRole, result.Role, 0, result.Operation, "")
 		if err := s.insertInstanceAuditEventTx(ctx, tx, requesterID, requesterPublicID, instanceActionServiceAutoJoinCleared, serviceUserID, targetPublicID, nil, metadata); err != nil {
 			return result, err
 		}
@@ -106,16 +107,10 @@ func (s *Store) SetServiceAccountAutoJoin(ctx context.Context, requesterID, serv
 
 	result.Role = *role
 	switch {
-	case result.PreviousRole == "" && backfill:
-		result.Operation = "policy_enabled_and_backfill"
 	case result.PreviousRole == "":
 		result.Operation = "policy_enabled"
-	case result.PreviousRole != result.Role && backfill:
-		result.Operation = "policy_role_changed_and_backfill"
 	case result.PreviousRole != result.Role:
 		result.Operation = "policy_role_changed"
-	case backfill:
-		result.Operation = "existing_projects_backfill"
 	default:
 		result.Operation = "policy_unchanged"
 	}
@@ -126,14 +121,7 @@ ON CONFLICT(user_id) DO UPDATE SET role = excluded.role`, serviceUserID, string(
 		return result, wrapIdentityWriteErr("set service auto-join", err)
 	}
 
-	if backfill {
-		projectIDs, err := backfillAutoJoinServiceAccountTx(ctx, tx, serviceUserID, *role, requesterID, nowMs)
-		if err != nil {
-			return result, err
-		}
-		result.ProjectIDs = projectIDs
-	}
-	metadata := autoJoinInstanceAuditMetadata(result)
+	metadata := autoJoinInstanceAuditMetadata(result.PreviousRole, result.Role, 0, result.Operation, "")
 	if err := s.insertInstanceAuditEventTx(ctx, tx, requesterID, requesterPublicID, instanceActionServiceAutoJoinSet, serviceUserID, targetPublicID, nil, metadata); err != nil {
 		return result, err
 	}
@@ -143,20 +131,83 @@ ON CONFLICT(user_id) DO UPDATE SET role = excluded.role`, serviceUserID, string(
 	return result, nil
 }
 
-func autoJoinInstanceAuditMetadata(result ServiceAccountAutoJoinResult) map[string]any {
-	return map[string]any{
-		"previous_role":          string(result.PreviousRole),
-		"new_role":               string(result.Role),
-		"membership_grant_count": len(result.ProjectIDs),
-		"operation_type":         result.Operation,
+// BackfillServiceAccountProjects performs a one-time grant on existing durable projects. It does
+// not enable, disable, or alter the persistent future-project policy, and existing roles win.
+func (s *Store) BackfillServiceAccountProjects(ctx context.Context, requesterID, serviceUserID int64, role ProjectRole) (ServiceAccountBackfillResult, error) {
+	result := ServiceAccountBackfillResult{UserID: serviceUserID, Operation: "existing_projects_backfill"}
+	parsed, err := ParseServiceAutoJoinRole(string(role))
+	if err != nil {
+		return result, err
 	}
+	result.Role = parsed
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{})
+	if err != nil {
+		return result, fmt.Errorf("begin service account project backfill tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := requireOwnerTx(ctx, tx, requesterID); err != nil {
+		return result, err
+	}
+	isService, err := isServiceUser(ctx, tx, serviceUserID)
+	if err != nil {
+		return result, err
+	}
+	if !isService {
+		return result, ErrNotFound
+	}
+	var configured string
+	if err := tx.QueryRowContext(ctx, `SELECT role FROM service_account_auto_join WHERE user_id = ?`, serviceUserID).Scan(&configured); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return result, fmt.Errorf("read service auto-join policy for backfill: %w", err)
+	}
+	result.ConfiguredRole = ProjectRole(configured)
+	targetPublicID, err := userPublicIDTx(ctx, tx, serviceUserID)
+	if err != nil {
+		return result, err
+	}
+	var requesterPublicID string
+	if s.instanceAuditEnabled {
+		requesterPublicID, err = userPublicIDTx(ctx, tx, requesterID)
+		if err != nil {
+			return result, err
+		}
+	}
+	nowMs := time.Now().UTC().UnixMilli()
+	result.ProjectIDs, err = backfillAutoJoinServiceAccountTx(ctx, tx, serviceUserID, parsed, requesterID, nowMs)
+	if err != nil {
+		return result, err
+	}
+	metadata := autoJoinInstanceAuditMetadata(result.ConfiguredRole, result.ConfiguredRole, len(result.ProjectIDs), result.Operation, result.Role)
+	if err := s.insertInstanceAuditEventTx(ctx, tx, requesterID, requesterPublicID, instanceActionServiceProjectBackfill, serviceUserID, targetPublicID, nil, metadata); err != nil {
+		return result, err
+	}
+	if err := tx.Commit(); err != nil {
+		return result, fmt.Errorf("commit service account project backfill tx: %w", err)
+	}
+	return result, nil
+}
+
+func autoJoinInstanceAuditMetadata(previousRole, newRole ProjectRole, grantCount int, operation string, selectedRole ProjectRole) map[string]any {
+	metadata := map[string]any{
+		"previous_role":          string(previousRole),
+		"new_role":               string(newRole),
+		"membership_grant_count": grantCount,
+		"operation_type":         operation,
+	}
+	if selectedRole != "" {
+		metadata["selected_role"] = string(selectedRole)
+	}
+	return metadata
 }
 
 func backfillAutoJoinServiceAccountTx(ctx context.Context, tx *sql.Tx, userID int64, role ProjectRole, actorID int64, nowMs int64) ([]int64, error) {
 	rows, err := tx.QueryContext(ctx, `
 SELECT p.id FROM projects p
 WHERE p.expires_at IS NULL AND p.import_batch_id IS NULL
-ORDER BY p.id`)
+  AND NOT EXISTS (
+    SELECT 1 FROM project_members pm
+    WHERE pm.project_id = p.id AND pm.user_id = ?
+  )
+ORDER BY p.id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list projects to auto-join: %w", err)
 	}

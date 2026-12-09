@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "فعال",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "فعال: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "خودکار شمولیت کی ترتیبات",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "{name} کے لیے منصوبوں تک رسائی",
+  "settings.serviceAccounts.autoJoin.futureTitle": "مستقبل کے منصوبوں کی پالیسی",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "موجودہ پالیسی: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "موجودہ منصوبوں کے لیے ایک بار کی اجازت",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "مستقبل کے منصوبوں کی پالیسی کو فعال یا تبدیل کیے بغیر گمشدہ رکنیتیں ایک بار شامل کرتا ہے۔ موجودہ کردار برقرار رہتے ہیں۔",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "اس ایک بار کی اجازت کا کردار",
   "settings.serviceAccounts.autoJoin.column": "خودکار شمولیت",
   "settings.serviceAccounts.autoJoin.roleLabel": "مستقبل کے منصوبوں کے لیے کردار",
   "settings.serviceAccounts.autoJoin.save": "پالیسی محفوظ کریں",

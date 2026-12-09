@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "Attiva",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "Attiva: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "Impostazioni di partecipazione automatica",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "Accesso ai progetti per {name}",
+  "settings.serviceAccounts.autoJoin.futureTitle": "Criterio per i progetti futuri",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "Criterio attuale: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "Assegnazione una tantum ai progetti esistenti",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "Aggiunge una sola volta le appartenenze mancanti senza abilitare o modificare il criterio per i progetti futuri. I ruoli esistenti vengono mantenuti.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "Ruolo per questa assegnazione una tantum",
   "settings.serviceAccounts.autoJoin.column": "Partecipazione automatica",
   "settings.serviceAccounts.autoJoin.roleLabel": "Ruolo per i progetti futuri",
   "settings.serviceAccounts.autoJoin.save": "Salva criterio",

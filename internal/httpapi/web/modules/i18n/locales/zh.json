@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "已启用",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "已启用：{role}",
+  "settings.serviceAccounts.autoJoin.manage": "自动加入设置",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "{name} 的项目访问权限",
+  "settings.serviceAccounts.autoJoin.futureTitle": "未来项目策略",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "当前策略：{status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "一次性授予现有项目权限",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "一次性添加缺失的成员关系，不启用或更改未来项目策略。现有角色将保留。",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "本次一次性授予的角色",
   "settings.serviceAccounts.autoJoin.column": "自动加入",
   "settings.serviceAccounts.autoJoin.roleLabel": "未来项目的角色",
   "settings.serviceAccounts.autoJoin.save": "保存策略",

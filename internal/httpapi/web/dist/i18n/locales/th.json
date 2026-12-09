@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "เปิดใช้งาน",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "เปิดใช้งาน: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "การตั้งค่าการเข้าร่วมอัตโนมัติ",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "การเข้าถึงโปรเจกต์สำหรับ {name}",
+  "settings.serviceAccounts.autoJoin.futureTitle": "นโยบายโปรเจกต์ในอนาคต",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "นโยบายปัจจุบัน: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "การให้สิทธิ์ครั้งเดียวสำหรับโปรเจกต์ที่มีอยู่",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "เพิ่มการเป็นสมาชิกที่ขาดเพียงครั้งเดียวโดยไม่เปิดใช้หรือเปลี่ยนนโยบายโปรเจกต์ในอนาคต บทบาทที่มีอยู่จะยังคงเดิม",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "บทบาทสำหรับการให้สิทธิ์ครั้งเดียวนี้",
   "settings.serviceAccounts.autoJoin.column": "เข้าร่วมอัตโนมัติ",
   "settings.serviceAccounts.autoJoin.roleLabel": "บทบาทสำหรับโปรเจกต์ในอนาคต",
   "settings.serviceAccounts.autoJoin.save": "บันทึกนโยบาย",

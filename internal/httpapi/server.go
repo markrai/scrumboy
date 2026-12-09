@@ -398,7 +398,8 @@ type storeAPI interface {
 	CreateServiceAccount(ctx context.Context, requesterID int64, name string) (store.User, error)
 	ListServiceAccounts(ctx context.Context, requesterID int64, limit int, cursor *string) ([]store.User, *string, error)
 	DeleteServiceAccount(ctx context.Context, requesterID, targetUserID int64) error
-	SetServiceAccountAutoJoin(ctx context.Context, requesterID, serviceUserID int64, role *store.ProjectRole, backfill bool) (store.ServiceAccountAutoJoinResult, error)
+	SetServiceAccountAutoJoin(ctx context.Context, requesterID, serviceUserID int64, role *store.ProjectRole) (store.ServiceAccountAutoJoinResult, error)
+	BackfillServiceAccountProjects(ctx context.Context, requesterID, serviceUserID int64, role store.ProjectRole) (store.ServiceAccountBackfillResult, error)
 	CreateServiceAccountToken(ctx context.Context, requesterID, serviceUserID int64, name *string) (int64, string, time.Time, error)
 	ListServiceAccountTokens(ctx context.Context, requesterID, serviceUserID int64, limit int, beforeID int64) ([]store.APITokenMeta, *int64, error)
 	RevokeServiceAccountToken(ctx context.Context, requesterID, tokenID int64) error

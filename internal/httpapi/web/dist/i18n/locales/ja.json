@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "有効",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "有効: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "自動参加の設定",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "{name} のプロジェクトアクセス",
+  "settings.serviceAccounts.autoJoin.futureTitle": "今後のプロジェクトのポリシー",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "現在のポリシー: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "既存プロジェクトへの1回限りの付与",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "今後のプロジェクトのポリシーを有効化または変更せず、不足しているメンバーシップを1回だけ追加します。既存のロールは保持されます。",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "この1回限りの付与でのロール",
   "settings.serviceAccounts.autoJoin.column": "自動参加",
   "settings.serviceAccounts.autoJoin.roleLabel": "今後のプロジェクトでのロール",
   "settings.serviceAccounts.autoJoin.save": "ポリシーを保存",

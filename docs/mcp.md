@@ -259,6 +259,7 @@ Malformed, invalid, expired, revoked, unbound, or wrong-resource Bearer tokens r
     "admin_listServiceAccounts",
     "admin_deleteServiceAccount",
     "admin_setServiceAccountAutoJoin",
+    "admin_backfillServiceAccountProjects",
     "admin_createServiceToken",
     "admin_listServiceTokens",
     "admin_revokeServiceToken",
@@ -562,7 +563,7 @@ most 12 tiers and must retain one; an in-use tier cannot be deleted.
 **Administration**
 
 - `admin_listUsers`, `admin_updateUserRole`, `admin_updateUser`, `admin_deleteUser`
-- `admin_createServiceAccount`, `admin_listServiceAccounts`, `admin_deleteServiceAccount`, `admin_setServiceAccountAutoJoin`
+- `admin_createServiceAccount`, `admin_listServiceAccounts`, `admin_deleteServiceAccount`, `admin_setServiceAccountAutoJoin`, `admin_backfillServiceAccountProjects`
 - `admin_createServiceToken`, `admin_listServiceTokens`, `admin_revokeServiceToken`
 
 Service-account administration is available only in authenticated Full Mode. Authorization is checked against the authenticated principal in the store transaction; request fields cannot substitute an actor, role, or identity classification.
@@ -573,6 +574,7 @@ Service-account administration is available only in authenticated Full Mode. Aut
 | `admin_listServiceAccounts` | Allow | Allow | Deny | Deny |
 | `admin_deleteServiceAccount` | Allow | Deny | Deny | Deny |
 | `admin_setServiceAccountAutoJoin` | Allow | Deny | Deny | Deny |
+| `admin_backfillServiceAccountProjects` | Allow | Deny | Deny | Deny |
 | `admin_createServiceToken` | Allow | Deny | Deny | Deny |
 | `admin_listServiceTokens` | Allow | Allow | Deny | Deny |
 | `admin_revokeServiceToken` | Allow | Allow | Deny | Deny |
@@ -581,7 +583,7 @@ Account and token lists are bounded (`limit` defaults to 20 and is at most 100) 
 
 Creating an account issues no credential. `admin_createServiceToken` accepts a genuine service account's numeric `userId`, stores only the SHA-256 hash of a newly generated `sb_` credential, and returns the plaintext exactly once. In legacy responses it is under `data.token.token`. In JSON-RPC, `content[0].text` is the complete JSON creation result and is the only location containing `token.token`; `structuredContent.token` contains the same non-secret metadata, omits `token`, and adds `tokenDelivery: "content[0].text"`. This keeps the credential available to text-only MCP clients without duplicating it in the response. Only the system Owner may mint, including when the Owner is not a member of the account's projects.
 
-`admin_setServiceAccountAutoJoin` is also Owner-only and is off by default. Supplying `role` sets the policy for future durable projects; omitting it disables the policy without removing any membership. Neither operation scans existing projects. Set `backfill: true` only for an explicit reconciliation: it adds the account to durable projects where it is missing, preserves existing roles, and returns the number of memberships actually inserted in `projectsJoined`, plus `previousRole` and an `operation` classification. A deliberately removed membership therefore remains removed across ordinary policy edits and is restored only by a later explicit backfill. A `maintainer` policy delegates all ordinary project Maintainer powers; it grants no system administration.
+`admin_setServiceAccountAutoJoin` is also Owner-only and is off by default. Supplying `role` sets the policy for future durable projects; omitting it disables the policy without removing any membership. Neither operation scans existing projects. `admin_backfillServiceAccountProjects` is the distinct Owner-only reconciliation operation: its required `role` applies only to missing memberships on existing durable projects, it preserves existing roles, returns the number actually inserted in `projectsJoined`, and reports the unchanged policy as `configuredAutoJoinRole` when enabled. It never enables or changes future policy. A deliberately removed membership therefore remains removed across ordinary policy edits and is restored only by a later explicit backfill. A `maintainer` policy or backfill delegates all ordinary project Maintainer powers; it grants no system administration.
 
 Rotation is deliberately a three-step workflow: mint a replacement, update the integration, then revoke the previous token by `tokenId`. Revocation is idempotent, affects the next authentication lookup, and does not interrupt an MCP request that already authenticated. An Owner or Admin can revoke a compromised credential without project membership even when account deletion is blocked because the service identity is a project's sole Maintainer. Deletion retains the existing count-only `CONFLICT` response and has no Owner override.
 
@@ -623,6 +625,12 @@ Representative tool inputs and legacy `data` outputs are:
 
 {"tool":"admin_deleteServiceAccount","input":{"userId":42}}
 {"status":"deleted","userId":42}
+
+{"tool":"admin_setServiceAccountAutoJoin","input":{"userId":42,"role":"viewer"}}
+{"userId":42,"autoJoin":true,"role":"viewer","operation":"policy_enabled"}
+
+{"tool":"admin_backfillServiceAccountProjects","input":{"userId":42,"role":"contributor"}}
+{"userId":42,"role":"contributor","configuredAutoJoinRole":"viewer","projectsJoined":3,"operation":"existing_projects_backfill"}
 
 {"tool":"admin_createServiceToken","input":{"userId":42,"name":"production"}}
 {"token":{"tokenId":17,"userId":42,"name":"production","createdAt":"2026-11-06T15:05:00Z","token":"sb_<shown-once>"}}
@@ -707,6 +715,7 @@ admin_createServiceAccount
 admin_listServiceAccounts
 admin_deleteServiceAccount
 admin_setServiceAccountAutoJoin
+admin_backfillServiceAccountProjects
 admin_createServiceToken
 admin_listServiceTokens
 admin_revokeServiceToken

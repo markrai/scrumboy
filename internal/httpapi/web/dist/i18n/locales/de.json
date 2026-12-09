@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "Aktiviert",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "Aktiviert: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "Einstellungen für automatischen Beitritt",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "Projektzugriff für {name}",
+  "settings.serviceAccounts.autoJoin.futureTitle": "Richtlinie für zukünftige Projekte",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "Aktuelle Richtlinie: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "Einmalige Vergabe für bestehende Projekte",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "Fügt fehlende Mitgliedschaften einmalig hinzu, ohne die Richtlinie für zukünftige Projekte zu aktivieren oder zu ändern. Bestehende Rollen bleiben erhalten.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "Rolle für diese einmalige Vergabe",
   "settings.serviceAccounts.autoJoin.column": "Automatisch beitreten",
   "settings.serviceAccounts.autoJoin.roleLabel": "Rolle für zukünftige Projekte",
   "settings.serviceAccounts.autoJoin.save": "Richtlinie speichern",

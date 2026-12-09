@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "Ativada",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "Ativada: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "Definições de adesão automática",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "Acesso a projetos para {name}",
+  "settings.serviceAccounts.autoJoin.futureTitle": "Política para projetos futuros",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "Política atual: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "Concessão única para projetos existentes",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "Adiciona uma vez as associações em falta sem ativar nem alterar a política para projetos futuros. As funções existentes são preservadas.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "Função para esta concessão única",
   "settings.serviceAccounts.autoJoin.column": "Adesão automática",
   "settings.serviceAccounts.autoJoin.roleLabel": "Função para projetos futuros",
   "settings.serviceAccounts.autoJoin.save": "Guardar política",

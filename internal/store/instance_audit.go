@@ -12,6 +12,7 @@ const (
 	instanceActionServiceAccountDeleted  = "service_account_deleted"
 	instanceActionServiceAutoJoinSet     = "service_account_auto_join_set"
 	instanceActionServiceAutoJoinCleared = "service_account_auto_join_cleared"
+	instanceActionServiceProjectBackfill = "service_account_project_memberships_backfilled"
 	instanceActionServiceTokenCreated    = "service_token_created"
 	instanceActionServiceTokenRevoked    = "service_token_revoked"
 )

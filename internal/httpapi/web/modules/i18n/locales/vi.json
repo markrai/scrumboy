@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "Đã bật",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "Đã bật: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "Cài đặt tự động tham gia",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "Quyền truy cập dự án của {name}",
+  "settings.serviceAccounts.autoJoin.futureTitle": "Chính sách dự án tương lai",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "Chính sách hiện tại: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "Cấp quyền một lần cho dự án hiện có",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "Thêm một lần các tư cách thành viên còn thiếu mà không bật hoặc thay đổi chính sách dự án tương lai. Các vai trò hiện có được giữ nguyên.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "Vai trò cho lần cấp quyền này",
   "settings.serviceAccounts.autoJoin.column": "Tự động tham gia",
   "settings.serviceAccounts.autoJoin.roleLabel": "Vai trò cho dự án tương lai",
   "settings.serviceAccounts.autoJoin.save": "Lưu chính sách",

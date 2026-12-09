@@ -53,9 +53,13 @@ type createServiceAccountInput struct {
 }
 
 type setServiceAccountAutoJoinInput struct {
-	UserID   int64   `json:"userId"`
-	Role     *string `json:"role"`
-	Backfill bool    `json:"backfill"`
+	UserID int64   `json:"userId"`
+	Role   *string `json:"role"`
+}
+
+type backfillServiceAccountProjectsInput struct {
+	UserID int64  `json:"userId"`
+	Role   string `json:"role"`
 }
 
 type createServiceTokenInput struct {
@@ -221,12 +225,12 @@ func (a *Adapter) handleAdminSetServiceAccountAutoJoin(ctx context.Context, inpu
 		}
 		role = &parsed
 	}
-	result, err := a.store.SetServiceAccountAutoJoin(ctx, requesterID, in.UserID, role, in.Backfill)
+	result, err := a.store.SetServiceAccountAutoJoin(ctx, requesterID, in.UserID, role)
 	if err != nil {
 		return nil, nil, mapPrivilegedStoreError(err)
 	}
 	out := map[string]any{
-		"userId": in.UserID, "autoJoin": role != nil, "projectsJoined": len(result.ProjectIDs),
+		"userId": in.UserID, "autoJoin": role != nil,
 		"operation": result.Operation,
 	}
 	if result.PreviousRole != "" {
@@ -234,6 +238,36 @@ func (a *Adapter) handleAdminSetServiceAccountAutoJoin(ctx context.Context, inpu
 	}
 	if role != nil {
 		out["role"] = string(*role)
+	}
+	return out, map[string]any{}, nil
+}
+
+func (a *Adapter) handleAdminBackfillServiceAccountProjects(ctx context.Context, input any) (any, map[string]any, *adapterError) {
+	requesterID, requestErr := a.serviceAccountToolRequester(ctx, "admin_backfillServiceAccountProjects")
+	if requestErr != nil {
+		return nil, nil, requestErr
+	}
+	var in backfillServiceAccountProjectsInput
+	if err := decodeInput(input, &in); err != nil {
+		return nil, nil, newAdapterError(http.StatusBadRequest, CodeValidationError, "invalid input", map[string]any{"detail": err.Error()})
+	}
+	if in.UserID <= 0 {
+		return nil, nil, newAdapterError(http.StatusBadRequest, CodeValidationError, "invalid userId", map[string]any{"field": "userId"})
+	}
+	role, err := store.ParseServiceAutoJoinRole(in.Role)
+	if err != nil {
+		return nil, nil, newAdapterError(http.StatusBadRequest, CodeValidationError, "invalid role", map[string]any{"field": "role"})
+	}
+	result, err := a.store.BackfillServiceAccountProjects(ctx, requesterID, in.UserID, role)
+	if err != nil {
+		return nil, nil, mapPrivilegedStoreError(err)
+	}
+	out := map[string]any{
+		"userId": in.UserID, "role": string(result.Role),
+		"projectsJoined": len(result.ProjectIDs), "operation": result.Operation,
+	}
+	if result.ConfiguredRole != "" {
+		out["configuredAutoJoinRole"] = string(result.ConfiguredRole)
 	}
 	return out, map[string]any{}, nil
 }

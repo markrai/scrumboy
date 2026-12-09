@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,8 +15,11 @@ func roleOf(t *testing.T, f *serviceFixture, projectID, userID int64) string {
 	t.Helper()
 	var role string
 	err := f.db.QueryRow(`SELECT role FROM project_members WHERE project_id = ? AND user_id = ?`, projectID, userID).Scan(&role)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return ""
+	}
+	if err != nil {
+		t.Fatalf("read membership role: %v", err)
 	}
 	return role
 }
@@ -35,12 +39,18 @@ func TestServiceAutoJoinOffByDefault(t *testing.T) {
 func TestServiceAutoJoinBackfillsDurableProjectsOnly(t *testing.T) {
 	f := newServiceProjectFixture(t)
 	role := RoleContributor
-	result, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &role, true)
+	result, err := f.st.BackfillServiceAccountProjects(context.Background(), f.owner.ID, f.svc.ID, role)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(result.ProjectIDs) != 1 {
 		t.Fatalf("joined %d projects, want 1 (the durable one)", len(result.ProjectIDs))
+	}
+	if result.ConfiguredRole != "" {
+		t.Fatalf("disabled future policy changed during backfill: %q", result.ConfiguredRole)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM service_account_auto_join WHERE user_id = ?`, f.svc.ID); n != 0 {
+		t.Fatalf("backfill enabled a persistent policy: %d rows", n)
 	}
 	if got := roleOf(t, f.serviceFixture, f.durable.ID, f.svc.ID); got != "contributor" {
 		t.Fatalf("durable role = %q", got)
@@ -51,7 +61,7 @@ func TestServiceAutoJoinBackfillsDurableProjectsOnly(t *testing.T) {
 		}
 	}
 	// Idempotent: a second call joins nothing new.
-	if result, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &role, true); err != nil || len(result.ProjectIDs) != 0 {
+	if result, err := f.st.BackfillServiceAccountProjects(context.Background(), f.owner.ID, f.svc.ID, role); err != nil || len(result.ProjectIDs) != 0 {
 		t.Fatalf("re-enable: joined=%d err=%v", len(result.ProjectIDs), err)
 	}
 }
@@ -62,7 +72,7 @@ func TestServiceAutoJoinKeepsExistingMembershipRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	role := RoleMaintainer
-	result, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &role, true)
+	result, err := f.st.BackfillServiceAccountProjects(context.Background(), f.owner.ID, f.svc.ID, role)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +87,7 @@ func TestServiceAutoJoinKeepsExistingMembershipRole(t *testing.T) {
 func TestServiceAutoJoinNewProjectsAndOptOut(t *testing.T) {
 	f := newServiceProjectFixture(t)
 	role := RoleMaintainer
-	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &role, false); err != nil {
+	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &role); err != nil {
 		t.Fatal(err)
 	}
 	p, err := f.st.CreateProject(f.ownerCtx, "New board")
@@ -100,7 +110,7 @@ func TestServiceAutoJoinNewProjectsAndOptOut(t *testing.T) {
 	}
 
 	// Opt out: memberships stay, later projects are not joined.
-	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, nil, false); err != nil {
+	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := roleOf(t, f.serviceFixture, p.ID, f.svc.ID); got != "maintainer" {
@@ -122,10 +132,10 @@ func TestServiceAutoJoinMultipleAccountsPreserveIndependentRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	viewer, maintainer := RoleViewer, RoleMaintainer
-	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &viewer, false); err != nil {
+	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &viewer); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, second.ID, &maintainer, false); err != nil {
+	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, second.ID, &maintainer); err != nil {
 		t.Fatal(err)
 	}
 	project, err := f.st.CreateProject(f.ownerCtx, "Multiple auto-join accounts")
@@ -140,7 +150,7 @@ func TestServiceAutoJoinMultipleAccountsPreserveIndependentRoles(t *testing.T) {
 func TestServiceAutoJoinConcurrentPolicyChangeAndProjectCreation(t *testing.T) {
 	f := newServiceProjectFixture(t)
 	viewer, maintainer := RoleViewer, RoleMaintainer
-	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &viewer, false); err != nil {
+	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &viewer); err != nil {
 		t.Fatal(err)
 	}
 	start := make(chan struct{})
@@ -156,7 +166,7 @@ func TestServiceAutoJoinConcurrentPolicyChangeAndProjectCreation(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
-		_, policyErr = f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &maintainer, false)
+		_, policyErr = f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &maintainer)
 	}()
 	close(start)
 	wg.Wait()
@@ -173,19 +183,28 @@ func TestServiceAutoJoinAuthorizationAndValidation(t *testing.T) {
 	ctx := context.Background()
 	role := RoleViewer
 	for name, requester := range map[string]int64{"admin": f.admin.ID, "human": f.human.ID, "service": f.svc.ID} {
-		if _, err := f.st.SetServiceAccountAutoJoin(ctx, requester, f.svc.ID, &role, false); !errors.Is(err, ErrUnauthorized) {
+		if _, err := f.st.SetServiceAccountAutoJoin(ctx, requester, f.svc.ID, &role); !errors.Is(err, ErrUnauthorized) {
 			t.Errorf("%s: err = %v, want ErrUnauthorized", name, err)
+		}
+		if _, err := f.st.BackfillServiceAccountProjects(ctx, requester, f.svc.ID, role); !errors.Is(err, ErrUnauthorized) {
+			t.Errorf("%s backfill: err = %v, want ErrUnauthorized", name, err)
 		}
 	}
 	if n := f.count(t, `SELECT COUNT(*) FROM service_account_auto_join`); n != 0 {
 		t.Fatalf("rows written by rejected callers: %d", n)
 	}
-	if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.human.ID, &role, false); !errors.Is(err, ErrNotFound) {
+	if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.human.ID, &role); !errors.Is(err, ErrNotFound) {
 		t.Errorf("human target: err = %v, want ErrNotFound", err)
 	}
+	if _, err := f.st.BackfillServiceAccountProjects(ctx, f.owner.ID, f.human.ID, role); !errors.Is(err, ErrNotFound) {
+		t.Errorf("human backfill target: err = %v, want ErrNotFound", err)
+	}
 	for _, bad := range []ProjectRole{"owner", "", "admin"} {
-		if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &bad, false); !errors.Is(err, ErrValidation) {
+		if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &bad); !errors.Is(err, ErrValidation) {
 			t.Errorf("role %q: err = %v, want ErrValidation", bad, err)
+		}
+		if _, err := f.st.BackfillServiceAccountProjects(ctx, f.owner.ID, f.svc.ID, bad); !errors.Is(err, ErrValidation) {
+			t.Errorf("backfill role %q: err = %v, want ErrValidation", bad, err)
 		}
 	}
 }
@@ -194,7 +213,7 @@ func TestServiceAutoJoinListedAndRemovedWithAccount(t *testing.T) {
 	f := newServiceProjectFixture(t)
 	ctx := context.Background()
 	role := RoleContributor
-	if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &role, false); err != nil {
+	if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &role); err != nil {
 		t.Fatal(err)
 	}
 	items, _, err := f.st.ListServiceAccounts(ctx, f.owner.ID, 10, nil)
@@ -218,11 +237,14 @@ func TestServiceAutoJoinRoleChangeAndReEnable(t *testing.T) {
 	ctx := context.Background()
 	f.st.instanceAuditEnabled = true
 	maintainer, viewer := RoleMaintainer, RoleViewer
-	if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &maintainer, true); err != nil {
+	if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &maintainer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.BackfillServiceAccountProjects(ctx, f.owner.ID, f.svc.ID, maintainer); err != nil {
 		t.Fatal(err)
 	}
 	// Lowering the role changes the setting for future projects only; the old seat stays.
-	if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &viewer, false); err != nil {
+	if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &viewer); err != nil {
 		t.Fatal(err)
 	}
 	if got := roleOf(t, f.serviceFixture, f.durable.ID, f.svc.ID); got != "maintainer" {
@@ -236,32 +258,35 @@ func TestServiceAutoJoinRoleChangeAndReEnable(t *testing.T) {
 		t.Fatalf("new project role = %q, want the lowered role", got)
 	}
 	// Off, a project is created, then ordinary re-enable leaves the gap until explicit backfill.
-	if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, nil, false); err != nil {
+	if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	gap, err := f.st.CreateProject(f.ownerCtx, "Gap")
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &viewer, false)
-	if err != nil || len(result.ProjectIDs) != 0 {
-		t.Fatalf("re-enable: joined=%d err=%v", len(result.ProjectIDs), err)
+	_, err = f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &viewer)
+	if err != nil {
+		t.Fatalf("re-enable: %v", err)
 	}
 	if got := roleOf(t, f.serviceFixture, gap.ID, f.svc.ID); got != "" {
 		t.Fatalf("ordinary re-enable silently restored gap project as %q", got)
 	}
-	result, err = f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &viewer, true)
+	result, err := f.st.BackfillServiceAccountProjects(ctx, f.owner.ID, f.svc.ID, viewer)
 	if err != nil || len(result.ProjectIDs) != 1 {
 		t.Fatalf("explicit backfill: joined=%d err=%v", len(result.ProjectIDs), err)
 	}
 	if got := roleOf(t, f.serviceFixture, gap.ID, f.svc.ID); got != "viewer" {
 		t.Fatalf("gap project role = %q", got)
 	}
-	if got := f.count(t, `SELECT COUNT(*) FROM instance_audit_events WHERE action = 'service_account_auto_join_set'`); got != 4 {
-		t.Fatalf("set audit events = %d, want 4", got)
+	if got := f.count(t, `SELECT COUNT(*) FROM instance_audit_events WHERE action = 'service_account_auto_join_set'`); got != 3 {
+		t.Fatalf("set audit events = %d, want 3", got)
 	}
 	if got := f.count(t, `SELECT COUNT(*) FROM instance_audit_events WHERE action = 'service_account_auto_join_cleared'`); got != 1 {
 		t.Fatalf("cleared audit events = %d, want 1", got)
+	}
+	if got := f.count(t, `SELECT COUNT(*) FROM instance_audit_events WHERE action = 'service_account_project_memberships_backfilled'`); got != 2 {
+		t.Fatalf("backfill audit events = %d, want 2", got)
 	}
 }
 
@@ -269,13 +294,16 @@ func TestServiceAutoJoinRemovalSurvivesOrdinaryPolicyChanges(t *testing.T) {
 	f := newServiceProjectFixture(t)
 	ctx := context.Background()
 	viewer, contributor := RoleViewer, RoleContributor
-	if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &viewer, true); err != nil {
+	if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &viewer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.BackfillServiceAccountProjects(ctx, f.owner.ID, f.svc.ID, viewer); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.st.RemoveProjectMember(f.ownerCtx, f.owner.ID, f.durable.ID, f.svc.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &contributor, false); err != nil {
+	if _, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &contributor); err != nil {
 		t.Fatal(err)
 	}
 	if got := roleOf(t, f.serviceFixture, f.durable.ID, f.svc.ID); got != "" {
@@ -288,7 +316,7 @@ func TestServiceAutoJoinRemovalSurvivesOrdinaryPolicyChanges(t *testing.T) {
 	if got := roleOf(t, f.serviceFixture, created.ID, f.svc.ID); got != "contributor" {
 		t.Fatalf("future project role = %q", got)
 	}
-	result, err := f.st.SetServiceAccountAutoJoin(ctx, f.owner.ID, f.svc.ID, &contributor, true)
+	result, err := f.st.BackfillServiceAccountProjects(ctx, f.owner.ID, f.svc.ID, contributor)
 	if err != nil || len(result.ProjectIDs) != 1 || result.ProjectIDs[0] != f.durable.ID {
 		t.Fatalf("explicit reconciliation = %+v, %v", result, err)
 	}
@@ -298,20 +326,23 @@ func TestServiceAutoJoinAuditsOperationRolesAndActualGrantCount(t *testing.T) {
 	f := newServiceProjectFixture(t)
 	f.st.instanceAuditEnabled = true
 	role := RoleViewer
-	result, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &role, true)
+	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &role); err != nil {
+		t.Fatal(err)
+	}
+	result, err := f.st.BackfillServiceAccountProjects(context.Background(), f.owner.ID, f.svc.ID, role)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var raw string
-	if err := f.db.QueryRow(`SELECT metadata FROM instance_audit_events WHERE action = ? ORDER BY id DESC LIMIT 1`, instanceActionServiceAutoJoinSet).Scan(&raw); err != nil {
+	if err := f.db.QueryRow(`SELECT metadata FROM instance_audit_events WHERE action = ? ORDER BY id DESC LIMIT 1`, instanceActionServiceProjectBackfill).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	var metadata map[string]any
 	if err := json.Unmarshal([]byte(raw), &metadata); err != nil {
 		t.Fatal(err)
 	}
-	if metadata["previous_role"] != "" || metadata["new_role"] != "viewer" ||
-		metadata["operation_type"] != "policy_enabled_and_backfill" ||
+	if metadata["previous_role"] != "viewer" || metadata["new_role"] != "viewer" ||
+		metadata["selected_role"] != "viewer" || metadata["operation_type"] != "existing_projects_backfill" ||
 		int(metadata["membership_grant_count"].(float64)) != len(result.ProjectIDs) {
 		t.Fatalf("instance audit metadata = %+v result=%+v", metadata, result)
 	}
@@ -336,6 +367,7 @@ func TestServiceAutoJoinAuditsOperationRolesAndActualGrantCount(t *testing.T) {
 
 func TestServiceAutoJoinBackfillRollbackIsAtomic(t *testing.T) {
 	f := newServiceProjectFixture(t)
+	f.st.instanceAuditEnabled = true
 	if _, err := f.db.Exec(`
 CREATE TRIGGER fail_auto_join_audit
 BEFORE INSERT ON audit_events
@@ -344,7 +376,7 @@ BEGIN SELECT RAISE(ABORT, 'forced audit failure'); END`); err != nil {
 		t.Fatal(err)
 	}
 	role := RoleViewer
-	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &role, true); err == nil {
+	if _, err := f.st.BackfillServiceAccountProjects(context.Background(), f.owner.ID, f.svc.ID, role); err == nil {
 		t.Fatal("backfill succeeded despite forced audit failure")
 	}
 	if n := f.count(t, `SELECT COUNT(*) FROM service_account_auto_join WHERE user_id = ?`, f.svc.ID); n != 0 {
@@ -352,6 +384,96 @@ BEGIN SELECT RAISE(ABORT, 'forced audit failure'); END`); err != nil {
 	}
 	if got := roleOf(t, f.serviceFixture, f.durable.ID, f.svc.ID); got != "" {
 		t.Fatalf("membership survived failed transaction: %q", got)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM instance_audit_events WHERE action = ?`, instanceActionServiceProjectBackfill); n != 0 {
+		t.Fatalf("instance audit survived failed transaction: %d", n)
+	}
+}
+
+func TestServiceAutoJoinInstanceAuditFailureRollsBackMemberships(t *testing.T) {
+	f := newServiceProjectFixture(t)
+	f.st.instanceAuditEnabled = true
+	if _, err := f.db.Exec(`
+CREATE TRIGGER fail_service_backfill_instance_audit
+BEFORE INSERT ON instance_audit_events
+WHEN NEW.action = 'service_account_project_memberships_backfilled'
+BEGIN SELECT RAISE(ABORT, 'forced instance audit failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.BackfillServiceAccountProjects(context.Background(), f.owner.ID, f.svc.ID, RoleViewer); err == nil {
+		t.Fatal("backfill succeeded despite forced instance-audit failure")
+	}
+	if got := roleOf(t, f.serviceFixture, f.durable.ID, f.svc.ID); got != "" {
+		t.Fatalf("membership survived instance-audit rollback: %q", got)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM audit_events WHERE target_id = ? AND action = 'member_added'`, f.svc.ID); n != 0 {
+		t.Fatalf("project audit survived instance-audit rollback: %d", n)
+	}
+}
+
+func TestServiceAutoJoinConcurrentEnableDisableAndProjectCreation(t *testing.T) {
+	f := newServiceProjectFixture(t)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var enableErr, disableErr, createErr error
+	var project Project
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		<-start
+		role := RoleViewer
+		_, enableErr = f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &role)
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		_, disableErr = f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, nil)
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		project, createErr = f.st.CreateProject(f.ownerCtx, "Concurrent enable-disable-create")
+	}()
+	close(start)
+	wg.Wait()
+	if enableErr != nil || disableErr != nil || createErr != nil {
+		t.Fatalf("enable=%v disable=%v create=%v", enableErr, disableErr, createErr)
+	}
+	if got := roleOf(t, f.serviceFixture, project.ID, f.svc.ID); got != "" && got != "viewer" {
+		t.Fatalf("concurrent project role = %q", got)
+	}
+}
+
+func TestServiceAutoJoinConcurrentDeletionAndProjectCreation(t *testing.T) {
+	f := newServiceProjectFixture(t)
+	role := RoleViewer
+	if _, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &role); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var deleteErr, createErr error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		deleteErr = f.st.DeleteServiceAccount(context.Background(), f.owner.ID, f.svc.ID)
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		_, createErr = f.st.CreateProject(f.ownerCtx, "Concurrent deletion-create")
+	}()
+	close(start)
+	wg.Wait()
+	if deleteErr != nil || createErr != nil {
+		t.Fatalf("delete=%v create=%v", deleteErr, createErr)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM users WHERE id = ?`, f.svc.ID); n != 0 {
+		t.Fatalf("deleted service account remains: %d", n)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM project_members WHERE user_id = ?`, f.svc.ID); n != 0 {
+		t.Fatalf("deleted service memberships remain: %d", n)
 	}
 }
 
@@ -371,7 +493,7 @@ func TestServiceAutoJoinBackfill1000Projects(t *testing.T) {
 	}
 	role := RoleViewer
 	started := time.Now()
-	result, err := f.st.SetServiceAccountAutoJoin(context.Background(), f.owner.ID, f.svc.ID, &role, true)
+	result, err := f.st.BackfillServiceAccountProjects(context.Background(), f.owner.ID, f.svc.ID, role)
 	elapsed := time.Since(started)
 	if err != nil {
 		t.Fatal(err)
@@ -382,5 +504,18 @@ func TestServiceAutoJoinBackfill1000Projects(t *testing.T) {
 	t.Logf("backfilled %d durable projects in %s", len(result.ProjectIDs), elapsed)
 	if elapsed > 10*time.Second {
 		t.Fatalf("1000-project backfill took %s, exceeds 10s regression budget", elapsed)
+	}
+	repeatedAt := time.Now()
+	repeated, err := f.st.BackfillServiceAccountProjects(context.Background(), f.owner.ID, f.svc.ID, role)
+	repeatedElapsed := time.Since(repeatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repeated.ProjectIDs) != 0 {
+		t.Fatalf("repeated backfill inserted %d memberships, want 0", len(repeated.ProjectIDs))
+	}
+	t.Logf("repeated backfill scanned no candidates in %s", repeatedElapsed)
+	if repeatedElapsed > 2*time.Second {
+		t.Fatalf("repeated 1000-project backfill took %s, exceeds 2s regression budget", repeatedElapsed)
 	}
 }

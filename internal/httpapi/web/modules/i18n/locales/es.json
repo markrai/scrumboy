@@ -1,4 +1,13 @@
 {
+  "settings.serviceAccounts.autoJoin.statusEnabled": "Activada",
+  "settings.serviceAccounts.autoJoin.statusEnabledWithRole": "Activada: {role}",
+  "settings.serviceAccounts.autoJoin.manage": "Configuración de unión automática",
+  "settings.serviceAccounts.autoJoin.dialogTitle": "Acceso a proyectos de {name}",
+  "settings.serviceAccounts.autoJoin.futureTitle": "Política para proyectos futuros",
+  "settings.serviceAccounts.autoJoin.currentPolicy": "Política actual: {status}",
+  "settings.serviceAccounts.autoJoin.backfillTitle": "Concesión única para proyectos existentes",
+  "settings.serviceAccounts.autoJoin.backfillDescription": "Añade una vez las membresías que faltan sin activar ni cambiar la política para proyectos futuros. Se conservan los roles existentes.",
+  "settings.serviceAccounts.autoJoin.backfillRoleLabel": "Rol para esta concesión única",
   "settings.serviceAccounts.autoJoin.column": "Unión automática",
   "settings.serviceAccounts.autoJoin.roleLabel": "Rol para proyectos futuros",
   "settings.serviceAccounts.autoJoin.save": "Guardar política",
