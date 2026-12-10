@@ -47,3 +47,35 @@ func TestServiceAccount_TrelloImportCannotGrantOwnership(t *testing.T) {
 		t.Fatalf("owner = %v", project.OwnerUserID)
 	}
 }
+
+// An opted-in service account joins a durable board created by Trello import, like any new project.
+func TestServiceAccount_AutoJoinCoversTrelloImport(t *testing.T) {
+	st, sqlDB, cleanup := newTrelloTestStore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	owner, err := st.BootstrapUser(ctx, "owner@example.com", "CorrectHorse123!", "Owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := st.CreateServiceAccount(ctx, owner.ID, "Bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := store.RoleViewer
+	if _, err := st.SetServiceAccountAutoJoin(ctx, owner.ID, svc.ID, &role); err != nil {
+		t.Fatal(err)
+	}
+	bundle := buildBundle(t)
+	project, err := st.ImportTrelloProject(store.WithUserID(ctx, owner.ID), bundle.ExportData, bundle.ProjectImportMetadata, bundle.TodoImportMetadataByLocalID, store.ModeFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := sqlDB.QueryRow(`SELECT role FROM project_members WHERE project_id = ? AND user_id = ?`, project.ID, svc.ID).Scan(&got); err != nil {
+		t.Fatalf("service account not joined to the imported board: %v", err)
+	}
+	if got != "viewer" {
+		t.Fatalf("role = %q", got)
+	}
+}

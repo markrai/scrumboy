@@ -244,7 +244,7 @@ func insertProjectWithBatchID(ctx context.Context, tx *sql.Tx, pExport ProjectEx
 
 	// For full projects, add importing user as maintainer so they remain in export scope after promotion
 	if !expiresAtMs.Valid && ownerUserID != nil {
-		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'maintainer', ?)`, projectID, *ownerUserID, nowMs)
+		_, err = tx.ExecContext(ctx, `INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'maintainer', ?) ON CONFLICT(project_id, user_id) DO NOTHING`, projectID, *ownerUserID, nowMs)
 		if err != nil {
 			return 0, fmt.Errorf("add project member: %w", err)
 		}

@@ -621,6 +621,22 @@ func toolCatalogDefinitions() map[string]mcpToolDef {
 				"userId": jsonProp("integer", "Service account user ID"),
 			}, []string{"userId"}),
 		},
+		"admin_setServiceAccountAutoJoin": {
+			Name:        "admin_setServiceAccountAutoJoin",
+			Description: "Set only the future-project auto-join policy for a service account. Role is viewer, contributor or maintainer; null/omitted disables it without revoking memberships. Existing projects are never changed. Off by default. Requires the owner system role.",
+			InputSchema: jsonSchema("object", map[string]any{
+				"userId": jsonProp("integer", "Service account user ID"),
+				"role":   jsonPropWithNull("string", "viewer, contributor or maintainer; null or omitted turns the option off"),
+			}, []string{"userId"}),
+		},
+		"admin_backfillServiceAccountProjects": {
+			Name:        "admin_backfillServiceAccountProjects",
+			Description: "One-time grant of missing memberships on existing durable projects. Preserves existing roles and does not change the future-project auto-join policy. Requires the owner system role.",
+			InputSchema: jsonSchema("object", map[string]any{
+				"userId": jsonProp("integer", "Service account user ID"),
+				"role":   jsonProp("string", "Role to grant: viewer, contributor or maintainer"),
+			}, []string{"userId", "role"}),
+		},
 		"admin_createServiceToken": {
 			Name:        "admin_createServiceToken",
 			Description: "Issue a service-account credential. Requires the owner system role. The plaintext token is returned only by this successful call.",

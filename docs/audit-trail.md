@@ -69,7 +69,7 @@ JSON is generated from Go maps via `insertAuditEventTx`; no hand-rolled strings.
 | todo_moved | `from_column`, `to_column`, `local_id` | No (column keys only) |
 | todo_archived | `local_id`, `column_key`, `before_archived_at` (null), `after_archived_at` (Unix ms) | No |
 | todo_restored | `local_id`, `column_key`, `before_archived_at` (Unix ms), `after_archived_at` (null) | No |
-| member_added | `user_id`, `role` | No |
+| member_added | `user_id`, `role`, `operation_type`; automatic grants also include `auto_join` | No |
 | member_removed | `user_id`, `role` | No |
 | member_role_changed | `user_id`, `from_role`, `to_role` | No |
 | project_created | `name`, `is_anonymous` | **Yes — full project name** (system names for anon/temp boards) |
@@ -138,6 +138,10 @@ does not write assignment events, and neither action changes `done_at`, the stor
 `audit_events` references `project_id` but has **no foreign key** to `projects` and is **append-only** (migration 047 blocks updates and deletes on audit rows). When an expired temporary board is removed, dependent todos/tags cascade via `ON DELETE CASCADE`, but audit rows for that `project_id` may remain on purpose. That is expected, not a missing cascade.
 
 There is **no** configurable retention, purge job, or audit export mode today. JSON project backup/export (`ExportData`) does **not** include `audit_events`.
+
+Manual member additions use `operation_type: "manual"`. Service-account policy grants use `operation_type: "auto_join_project_creation"` or `"auto_join_existing_projects_backfill"` and `auto_join: true`, so they can be distinguished without inferring from the actor. Only actual inserted membership rows produce `member_added`; existing roles are preserved.
+
+Service-account lifecycle actions use the separate append-only `instance_audit_events` stream when `SCRUMBOY_INSTANCE_AUDIT_ENABLED` is enabled. Auto-join set/clear events include allowlisted `previous_role`, `new_role`, zero `membership_grant_count` and `operation_type` metadata. The distinct `service_account_project_memberships_backfilled` action records an explicit one-time grant with the unchanged configured role, the requested `selected_role`, actual `membership_grant_count`, and `operation_type: "existing_projects_backfill"`. These events are written in the same transaction as their policy or membership mutation; failed or rolled-back operations leave no audit row.
 
 ---
 

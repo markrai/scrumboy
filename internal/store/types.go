@@ -301,6 +301,10 @@ type User struct {
 	// IsService marks a non-interactive service account (users.is_service, migration 080). It is
 	// unrelated to APITokenMeta.IsService, which marks an automation token owned by a human.
 	IsService bool
+	// AutoJoinRole is the role a service account joins every durable project with
+	// (service_account_auto_join, migration 104); empty when the option is off. Only
+	// ListServiceAccounts loads it.
+	AutoJoinRole ProjectRole
 	// two_factor_secret_enc is never loaded into User. Fetched only in GetUserTwoFactorSecret when verifying TOTP.
 }
 

@@ -248,7 +248,7 @@ func (s *Store) AddProjectMember(ctx context.Context, requesterID, projectID, ta
 	}
 
 	actorUserID := &requesterID
-	meta := map[string]any{"user_id": targetUserID, "role": string(role)}
+	meta := map[string]any{"user_id": targetUserID, "role": string(role), "operation_type": "manual"}
 	targetID := targetUserID
 	if err := insertAuditEventTx(ctx, tx, projectID, actorUserID, "member_added", "member", &targetID, meta); err != nil {
 		return fmt.Errorf("audit member_added: %w", err)

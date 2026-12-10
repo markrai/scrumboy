@@ -228,10 +228,14 @@ func (s *Store) insertTrelloDurableProjectRow(ctx context.Context, tx *sql.Tx, n
 		}
 		if ownerUserID != nil {
 			if _, err := tx.ExecContext(ctx, `
-				INSERT OR IGNORE INTO project_members(project_id, user_id, role, created_at)
-				VALUES (?, ?, ?, ?)`, projectID, *ownerUserID, RoleMaintainer, nowMs); err != nil {
+				INSERT INTO project_members(project_id, user_id, role, created_at)
+				VALUES (?, ?, ?, ?)
+				ON CONFLICT(project_id, user_id) DO NOTHING`, projectID, *ownerUserID, RoleMaintainer, nowMs); err != nil {
 				return 0, Project{}, fmt.Errorf("ensure Trello maintainer membership: %w", err)
 			}
+		}
+		if err := autoJoinServiceAccountsTx(ctx, tx, projectID, ownerUserID, nowMs); err != nil {
+			return 0, Project{}, err
 		}
 		return projectID, Project{
 			ID:                 projectID,

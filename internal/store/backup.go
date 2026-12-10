@@ -2299,12 +2299,53 @@ WHERE project_id IN (SELECT id FROM projects WHERE (%s) AND import_batch_id IS N
 		return nil, fmt.Errorf("delete old projects: %w", err)
 	}
 
-	// Promote staging to production
+	// Capture exactly the durable rows in this staging batch before promotion removes the marker.
+	rows, err := txSwap.QueryContext(ctx, `
+SELECT id FROM projects
+WHERE import_batch_id = ? AND expires_at IS NULL
+ORDER BY id`, batchID)
+	if err != nil {
+		txSwap.Rollback()
+		return nil, fmt.Errorf("list staged projects for auto-join: %w", err)
+	}
+	var promotedIDs []int64
+	for rows.Next() {
+		var projectID int64
+		if err := rows.Scan(&projectID); err != nil {
+			_ = rows.Close()
+			txSwap.Rollback()
+			return nil, fmt.Errorf("scan staged project for auto-join: %w", err)
+		}
+		promotedIDs = append(promotedIDs, projectID)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		txSwap.Rollback()
+		return nil, fmt.Errorf("iterate staged projects for auto-join: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		txSwap.Rollback()
+		return nil, fmt.Errorf("close staged projects for auto-join: %w", err)
+	}
+
+	// Promote staging to production.
 	_, err = txSwap.ExecContext(ctx,
 		"UPDATE projects SET import_batch_id = NULL WHERE import_batch_id = ?", batchID)
 	if err != nil {
 		txSwap.Rollback()
 		return nil, fmt.Errorf("promote staging: %w", err)
+	}
+	// Auto-join is deliberately applied only after these staged rows have been promoted, and in
+	// the same final swap transaction. Failed or abandoned staging batches never receive grants.
+	var promotionActor *int64
+	if actorID, ok := UserIDFromContext(ctx); ok {
+		promotionActor = &actorID
+	}
+	for _, projectID := range promotedIDs {
+		if err := autoJoinServiceAccountsTx(ctx, txSwap, projectID, promotionActor, time.Now().UTC().UnixMilli()); err != nil {
+			txSwap.Rollback()
+			return nil, err
+		}
 	}
 
 	if replaceSwapBeforeCommitHook != nil {
@@ -2490,6 +2531,7 @@ func (s *Store) importMergeUpdate(ctx context.Context, data *ExportData, mode Mo
 
 	// Process each project in import
 	processedProjectIDs := make([]int64, 0, len(data.Projects))
+	autoJoinProjectIDs := make([]int64, 0, len(data.Projects))
 	for pi, pExport := range data.Projects {
 		// Validate required fields
 		if pExport.Slug == "" {
@@ -2693,11 +2735,12 @@ func (s *Store) importMergeUpdate(ctx context.Context, data *ExportData, mode Mo
 
 			// So ListProjects returns this project immediately (it filters by project_members).
 			if ownerUserID != nil {
-				_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'maintainer', ?)`, projectID, *ownerUserID, nowMs)
+				_, err = tx.ExecContext(ctx, `INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'maintainer', ?) ON CONFLICT(project_id, user_id) DO NOTHING`, projectID, *ownerUserID, nowMs)
 				if err != nil {
 					return nil, fmt.Errorf("ensure maintainer membership for imported project: %w", err)
 				}
 			}
+			autoJoinProjectIDs = append(autoJoinProjectIDs, projectID)
 
 			// Workflow columns: custom from export or default
 			if len(pExport.WorkflowColumns) >= 2 {
@@ -2965,6 +3008,18 @@ func (s *Store) importMergeUpdate(ctx context.Context, data *ExportData, mode Mo
 			return nil, err
 		}
 	}
+	// Imported numeric user IDs are database-local. Apply policy grants only after all imported
+	// assignee and creator resolution has completed, so a coincident service-account ID cannot make
+	// an otherwise unresolved imported identity appear eligible.
+	var autoJoinActor *int64
+	if actorID, ok := UserIDFromContext(ctx); ok {
+		autoJoinActor = &actorID
+	}
+	for _, projectID := range autoJoinProjectIDs {
+		if err := autoJoinServiceAccountsTx(ctx, tx, projectID, autoJoinActor, time.Now().UTC().UnixMilli()); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit: %w", err)
 	}
@@ -2988,6 +3043,7 @@ func (s *Store) importCreateCopy(ctx context.Context, data *ExportData, mode Mod
 
 	// Map old project slugs to new project IDs
 	projectIDMap := make(map[string]int64)
+	autoJoinProjectIDs := make([]int64, 0, len(data.Projects))
 
 	// Process each project
 	for pi, pExport := range data.Projects {
@@ -3111,11 +3167,12 @@ func (s *Store) importCreateCopy(ctx context.Context, data *ExportData, mode Mod
 
 		// So ListProjects returns this project immediately (it filters by project_members).
 		if ownerUserID != nil {
-			_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'maintainer', ?)`, newProjectID, *ownerUserID, nowMs)
+			_, err = tx.ExecContext(ctx, `INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, 'maintainer', ?) ON CONFLICT(project_id, user_id) DO NOTHING`, newProjectID, *ownerUserID, nowMs)
 			if err != nil {
 				return nil, fmt.Errorf("ensure maintainer membership for imported project: %w", err)
 			}
 		}
+		autoJoinProjectIDs = append(autoJoinProjectIDs, newProjectID)
 
 		// Workflow columns: custom from export or default
 		if len(pExport.WorkflowColumns) >= 2 {
@@ -3287,6 +3344,18 @@ func (s *Store) importCreateCopy(ctx context.Context, data *ExportData, mode Mod
 		result.Created++
 	}
 
+	// Resolve every imported identity before policy membership is introduced. This prevents raw
+	// numeric IDs from a foreign JSON/SBZ export from resolving solely because auto-join happened
+	// to add a same-numbered local service account.
+	var autoJoinActor *int64
+	if actorID, ok := UserIDFromContext(ctx); ok {
+		autoJoinActor = &actorID
+	}
+	for _, projectID := range autoJoinProjectIDs {
+		if err := autoJoinServiceAccountsTx(ctx, tx, projectID, autoJoinActor, time.Now().UTC().UnixMilli()); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit: %w", err)
 	}

@@ -2,6 +2,16 @@
 
 > **Upgrades:** No breaking changes for **3.7.0 ≤ v ≤ 3.42.x** unless noted below. Notable upgrade impact: **3.22.0** (MCP/OAuth), **3.24.0** (MCP tool names), **3.26.0** (MCP project tags), **3.29.0** (MCP JSON-RPC error/`board_get` identity), **3.30.0** (reversible per-project sprint capability), **3.31.0** (per-project priority tiers), **3.33.0** (Agenda ICS feeds need `SCRUMBOY_ENCRYPTION_KEY`), **3.33.12** (webhook destinations must be publicly routable), **3.35.0** (backup format 1.2; Trello closed-card titles), **3.41.0** (`.sbz` archive format 1.4; older versions cannot import new archives) - see those releases.
 
+## [3.48.0] - 2026-12-08
+
+### Added
+
+- **Opt-in service-account auto-join (PR #405)** - Owners can configure a service identity to join future durable projects as Viewer, Contributor, or Maintainer through Settings, authenticated REST, MCP, or the CLI. The policy is off by default, preserves explicit project memberships and existing roles, covers ordinary creation, Trello import, backup copies, merge destinations, and final Replace/SBZ promotion, and never grants temporary or unpromoted projects. Imported identity resolution completes before any grant. A separate confirmed backfill operation reconciles missing existing-project memberships without enabling or changing future policy; ordinary policy edits and disabling never restore or revoke memberships. Audit records identify policy, explicit backfill and manual grants, include role transitions and actual inserted counts, and REST publishes membership events only after commit. Migration 104 enforces service-identity eligibility in SQLite, with nondestructive migration 105 remediation for databases that had already applied an earlier migration 104.
+
+### Changed
+
+- **Service-account administration and CLI qualification** - The Settings service-account table exposes accessible Owner-only auto-join controls with a Viewer default and Maintainer/non-revocation warnings. The CLI validates roles locally, confirms broad backfills, and reports actual operation results. REST/MCP schemas, all locale catalogs, architecture/API/CLI/audit documentation, and generated web assets describe the same future-policy and explicit-backfill semantics.
+
 ## [3.47.0] - 2026-12-07
 
 ### Added

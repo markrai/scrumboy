@@ -160,7 +160,7 @@ VALUES (?, ?, ?, ?, NULL, NULL, 1, ?, ?)`,
 	if err != nil {
 		return 0, "", time.Time{}, fmt.Errorf("service token last insert id: %w", err)
 	}
-	if err := s.insertInstanceAuditEventTx(ctx, tx, requesterID, actorPublicID, instanceActionServiceTokenCreated, serviceUserID, targetPublicID, &id); err != nil {
+	if err := s.insertInstanceAuditEventTx(ctx, tx, requesterID, actorPublicID, instanceActionServiceTokenCreated, serviceUserID, targetPublicID, &id, nil); err != nil {
 		return 0, "", time.Time{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -313,7 +313,7 @@ WHERE t.id = ?`, tokenID).Scan(&targetUserID, &targetPublicID, &targetService, &
 		if err != nil {
 			return err
 		}
-		if err := s.insertInstanceAuditEventTx(ctx, tx, requesterID, actorPublicID, instanceActionServiceTokenRevoked, targetUserID, targetPublicID, &tokenID); err != nil {
+		if err := s.insertInstanceAuditEventTx(ctx, tx, requesterID, actorPublicID, instanceActionServiceTokenRevoked, targetUserID, targetPublicID, &tokenID, nil); err != nil {
 			return err
 		}
 	}

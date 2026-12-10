@@ -26,12 +26,13 @@ import (
 // from an account that does not exist, and no route may turn it into something interactive.
 
 type serviceAccountHTTPFixture struct {
-	ts      string
-	db      *sql.DB
-	st      *store.Store
-	owner   *http.Client
-	ownerID int64
-	svc     store.User
+	ts        string
+	db        *sql.DB
+	st        *store.Store
+	owner     *http.Client
+	ownerID   int64
+	svc       store.User
+	collector *membershipEventCollector
 }
 
 func newServiceAccountHTTPFixture(t *testing.T) (*serviceAccountHTTPFixture, func() []string) {
@@ -55,7 +56,13 @@ func newServiceAccountHTTPFixture(t *testing.T) (*serviceAccountHTTPFixture, fun
 		}
 		return to
 	}
-	return &serviceAccountHTTPFixture{ts: ts.URL, db: database, st: st, owner: owner, ownerID: ownerID, svc: svc}, mail
+	server, ok := ts.Config.Handler.(*Server)
+	if !ok {
+		t.Fatalf("test handler type=%T, want *Server", ts.Config.Handler)
+	}
+	collector := &membershipEventCollector{}
+	server.fanout = eventbus.NewFanout(newSSEBridge(server.hub, nil), collector)
+	return &serviceAccountHTTPFixture{ts: ts.URL, db: database, st: st, owner: owner, ownerID: ownerID, svc: svc, collector: collector}, mail
 }
 
 func TestServiceAccountHTTP_LoginLooksLikeUnknownAccount(t *testing.T) {

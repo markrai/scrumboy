@@ -657,7 +657,7 @@ func (s *Store) deleteUser(ctx context.Context, requesterID, targetUserID int64,
 		if err != nil {
 			return err
 		}
-		if err := s.insertInstanceAuditEventTx(ctx, tx, requesterID, actorPublicID, instanceActionServiceAccountDeleted, targetUserID, targetPublicID, nil); err != nil {
+		if err := s.insertInstanceAuditEventTx(ctx, tx, requesterID, actorPublicID, instanceActionServiceAccountDeleted, targetUserID, targetPublicID, nil, nil); err != nil {
 			return err
 		}
 	}

@@ -27,6 +27,7 @@ type serviceAccountJSON struct {
 	UserID       int64     `json:"userId"`
 	StableUserID string    `json:"stableUserId"`
 	Name         string    `json:"name"`
+	AutoJoinRole string    `json:"autoJoinRole,omitempty"`
 	CreatedAt    time.Time `json:"createdAt"`
 }
 
@@ -40,7 +41,7 @@ type serviceTokenJSON struct {
 }
 
 func serviceAccountToJSON(u store.User) serviceAccountJSON {
-	return serviceAccountJSON{UserID: u.ID, StableUserID: u.PublicID, Name: u.Name, CreatedAt: u.CreatedAt}
+	return serviceAccountJSON{UserID: u.ID, StableUserID: u.PublicID, Name: u.Name, AutoJoinRole: string(u.AutoJoinRole), CreatedAt: u.CreatedAt}
 }
 
 func serviceTokenMetaToJSON(t store.APITokenMeta) serviceTokenJSON {
@@ -114,6 +115,20 @@ func (s *Server) handleAdminServiceAccounts(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"status": "deleted", "userId": id})
+	case len(rest) == 2 && rest[1] == "auto-join":
+		id, ok := parseInt64(rest[0])
+		if !ok || id <= 0 {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid service account id", nil)
+			return
+		}
+		s.handleAdminServiceAccountAutoJoin(w, r, requesterID, id)
+	case len(rest) == 3 && rest[1] == "project-memberships" && rest[2] == "backfill":
+		id, ok := parseInt64(rest[0])
+		if !ok || id <= 0 {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid service account id", nil)
+			return
+		}
+		s.handleAdminServiceAccountProjectBackfill(w, r, requesterID, id)
 	case len(rest) == 2 && rest[1] == "tokens":
 		id, ok := parseInt64(rest[0])
 		if !ok || id <= 0 {
@@ -124,6 +139,85 @@ func (s *Server) handleAdminServiceAccounts(w http.ResponseWriter, r *http.Reque
 	default:
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "not found", nil)
 	}
+}
+
+// handleAdminServiceAccountAutoJoin handles only the Owner-only future-project policy.
+func (s *Server) handleAdminServiceAccountAutoJoin(w http.ResponseWriter, r *http.Request, requesterID, serviceUserID int64) {
+	if r.Method != http.MethodPatch {
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed", nil)
+		return
+	}
+	var in struct {
+		Role *string `json:"role"`
+	}
+	if err := readJSON(w, r, s.maxBody, &in); err != nil {
+		return
+	}
+	var role *store.ProjectRole
+	if in.Role != nil {
+		parsed, err := store.ParseServiceAutoJoinRole(*in.Role)
+		if err != nil {
+			writeValidationError(w, "invalid role", "invalid_role", map[string]any{"field": "role"})
+			return
+		}
+		role = &parsed
+	}
+	ctx := s.requestContext(r)
+	result, err := s.store.SetServiceAccountAutoJoin(ctx, requesterID, serviceUserID, role)
+	if err != nil {
+		writeServiceAdminErr(w, err)
+		return
+	}
+	out := map[string]any{
+		"userId":    serviceUserID,
+		"autoJoin":  role != nil,
+		"operation": result.Operation,
+	}
+	if result.Role != "" {
+		out["role"] = string(result.Role)
+	}
+	if result.PreviousRole != "" {
+		out["previousRole"] = string(result.PreviousRole)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// handleAdminServiceAccountProjectBackfill performs a one-time existing-project grant without
+// changing the future-project policy. Membership events are emitted only after commit.
+func (s *Server) handleAdminServiceAccountProjectBackfill(w http.ResponseWriter, r *http.Request, requesterID, serviceUserID int64) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed", nil)
+		return
+	}
+	var in struct {
+		Role string `json:"role"`
+	}
+	if err := readJSON(w, r, s.maxBody, &in); err != nil {
+		return
+	}
+	role, err := store.ParseServiceAutoJoinRole(in.Role)
+	if err != nil {
+		writeValidationError(w, "invalid role", "invalid_role", map[string]any{"field": "role"})
+		return
+	}
+	ctx := s.requestContext(r)
+	result, err := s.store.BackfillServiceAccountProjects(ctx, requesterID, serviceUserID, role)
+	if err != nil {
+		writeServiceAdminErr(w, err)
+		return
+	}
+	for _, projectID := range result.ProjectIDs {
+		s.emitMembersUpdated(ctx, projectID)
+		s.emitMembership(ctx, projectID, requesterID, serviceUserID, "added")
+	}
+	out := map[string]any{
+		"userId": serviceUserID, "role": string(result.Role),
+		"projectsJoined": len(result.ProjectIDs), "operation": result.Operation,
+	}
+	if result.ConfiguredRole != "" {
+		out["configuredAutoJoinRole"] = string(result.ConfiguredRole)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleAdminServiceAccountsListOrCreate(w http.ResponseWriter, r *http.Request, requesterID int64) {

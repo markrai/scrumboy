@@ -54,6 +54,9 @@ func TestManagementCommandsMapToTools(t *testing.T) {
 		{[]string{"admin", "users", "delete", "2", "--yes"}, "admin_deleteUser", map[string]any{"userId": 2.0}},
 		{[]string{"admin", "service-account", "create", "ci-bot"}, "admin_createServiceAccount", map[string]any{"name": "ci-bot"}},
 		{[]string{"admin", "service-account", "list"}, "admin_listServiceAccounts", map[string]any{}},
+		{[]string{"admin", "service-account", "auto-join", "8", "viewer"}, "admin_setServiceAccountAutoJoin", map[string]any{"userId": 8.0, "role": "viewer"}},
+		{[]string{"admin", "service-account", "auto-join", "8", "off"}, "admin_setServiceAccountAutoJoin", map[string]any{"userId": 8.0}},
+		{[]string{"admin", "service-account", "backfill", "8", "contributor", "--yes"}, "admin_backfillServiceAccountProjects", map[string]any{"userId": 8.0, "role": "contributor"}},
 		{[]string{"admin", "service-account", "delete", "8", "--yes"}, "admin_deleteServiceAccount", map[string]any{"userId": 8.0}},
 		{[]string{"admin", "service-token", "create", "8", "--name", "ci"}, "admin_createServiceToken", map[string]any{"userId": 8.0, "name": "ci"}},
 		{[]string{"admin", "service-token", "list", "8"}, "admin_listServiceTokens", map[string]any{"userId": 8.0}},
@@ -108,6 +111,9 @@ func TestManagementUsageErrors(t *testing.T) {
 		{"webhook", "create", "https://x.test"},                        // no events
 		{"sprint", "update", "3"},                                      // nothing to update
 		{"tag", "color", "bug"},                                        // missing color
+		{"admin", "service-account", "auto-join", "8", "owner"},        // invalid project role
+		{"admin", "service-account", "backfill", "nope", "viewer"},     // invalid id before prompt
+		{"admin", "service-account", "backfill", "8", "owner"},         // invalid role before prompt
 		{"admin", "bogus"},
 	} {
 		if code := h.run(args...); code != 2 {
@@ -116,6 +122,48 @@ func TestManagementUsageErrors(t *testing.T) {
 	}
 	if len(*calls) != 0 {
 		t.Errorf("invalid invocations must not reach the server")
+	}
+}
+
+func TestServiceAccountAutoJoinBackfillConfirmationAndResult(t *testing.T) {
+	const response = `{"ok":true,"data":{"userId":8,"configuredAutoJoinRole":"contributor","role":"viewer","projectsJoined":17,"operation":"existing_projects_backfill"},"meta":{}}`
+	srv, calls := fakeServer(t, map[string]string{"admin_backfillServiceAccountProjects": response})
+	h := newHarness(t, srv.URL, nil)
+	h.app.isTTY = true
+	h.app.in = strings.NewReader("n\n")
+	if code := h.run("admin", "service-account", "backfill", "8", "viewer"); code != 1 {
+		t.Fatalf("declined backfill exit = %d, want 1", code)
+	}
+	if len(*calls) != 0 {
+		t.Fatal("declined backfill must not reach the server")
+	}
+	if !strings.Contains(h.err.String(), "every existing durable project") || !strings.Contains(h.err.String(), "role viewer") {
+		t.Fatalf("confirmation did not describe broad scope: %q", h.err)
+	}
+
+	h.err.Reset()
+	h.app.in = strings.NewReader("y\n")
+	if code := h.run("admin", "service-account", "backfill", "8", "viewer"); code != 0 {
+		t.Fatalf("accepted backfill exit = %d: %s", code, h.err)
+	}
+	if !strings.Contains(h.out.String(), "17 existing project(s)") {
+		t.Fatalf("result did not report actual membership count: %q", h.out)
+	}
+}
+
+func TestServiceAccountBackfillValidatesBeforePrompt(t *testing.T) {
+	srv, calls := fakeServer(t, nil)
+	h := newHarness(t, srv.URL, nil)
+	h.app.isTTY = true
+	h.app.in = strings.NewReader("")
+	if code := h.run("admin", "service-account", "backfill", "bad-id", "owner"); code != 2 {
+		t.Fatalf("invalid backfill exit = %d, want 2; stderr=%q", code, h.err)
+	}
+	if strings.Contains(h.err.String(), "Proceed") {
+		t.Fatalf("invalid arguments prompted before validation: %q", h.err)
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("invalid backfill reached server: %+v", *calls)
 	}
 }
 

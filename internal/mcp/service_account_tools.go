@@ -15,6 +15,7 @@ type serviceAccountItem struct {
 	StableUserID string    `json:"stableUserId"`
 	Name         string    `json:"name"`
 	IsService    bool      `json:"isService"`
+	AutoJoinRole string    `json:"autoJoinRole,omitempty"`
 	CreatedAt    time.Time `json:"createdAt"`
 }
 
@@ -51,6 +52,16 @@ type createServiceAccountInput struct {
 	Name string `json:"name"`
 }
 
+type setServiceAccountAutoJoinInput struct {
+	UserID int64   `json:"userId"`
+	Role   *string `json:"role"`
+}
+
+type backfillServiceAccountProjectsInput struct {
+	UserID int64  `json:"userId"`
+	Role   string `json:"role"`
+}
+
 type createServiceTokenInput struct {
 	UserID int64   `json:"userId"`
 	Name   *string `json:"name"`
@@ -72,6 +83,7 @@ func serviceAccountToItem(account store.User) serviceAccountItem {
 		StableUserID: account.PublicID,
 		Name:         account.Name,
 		IsService:    account.IsService,
+		AutoJoinRole: string(account.AutoJoinRole),
 		CreatedAt:    account.CreatedAt,
 	}
 }
@@ -191,6 +203,73 @@ func (a *Adapter) handleAdminDeleteServiceAccount(ctx context.Context, input any
 		return nil, nil, mapPrivilegedStoreError(err)
 	}
 	return map[string]any{"status": "deleted", "userId": in.UserID}, map[string]any{}, nil
+}
+
+func (a *Adapter) handleAdminSetServiceAccountAutoJoin(ctx context.Context, input any) (any, map[string]any, *adapterError) {
+	requesterID, requestErr := a.serviceAccountToolRequester(ctx, "admin_setServiceAccountAutoJoin")
+	if requestErr != nil {
+		return nil, nil, requestErr
+	}
+	var in setServiceAccountAutoJoinInput
+	if err := decodeInput(input, &in); err != nil {
+		return nil, nil, newAdapterError(http.StatusBadRequest, CodeValidationError, "invalid input", map[string]any{"detail": err.Error()})
+	}
+	if in.UserID <= 0 {
+		return nil, nil, newAdapterError(http.StatusBadRequest, CodeValidationError, "invalid userId", map[string]any{"field": "userId"})
+	}
+	var role *store.ProjectRole
+	if in.Role != nil {
+		parsed, err := store.ParseServiceAutoJoinRole(*in.Role)
+		if err != nil {
+			return nil, nil, newAdapterError(http.StatusBadRequest, CodeValidationError, "invalid role", map[string]any{"field": "role"})
+		}
+		role = &parsed
+	}
+	result, err := a.store.SetServiceAccountAutoJoin(ctx, requesterID, in.UserID, role)
+	if err != nil {
+		return nil, nil, mapPrivilegedStoreError(err)
+	}
+	out := map[string]any{
+		"userId": in.UserID, "autoJoin": role != nil,
+		"operation": result.Operation,
+	}
+	if result.PreviousRole != "" {
+		out["previousRole"] = string(result.PreviousRole)
+	}
+	if role != nil {
+		out["role"] = string(*role)
+	}
+	return out, map[string]any{}, nil
+}
+
+func (a *Adapter) handleAdminBackfillServiceAccountProjects(ctx context.Context, input any) (any, map[string]any, *adapterError) {
+	requesterID, requestErr := a.serviceAccountToolRequester(ctx, "admin_backfillServiceAccountProjects")
+	if requestErr != nil {
+		return nil, nil, requestErr
+	}
+	var in backfillServiceAccountProjectsInput
+	if err := decodeInput(input, &in); err != nil {
+		return nil, nil, newAdapterError(http.StatusBadRequest, CodeValidationError, "invalid input", map[string]any{"detail": err.Error()})
+	}
+	if in.UserID <= 0 {
+		return nil, nil, newAdapterError(http.StatusBadRequest, CodeValidationError, "invalid userId", map[string]any{"field": "userId"})
+	}
+	role, err := store.ParseServiceAutoJoinRole(in.Role)
+	if err != nil {
+		return nil, nil, newAdapterError(http.StatusBadRequest, CodeValidationError, "invalid role", map[string]any{"field": "role"})
+	}
+	result, err := a.store.BackfillServiceAccountProjects(ctx, requesterID, in.UserID, role)
+	if err != nil {
+		return nil, nil, mapPrivilegedStoreError(err)
+	}
+	out := map[string]any{
+		"userId": in.UserID, "role": string(result.Role),
+		"projectsJoined": len(result.ProjectIDs), "operation": result.Operation,
+	}
+	if result.ConfiguredRole != "" {
+		out["configuredAutoJoinRole"] = string(result.ConfiguredRole)
+	}
+	return out, map[string]any{}, nil
 }
 
 func (a *Adapter) handleAdminCreateServiceToken(ctx context.Context, input any) (any, map[string]any, *adapterError) {

@@ -355,3 +355,53 @@ func TestMCPServiceTokenRevocationBypassesDeletionConflictAcrossTransports(t *te
 		})
 	}
 }
+
+func TestMCPServiceAccountAutoJoinAcrossTransports(t *testing.T) {
+	for _, transport := range []string{"legacy", "jsonrpc"} {
+		t.Run(transport, func(t *testing.T) {
+			fx := newAdminMCPFixture(t, "full", true)
+			resp, out := callTodoUpdateMCP(t, fx.ownerClient, fx.ts.URL, transport, "admin_createServiceAccount", map[string]any{"name": "Join Bot"})
+			data := serviceAdminMCPData(t, transport, resp, out)
+			serviceUserID := int64(data["account"].(map[string]any)["userId"].(float64))
+
+			// Owner only: an Admin and a human are refused, and nothing is written.
+			for _, client := range []*http.Client{fx.adminClient, fx.userClient} {
+				resp, out = callTodoUpdateMCP(t, client, fx.ts.URL, transport, "admin_setServiceAccountAutoJoin", map[string]any{"userId": serviceUserID, "role": "viewer"})
+				assertTodoLinkMCPError(t, transport, resp, out, http.StatusForbidden, "FORBIDDEN", "forbidden")
+				resp, out = callTodoUpdateMCP(t, client, fx.ts.URL, transport, "admin_backfillServiceAccountProjects", map[string]any{"userId": serviceUserID, "role": "viewer"})
+				assertTodoLinkMCPError(t, transport, resp, out, http.StatusForbidden, "FORBIDDEN", "forbidden")
+			}
+
+			// Invalid roles, including owner, are validation errors.
+			for _, role := range []string{"owner", "admin", ""} {
+				resp, out = callTodoUpdateMCP(t, fx.ownerClient, fx.ts.URL, transport, "admin_setServiceAccountAutoJoin", map[string]any{"userId": serviceUserID, "role": role})
+				assertTodoLinkMCPError(t, transport, resp, out, http.StatusBadRequest, "VALIDATION_ERROR", "invalid role")
+				resp, out = callTodoUpdateMCP(t, fx.ownerClient, fx.ts.URL, transport, "admin_backfillServiceAccountProjects", map[string]any{"userId": serviceUserID, "role": role})
+				assertTodoLinkMCPError(t, transport, resp, out, http.StatusBadRequest, "VALIDATION_ERROR", "invalid role")
+			}
+
+			resp, out = callTodoUpdateMCP(t, fx.ownerClient, fx.ts.URL, transport, "admin_setServiceAccountAutoJoin", map[string]any{"userId": serviceUserID, "role": "contributor"})
+			data = serviceAdminMCPData(t, transport, resp, out)
+			if data["autoJoin"] != true || data["role"] != "contributor" {
+				t.Fatalf("enable result = %+v", data)
+			}
+			resp, out = callTodoUpdateMCP(t, fx.ownerClient, fx.ts.URL, transport, "admin_backfillServiceAccountProjects", map[string]any{"userId": serviceUserID, "role": "viewer"})
+			data = serviceAdminMCPData(t, transport, resp, out)
+			if data["role"] != "viewer" || data["configuredAutoJoinRole"] != "contributor" || data["projectsJoined"].(float64) < 1 {
+				t.Fatalf("backfill result = %+v", data)
+			}
+			resp, out = callTodoUpdateMCP(t, fx.ownerClient, fx.ts.URL, transport, "admin_listServiceAccounts", map[string]any{})
+			data = serviceAdminMCPData(t, transport, resp, out)
+			if items := data["items"].([]any); len(items) != 1 || items[0].(map[string]any)["autoJoinRole"] != "contributor" {
+				t.Fatalf("list = %+v", data)
+			}
+
+			// Off again: role omitted.
+			resp, out = callTodoUpdateMCP(t, fx.ownerClient, fx.ts.URL, transport, "admin_setServiceAccountAutoJoin", map[string]any{"userId": serviceUserID})
+			data = serviceAdminMCPData(t, transport, resp, out)
+			if data["autoJoin"] != false {
+				t.Fatalf("disable result = %+v", data)
+			}
+		})
+	}
+}

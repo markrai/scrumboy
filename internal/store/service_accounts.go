@@ -161,7 +161,7 @@ VALUES (?, ?, ?, NULL, 0, 'user', ?, 1)`, id, email, name, nowMs); err != nil {
 		if err != nil {
 			return User{}, err
 		}
-		if err := s.insertInstanceAuditEventTx(ctx, tx, requesterID, actorPublicID, instanceActionServiceAccountCreated, id, publicID, nil); err != nil {
+		if err := s.insertInstanceAuditEventTx(ctx, tx, requesterID, actorPublicID, instanceActionServiceAccountCreated, id, publicID, nil, nil); err != nil {
 			return User{}, err
 		}
 	}
@@ -206,15 +206,16 @@ func (s *Store) ListServiceAccounts(ctx context.Context, requesterID int64, limi
 	}
 
 	query := `
-SELECT id, COALESCE(public_id, ''), name, created_at
-FROM users
-WHERE is_service <> 0`
+SELECT u.id, COALESCE(u.public_id, ''), u.name, u.created_at, COALESCE(a.role, '')
+FROM users u
+LEFT JOIN service_account_auto_join a ON a.user_id = u.id
+WHERE u.is_service <> 0`
 	args := []any{}
 	if beforeID > 0 {
-		query += ` AND id < ?`
+		query += ` AND u.id < ?`
 		args = append(args, beforeID)
 	}
-	query += ` ORDER BY id DESC LIMIT ?`
+	query += ` ORDER BY u.id DESC LIMIT ?`
 	args = append(args, limit+1)
 
 	rows, err := tx.QueryContext(ctx, query, args...)
@@ -227,11 +228,13 @@ WHERE is_service <> 0`
 	for rows.Next() {
 		var item User
 		var createdAtMs int64
-		if err := rows.Scan(&item.ID, &item.PublicID, &item.Name, &createdAtMs); err != nil {
+		var autoJoinRole string
+		if err := rows.Scan(&item.ID, &item.PublicID, &item.Name, &createdAtMs, &autoJoinRole); err != nil {
 			return nil, nil, fmt.Errorf("scan service account: %w", err)
 		}
 		item.IsService = true
 		item.SystemRole = SystemRoleUser
+		item.AutoJoinRole = ProjectRole(autoJoinRole)
 		item.CreatedAt = time.UnixMilli(createdAtMs).UTC()
 		items = append(items, item)
 	}

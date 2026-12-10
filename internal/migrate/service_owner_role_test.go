@@ -68,7 +68,7 @@ END`,
 		}
 		t.Run(name, func(t *testing.T) {
 			sqlDB := upgradeFrom080(t, precreated)
-			if missing := missingServiceProtections(t, sqlDB); len(missing) != 0 {
+			if missing := missingServiceProtectionsFor(t, sqlDB, requiredServiceTriggersThrough081()); len(missing) != 0 {
 				t.Fatalf("upgraded schema lacks protection:\n  %s", strings.Join(missing, "\n  "))
 			}
 			var n int
