@@ -21,6 +21,7 @@
   - [Run the official Docker image](#run-the-official-docker-image)
   - [Build locally from source](#build-locally-from-source)
   - [Run from source](#run-from-source)
+  - [Run Scrumboy online](#run-scrumboy-online)
   - [Run the Windows executable](#run-the-windows-executable)
   - [Run the macOS executable](#run-the-macos-executable)
   - [Build the Android app](#build-the-android-app)
@@ -89,6 +90,14 @@ go run ./cmd/scrumboy
 ```
 
 Open [http://localhost:8080](http://localhost:8080).    
+
+### Run Scrumboy online
+
+Get a hosted copy on Werkstatt that you can customize with AI. Free for 48 hours, then paid.
+
+[![Make it yours on Werkstatt](https://werkstatt.site/assets/make-it-yours.svg)](https://scrumboy.werkstatt.site/?ref=scrumboy&utm_source=github&utm_medium=readme)
+
+Werkstatt shares part of its revenue with Scrumboy's creator when you host through this button.
 
 ### Run the Windows executable
 
