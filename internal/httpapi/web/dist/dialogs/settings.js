@@ -541,7 +541,7 @@ export function renderBackupTabHTML() {
     <div class="settings-backup-section">
       <div class="settings-backup-export">
         <div class="settings-section__title" data-i18n-text="settings.backup.export.title">Export Data</div>
-        <div class="settings-section__description muted" data-i18n-text="settings.backup.export.description">Download all your projects, todos, and tags as a JSON file.</div>
+        ${isAnonymousMode ? "" : '<div class="settings-section__description muted" data-i18n-text="settings.backup.export.description">Download all your projects, todos, and tags as a JSON file.</div>'}
         <button class="btn" type="button" id="backupExportBtn" data-i18n-text="settings.backup.export.action">Export Backup</button>
       </div>
       ${canCreateBoards(getUser()) ? `<div class="settings-backup-import">
@@ -714,9 +714,22 @@ async function isZipBlob(blob) {
 async function handleBackupExport() {
     try {
         const isNative = getAppRuntime().kind === "capacitor";
+        const query = new URLSearchParams();
+        if (!getAuthStatusAvailable()) {
+            const slug = getSlug();
+            if (!slug) {
+                showToast(t("errors.VALIDATION_ERROR.project_slug_required"));
+                return;
+            }
+            query.set("projectSlug", slug);
+        }
         // Native clients declare a byte ceiling; the server refuses archives and oversize JSON
         // before sending a body the base64 bridge would have to buffer.
-        const exportPath = isNative ? `/api/backup/export?clientMaxBytes=${NATIVE_BACKUP_MAX_BYTES}` : "/api/backup/export";
+        if (isNative) {
+            query.set("clientMaxBytes", String(NATIVE_BACKUP_MAX_BYTES));
+        }
+        const params = query.toString();
+        const exportPath = params ? `/api/backup/export?${params}` : "/api/backup/export";
         const response = await getAppRuntime().transport().request(exportPath, {
             headers: {
                 "X-Scrumboy": "1"

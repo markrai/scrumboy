@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "imported প্রোজেক্টে নাম নেই।",
   "errors.VALIDATION_ERROR.project_missing_slug": "imported প্রোজেক্টে slug নেই।",
   "errors.VALIDATION_ERROR.project_name_no_slug": "প্রোজেক্টের নামে কমপক্ষে একটি অক্ষর (A-Z) বা সংখ্যা থাকতে হবে।",
+  "errors.VALIDATION_ERROR.project_slug_required": "যে বেনামী বোর্ডটির ব্যাকআপ নিতে চান সেটি খুলে আবার চেষ্টা করুন।",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "Workflow-এ ঠিক একটি Done কলাম থাকতে হবে।",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "Workflow-এ কমপক্ষে ২টি কলাম থাকতে হবে।",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "এই প্রোজেক্টের ঠিকানা সংরক্ষিত এবং প্রকাশ করা যায় না। অন্য একটি প্রোজেক্টের নাম বেছে নিন।",

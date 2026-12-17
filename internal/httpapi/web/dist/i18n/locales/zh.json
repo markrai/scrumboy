@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "导入的项目缺少名称。",
   "errors.VALIDATION_ERROR.project_missing_slug": "导入的项目缺少 slug。",
   "errors.VALIDATION_ERROR.project_name_no_slug": "项目名称必须至少包含一个字母（A-Z）或数字。",
+  "errors.VALIDATION_ERROR.project_slug_required": "打开要备份的匿名看板，然后重试。",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "工作流必须恰好有一个完成列。",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "工作流至少需要 2 列。",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "此项目的地址已被保留，无法发布。请选择其他项目名称。",

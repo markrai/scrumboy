@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "درآمد شدہ پروجیکٹ میں نام نہیں۔",
   "errors.VALIDATION_ERROR.project_missing_slug": "درآمد شدہ پروجیکٹ میں slug نہیں۔",
   "errors.VALIDATION_ERROR.project_name_no_slug": "پروجیکٹ نام میں کم از کم ایک حرف (A-Z) یا عدد شامل ہونا چاہیے۔",
+  "errors.VALIDATION_ERROR.project_slug_required": "جس گمنام بورڈ کا بیک اپ لینا ہے اسے کھولیں اور دوبارہ کوشش کریں۔",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "ورک فلو میں بالکل ایک مکمل کالم ہونا چاہیے۔",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "ورک فلو میں کم از کم 2 کالم ہونے چاہئیں۔",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "اس پروجیکٹ کا پتہ محفوظ ہے اور شائع نہیں کیا جا سکتا۔ کوئی مختلف پروجیکٹ نام منتخب کریں۔",

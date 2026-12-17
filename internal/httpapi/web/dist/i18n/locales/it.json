@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "Al progetto importato manca un nome.",
   "errors.VALIDATION_ERROR.project_missing_slug": "Al progetto importato manca uno slug.",
   "errors.VALIDATION_ERROR.project_name_no_slug": "Il nome del progetto deve includere almeno una lettera (A-Z) o un numero.",
+  "errors.VALIDATION_ERROR.project_slug_required": "Apri la bacheca anonima di cui vuoi creare un backup e riprova.",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "Il flusso di lavoro deve avere esattamente una colonna Completato.",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "Il flusso di lavoro deve avere almeno 2 colonne.",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "L'indirizzo di questo progetto è riservato e non può essere pubblicato. Scegli un nome progetto diverso.",

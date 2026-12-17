@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "Al proyecto importado le falta un nombre.",
   "errors.VALIDATION_ERROR.project_missing_slug": "Al proyecto importado le falta un slug.",
   "errors.VALIDATION_ERROR.project_name_no_slug": "El nombre del proyecto debe incluir al menos una letra (A-Z) o un número.",
+  "errors.VALIDATION_ERROR.project_slug_required": "Abre el tablero anónimo del que quieres hacer una copia de seguridad y vuelve a intentarlo.",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "El flujo de trabajo debe tener exactamente una columna Completado.",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "El flujo de trabajo debe tener al menos 2 columnas.",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "La dirección de este proyecto está reservada y no se puede publicar. Elige otro nombre de proyecto.",

@@ -6,6 +6,8 @@ const showToast = vi.fn();
 const apiFetch = vi.fn();
 const apiFetchForm = vi.fn();
 let inlineImagesEnabled = true;
+let authStatusAvailable = true;
+let currentSlug: string | null = null;
 
 vi.mock("../utils.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils.js")>()),
@@ -22,7 +24,9 @@ vi.mock("../i18n/index.js", async (importOriginal) => ({
 }));
 vi.mock("../state/selectors.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../state/selectors.js")>()),
+  getAuthStatusAvailable: () => authStatusAvailable,
   getInlineImagesEnabled: () => inlineImagesEnabled,
+  getSlug: () => currentSlug,
 }));
 
 // settings.ts reads #settingsDialog at import time, so modules load after the DOM exists.
@@ -66,6 +70,8 @@ describe("backup archives", () => {
     apiFetch.mockReset();
     apiFetchForm.mockReset();
     inlineImagesEnabled = true;
+    authStatusAvailable = true;
+    currentSlug = null;
     downloads = [];
     document.body.innerHTML = '<dialog id="settingsDialog"></dialog><div id="backupPreview"></div><div id="backupWarnings"></div><button id="backupImportBtn"></button><input type="radio" name="importMode" value="merge" checked>';
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
@@ -106,6 +112,26 @@ describe("backup archives", () => {
     const request = install("browser", () => ({ ok: true, status: 200, json: async () => ({}), blob: async () => new Blob(["{}"]) }));
     await __handleBackupExportForTest();
     expect(request.mock.calls[0][0]).toBe("/api/backup/export");
+  });
+
+  it.each([
+    ["browser", "/api/backup/export?projectSlug=current-board"],
+    ["capacitor", "/api/backup/export?projectSlug=current-board&clientMaxBytes=8388608"],
+  ] as const)("scopes an anonymous %s export to the current board", async (kind, path) => {
+    authStatusAvailable = false;
+    currentSlug = "current-board";
+    const request = install(kind, () => ({ ok: true, status: 200, json: async () => ({}), blob: async () => new Blob(["{}"]) }));
+    await __handleBackupExportForTest();
+    expect(request.mock.calls[0][0]).toBe(path);
+    expect(downloads).toHaveLength(1);
+  });
+
+  it("does not send an anonymous export without a current board", async () => {
+    authStatusAvailable = false;
+    const request = install("browser", () => ({ ok: true, status: 200, json: async () => ({}), blob: async () => new Blob(["{}"]) }));
+    await __handleBackupExportForTest();
+    expect(request).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith("errors.VALIDATION_ERROR.project_slug_required");
   });
 
   it("refuses native archive and oversize imports without reading the file", async () => {

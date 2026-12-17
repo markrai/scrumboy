@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "المشروع المستورد يفتقد اسمًا.",
   "errors.VALIDATION_ERROR.project_missing_slug": "المشروع المستورد يفتقد slug.",
   "errors.VALIDATION_ERROR.project_name_no_slug": "يجب أن يتضمن اسم المشروع حرفًا واحدًا على الأقل (A-Z) أو رقمًا.",
+  "errors.VALIDATION_ERROR.project_slug_required": "افتح اللوحة المجهولة التي تريد نسخها احتياطيًا وحاول مرة أخرى.",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "يجب أن يحتوي سير العمل على عمود منجز واحد بالضبط.",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "يجب أن يحتوي سير العمل على عمودين على الأقل.",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "عنوان هذا المشروع محجوز ولا يمكن نشره. اختر اسم مشروع مختلفًا.",

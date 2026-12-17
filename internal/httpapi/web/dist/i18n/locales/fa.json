@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "پروژهٔ importشده نام ندارد.",
   "errors.VALIDATION_ERROR.project_missing_slug": "پروژهٔ importشده slug ندارد.",
   "errors.VALIDATION_ERROR.project_name_no_slug": "نام پروژه باید حداقل یک حرف (A-Z) یا عدد داشته باشد.",
+  "errors.VALIDATION_ERROR.project_slug_required": "تختهٔ ناشناسی را که می‌خواهید از آن پشتیبان بگیرید باز کنید و دوباره تلاش کنید.",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "Workflow باید دقیقاً یک ستون Done داشته باشد.",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "Workflow باید حداقل ۲ ستون داشته باشد.",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "آدرس این پروژه رزرو شده و نمی‌تواند منتشر شود. نام پروژه دیگری انتخاب کنید.",

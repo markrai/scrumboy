@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "โปรเจกต์ที่นำเข้าไม่มีชื่อ",
   "errors.VALIDATION_ERROR.project_missing_slug": "โปรเจกต์ที่นำเข้าไม่มี slug",
   "errors.VALIDATION_ERROR.project_name_no_slug": "ชื่อโปรเจกต์ต้องมีอย่างน้อยหนึ่งตัวอักษร (A-Z) หรือตัวเลข",
+  "errors.VALIDATION_ERROR.project_slug_required": "เปิดบอร์ดไม่ระบุตัวตนที่ต้องการสำรองข้อมูล แล้วลองอีกครั้ง",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "เวิร์กโฟลว์ต้องมีคอลัมน์ที่เสร็จแล้วเพียงหนึ่งคอลัมน์",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "เวิร์กโฟลว์ต้องมีอย่างน้อย 2 คอลัมน์",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "ที่อยู่ของโปรเจกต์นี้ถูกสงวนไว้และไม่สามารถเผยแพร่ได้ เลือกชื่อโปรเจกต์อื่น",

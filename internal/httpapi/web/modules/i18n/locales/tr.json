@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "İçe aktarılan projede ad eksik.",
   "errors.VALIDATION_ERROR.project_missing_slug": "İçe aktarılan projede slug eksik.",
   "errors.VALIDATION_ERROR.project_name_no_slug": "Proje adı en az bir harf (A-Z) veya rakam içermelidir.",
+  "errors.VALIDATION_ERROR.project_slug_required": "Yedeklemek istediğiniz anonim panoyu açıp tekrar deneyin.",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "İş akışında tam olarak bir tamamlandı sütunu olmalıdır.",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "İş akışında en az 2 sütun olmalıdır.",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "Bu projenin adresi ayrılmıştır ve yayımlanamaz. Farklı bir proje adı seçin.",
