@@ -18,6 +18,7 @@
 ## Table of contents
 
 - [Quick Start](#quick-start)
+  - [Run Scrumboy online](#run-scrumboy-online)
   - [Run the official Docker image](#run-the-official-docker-image)
   - [Build locally from source](#build-locally-from-source)
   - [Run from source](#run-from-source)
@@ -55,6 +56,14 @@ Runs in seconds. No setup required.
 No `.env` file, TLS certificates, or encryption key are required to start the app.
 
 Scrumboy creates runtime data under `./data` by default. The default SQLite database is `./data/app.db`, and SQLite may also create `app.db-wal` and `app.db-shm` while the server is running.  
+
+### Run Scrumboy online
+
+Get a hosted copy on Werkstatt that you can customize with AI. Free for 48 hours, then paid.
+
+[![Make it yours on Werkstatt](https://werkstatt.site/assets/make-it-yours.svg)](https://scrumboy.werkstatt.site/?ref=scrumboy&utm_source=github&utm_medium=readme)
+
+Werkstatt shares part of its revenue with Scrumboy's creator when you host through this button.
 
 ### Run the official Docker image
 
