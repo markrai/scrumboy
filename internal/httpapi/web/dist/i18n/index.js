@@ -415,6 +415,7 @@ const BOOTSTRAP_EN_CATALOG = {
     "errors.VALIDATION_ERROR.project_missing_name": "The imported project is missing a name.",
     "errors.VALIDATION_ERROR.project_missing_slug": "The imported project is missing a slug.",
     "errors.VALIDATION_ERROR.project_name_no_slug": "The project name must include at least one letter (A-Z) or number.",
+    "errors.VALIDATION_ERROR.project_slug_required": "Open the anonymous board you want to back up and try again.",
     "errors.VALIDATION_ERROR.project_workflow_done_column_required": "Workflow must have exactly one done column.",
     "errors.VALIDATION_ERROR.project_workflow_min_columns": "Workflow must have at least 2 columns.",
     "errors.VALIDATION_ERROR.publication_slug_reserved": "This project's address is reserved and can't be published. Choose a different project name.",

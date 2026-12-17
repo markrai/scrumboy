@@ -510,8 +510,6 @@ func (s *Store) getExportableProjectsSelectorTx(ctx context.Context, tx *sql.Tx,
 
 func exportableProjectsSelector(ctx context.Context, mode Mode, authEnabled bool) (string, []any, error) {
 	if mode == ModeAnonymous {
-		// In anonymous mode, export the current project (single board)
-		// We'll handle this differently in ExportAllProjects
 		return "", nil, fmt.Errorf("anonymous mode selector should not be called directly")
 	}
 
@@ -535,7 +533,7 @@ func exportableProjectsSelector(ctx context.Context, mode Mode, authEnabled bool
 	return `1=1`, []any{}, nil
 }
 
-// ExportAllProjects exports all projects that the current user owns or temporary boards.
+// ExportAllProjects exports the current user's eligible projects in Full Mode.
 func (s *Store) ExportAllProjects(ctx context.Context, mode Mode) (*ExportData, error) {
 	return s.exportProjects(ctx, mode, "")
 }
@@ -549,51 +547,23 @@ func (s *Store) exportProjects(ctx context.Context, mode Mode, targetSlug string
 	var projects []Project
 
 	if mode == ModeAnonymous {
-		// In anonymous mode, export the single current project
-		// We need to get it from the context or find the most recent one
-		rows, err := s.db.QueryContext(ctx, `
-			SELECT id, name, image, slug, dominant_color, estimation_mode, default_sprint_weeks, sprints_enabled, owner_user_id, creator_user_id, last_activity_at, expires_at, created_at, updated_at
+		if targetSlug == "" {
+			return nil, fmt.Errorf("%w: projectSlug is required in Anonymous Mode", ErrValidation)
+		}
+		p, err := scanProject(s.db.QueryRowContext(ctx, `
+			SELECT `+projectSelectColumns+`
 			FROM projects
-			WHERE expires_at IS NOT NULL AND import_batch_id IS NULL
-			ORDER BY updated_at DESC, id DESC
-			LIMIT 1`)
+			WHERE slug = ? AND expires_at IS NOT NULL AND creator_user_id IS NULL AND import_batch_id IS NULL`, targetSlug))
 		if err != nil {
-			return nil, fmt.Errorf("list anonymous project: %w", err)
+			return nil, err
 		}
-		defer rows.Close()
-
-		if rows.Next() {
-			var p Project
-			var createdAtMs, updatedAtMs, lastActivityAtMs int64
-			var expiresAtMs sql.NullInt64
-			var ownerUserID sql.NullInt64
-			var creatorUserID sql.NullInt64
-			var image sql.NullString
-			var sprintsEnabled int
-			if err := rows.Scan(&p.ID, &p.Name, &image, &p.Slug, &p.DominantColor, &p.EstimationMode, &p.DefaultSprintWeeks, &sprintsEnabled, &ownerUserID, &creatorUserID, &lastActivityAtMs, &expiresAtMs, &createdAtMs, &updatedAtMs); err != nil {
-				return nil, fmt.Errorf("scan project: %w", err)
-			}
-			p.SprintsEnabled = sprintsEnabled == 1
-			if image.Valid && image.String != "" {
-				p.Image = &image.String
-			}
-			if ownerUserID.Valid {
-				v := ownerUserID.Int64
-				p.OwnerUserID = &v
-			}
-			if creatorUserID.Valid {
-				v := creatorUserID.Int64
-				p.CreatorUserID = &v
-			}
-			p.LastActivityAt = time.UnixMilli(lastActivityAtMs).UTC()
-			if expiresAtMs.Valid {
-				expiresAt := time.UnixMilli(expiresAtMs.Int64).UTC()
-				p.ExpiresAt = &expiresAt
-			}
-			p.CreatedAt = time.UnixMilli(createdAtMs).UTC()
-			p.UpdatedAt = time.UnixMilli(updatedAtMs).UTC()
-			projects = []Project{p}
+		if err := rejectIfExpiredTemporaryProject(p); err != nil {
+			return nil, err
 		}
+		if err := rejectRestrictedLinkAccess(ctx, s.db, p); err != nil {
+			return nil, err
+		}
+		projects = []Project{p}
 	} else {
 		// Full mode: use shared selector
 		whereClause, args, err := s.getExportableProjectsSelector(ctx, mode)

@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "Dem importierten Projekt fehlt ein Name.",
   "errors.VALIDATION_ERROR.project_missing_slug": "Dem importierten Projekt fehlt ein Slug.",
   "errors.VALIDATION_ERROR.project_name_no_slug": "Der Projektname muss mindestens einen Buchstaben (A-Z) oder eine Zahl enthalten.",
+  "errors.VALIDATION_ERROR.project_slug_required": "Öffne das anonyme Board, das du sichern möchtest, und versuche es erneut.",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "Der Workflow muss genau eine Erledigt-Spalte haben.",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "Der Workflow muss mindestens 2 Spalten haben.",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "Die Adresse dieses Projekts ist reserviert und kann nicht veröffentlicht werden. Wähle einen anderen Projektnamen.",

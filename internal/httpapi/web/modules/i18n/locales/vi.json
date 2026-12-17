@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "Dự án nhập thiếu tên.",
   "errors.VALIDATION_ERROR.project_missing_slug": "Dự án nhập thiếu slug.",
   "errors.VALIDATION_ERROR.project_name_no_slug": "Tên dự án phải bao gồm ít nhất một chữ cái (A-Z) hoặc số.",
+  "errors.VALIDATION_ERROR.project_slug_required": "Mở bảng ẩn danh mà bạn muốn sao lưu rồi thử lại.",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "Workflow phải có đúng một cột hoàn thành.",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "Workflow phải có ít nhất 2 cột.",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "Địa chỉ của dự án này đã được dành riêng và không thể xuất bản. Chọn tên dự án khác.",

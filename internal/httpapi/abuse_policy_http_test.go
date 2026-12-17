@@ -298,41 +298,26 @@ func TestImportRecordCeilingWhenThrottlingDisabled(t *testing.T) {
 
 func TestAnonymousBackupExportBudget(t *testing.T) {
 	policy := tightAbusePolicy()
-	ts, _, cleanup := newTestHTTPServerWithOptions(t, Options{
+	ts, sqlDB, cleanup := newTestHTTPServerWithOptions(t, Options{
 		MaxRequestBody: 1 << 20,
 		ScrumboyMode:   "anonymous",
 		AbusePolicy:    &policy,
 	})
 	defer cleanup()
 
-	client := ts.Client()
+	project, err := store.New(sqlDB, nil).CreateAnonymousBoard(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	exportURL := ts.URL + "/api/backup/export?projectSlug=" + project.Slug
+	client := &http.Client{Timeout: 5 * time.Second}
 	for i := 0; i < 2; i++ {
-		req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/backup/export", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("X-Scrumboy", "1")
-		resp, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
+		resp, body := doJSON(t, client, http.MethodGet, exportURL, nil, nil)
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("export %d status=%d", i, resp.StatusCode)
+			t.Fatalf("export %d status=%d body=%s", i, resp.StatusCode, body)
 		}
 	}
-	req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/backup/export", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("X-Scrumboy", "1")
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	resp, body := doJSON(t, client, http.MethodGet, exportURL, nil, nil)
 	assertRateLimited(t, resp, body)
 }
 

@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "В імпортованого проєкту немає назви.",
   "errors.VALIDATION_ERROR.project_missing_slug": "В імпортованого проєкту немає slug.",
   "errors.VALIDATION_ERROR.project_name_no_slug": "Назва проєкту має містити щонайменше одну літеру (A-Z) або цифру.",
+  "errors.VALIDATION_ERROR.project_slug_required": "Відкрийте анонімну дошку, для якої хочете створити резервну копію, і спробуйте ще раз.",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "Workflow має мати рівно одну колонку Done.",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "Workflow має мати щонайменше 2 колонки.",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "Адреса цього проєкту зарезервована і не може бути опублікована. Обери іншу назву проєкту.",

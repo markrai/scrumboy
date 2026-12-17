@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "O projeto importado não tem nome.",
   "errors.VALIDATION_ERROR.project_missing_slug": "O projeto importado não tem slug.",
   "errors.VALIDATION_ERROR.project_name_no_slug": "O nome do projeto deve incluir pelo menos uma letra (A-Z) ou um número.",
+  "errors.VALIDATION_ERROR.project_slug_required": "Abra o quadro anônimo do qual deseja fazer backup e tente novamente.",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "O workflow deve ter exatamente uma coluna concluída.",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "O workflow deve ter pelo menos 2 colunas.",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "O endereço deste projeto está reservado e não pode ser publicado. Escolha outro nome de projeto.",

@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "インポートされたプロジェクトに名前がありません。",
   "errors.VALIDATION_ERROR.project_missing_slug": "インポートされたプロジェクトに slug がありません。",
   "errors.VALIDATION_ERROR.project_name_no_slug": "プロジェクト名には少なくとも 1 つの英字（A-Z）または数字を含める必要があります。",
+  "errors.VALIDATION_ERROR.project_slug_required": "バックアップする匿名ボードを開いて、もう一度お試しください。",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "ワークフローには完了列が1つだけ必要です。",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "ワークフローには少なくとも2列必要です。",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "このプロジェクトのアドレスは予約されており、公開できません。別のプロジェクト名を選択してください。",

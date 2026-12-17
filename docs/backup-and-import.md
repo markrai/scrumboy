@@ -38,7 +38,9 @@ Single-project export contains one selected board/project only.
 
 ### Anonymous mode
 
-Anonymous mode uses **single-board** export rather than Full export.
+In Anonymous Mode, open an anonymous board and choose **Settings → Backup → Export Backup** to download that board. The backup requires the slug of an unexpired, creator-less anonymous board.
+
+API clients must include `projectSlug` in the export request. After a server upgrade, reload any open browser tabs or update a native app with a bundled web UI that still sends requests without the slug.
 
 ## Import modes
 

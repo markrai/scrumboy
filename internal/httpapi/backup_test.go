@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"net/http/cookiejar"
@@ -10,6 +11,82 @@ import (
 	"scrumboy/internal/store"
 	"scrumboy/internal/version"
 )
+
+func TestAPI_AnonymousBackupExportScopesToRequestedBoard(t *testing.T) {
+	ts, sqlDB, cleanup := newTestHTTPServer(t, "anonymous")
+	defer cleanup()
+	client := &http.Client{Timeout: 5 * time.Second}
+	ctx := context.Background()
+	st := store.New(sqlDB, nil)
+	first, err := st.CreateAnonymousBoard(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	todo := map[string]string{"title": "First board story", "columnKey": "backlog"}
+	resp, body := doJSON(t, client, http.MethodPost, ts.URL+"/api/board/"+first.Slug+"/todos", todo, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create story: status=%d body=%s", resp.StatusCode, body)
+	}
+	second, err := st.CreateAnonymousBoard(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	durable, err := st.CreateProject(ctx, "Durable project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := st.BootstrapUser(ctx, "owner@example.test", "password123", "Owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	temporary, err := st.CreateAnonymousBoard(store.WithUserID(ctx, owner.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exportURL := ts.URL + "/api/backup/export"
+
+	var backup store.ExportData
+	resp, body = doJSON(t, client, http.MethodGet, exportURL+"?projectSlug="+first.Slug, nil, &backup)
+	if resp.StatusCode != http.StatusOK || backup.Scope != "project" || len(backup.Projects) != 1 ||
+		backup.Projects[0].Slug != first.Slug || len(backup.Projects[0].Todos) != 1 ||
+		backup.Projects[0].Todos[0].Title != todo["title"] {
+		t.Fatalf("export requested board: status=%d body=%s", resp.StatusCode, body)
+	}
+	var guarded store.ExportData
+	resp, body = doJSON(t, client, http.MethodGet, exportURL+"?projectSlug="+second.Slug+"&clientMaxBytes=8388608", nil, &guarded)
+	if resp.StatusCode != http.StatusOK || guarded.Scope != "project" || len(guarded.Projects) != 1 ||
+		guarded.Projects[0].Slug != second.Slug || len(guarded.Projects[0].Todos) != 0 {
+		t.Fatalf("export requested board with native byte guard: status=%d body=%s", resp.StatusCode, body)
+	}
+
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE projects SET expires_at = ? WHERE id = ?`, time.Now().Add(-time.Hour).UnixMilli(), second.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		query  string
+		status int
+		code   string
+	}{
+		{"missing slug", "", http.StatusBadRequest, "VALIDATION_ERROR"},
+		{"blank slug", "?projectSlug=%20", http.StatusBadRequest, "VALIDATION_ERROR"},
+		{"unknown slug", "?projectSlug=unknown-board", http.StatusNotFound, "NOT_FOUND"},
+		{"expired board", "?projectSlug=" + second.Slug, http.StatusNotFound, "NOT_FOUND"},
+		{"durable project", "?projectSlug=" + durable.Slug, http.StatusNotFound, "NOT_FOUND"},
+		{"creator-owned temporary board", "?projectSlug=" + temporary.Slug, http.StatusNotFound, "NOT_FOUND"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var apiErr apiErrorEnvelope
+			resp, body := doJSON(t, client, http.MethodGet, exportURL+tc.query, nil, &apiErr)
+			if resp.StatusCode != tc.status || apiErr.Error.Code != tc.code {
+				t.Fatalf("export status=%d body=%s", resp.StatusCode, body)
+			}
+			if tc.status == http.StatusBadRequest {
+				assertAPIError(t, apiErr, tc.code, "projectSlug", "project_slug_required")
+			}
+		})
+	}
+}
 
 func TestAPI_BackupImport_Responds(t *testing.T) {
 	ts, sqlDB, cleanup := newTestHTTPServer(t, "full")

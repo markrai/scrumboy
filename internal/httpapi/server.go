@@ -555,6 +555,7 @@ type storeAPI interface {
 	CreateAnonymousBoard(ctx context.Context) (store.Project, error)
 
 	ExportAllProjects(ctx context.Context, mode store.Mode) (*store.ExportData, error)
+	ExportProject(ctx context.Context, mode store.Mode, slug string) (*store.ExportData, error)
 	ImportProjects(ctx context.Context, data *store.ExportData, mode store.Mode, importMode string) (*store.ImportResult, error)
 	ImportProjectsWithTarget(ctx context.Context, data *store.ExportData, mode store.Mode, importMode string, targetSlug string) (*store.ImportResult, error)
 	PreviewImport(ctx context.Context, data *store.ExportData, mode store.Mode, importMode string) (*store.PreviewResult, error)
