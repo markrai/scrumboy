@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -29,8 +28,13 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request, rest []str
 
 		ctx := s.requestContext(r)
 		mode := s.storeMode()
+		requestedSlug := strings.TrimSpace(r.URL.Query().Get("projectSlug"))
 
 		if mode == store.ModeAnonymous {
+			if requestedSlug == "" {
+				writeValidationError(w, "projectSlug is required in Anonymous Mode", "project_slug_required", map[string]any{"field": "projectSlug"})
+				return
+			}
 			if !s.admitAnonymousExport(w, r) {
 				return
 			}
@@ -58,17 +62,10 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request, rest []str
 			return
 		}
 
-		requestedSlug := strings.TrimSpace(r.URL.Query().Get("projectSlug"))
 		var data *store.ExportData
 		var err error
 		if requestedSlug != "" {
-			if exporter, ok := s.store.(interface {
-				ExportProject(context.Context, store.Mode, string) (*store.ExportData, error)
-			}); ok {
-				data, err = exporter.ExportProject(ctx, mode, requestedSlug)
-			} else {
-				data, err = s.store.ExportAllProjects(ctx, mode)
-			}
+			data, err = s.store.ExportProject(ctx, mode, requestedSlug)
 		} else {
 			data, err = s.store.ExportAllProjects(ctx, mode)
 		}
