@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "आयातित परियोजना में नाम नहीं है।",
   "errors.VALIDATION_ERROR.project_missing_slug": "आयातित परियोजना में slug नहीं है।",
   "errors.VALIDATION_ERROR.project_name_no_slug": "परियोजना नाम में कम से कम एक अक्षर (A-Z) या संख्या होनी चाहिए।",
+  "errors.VALIDATION_ERROR.project_slug_required": "जिस गुमनाम बोर्ड का बैकअप लेना है, उसे खोलें और फिर से कोशिश करें।",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "वर्कफ़्लो में ठीक एक Done कॉलम होना चाहिए।",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "वर्कफ़्लो में कम से कम 2 कॉलम होने चाहिए।",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "इस परियोजना का पता आरक्षित है और प्रकाशित नहीं किया जा सकता। कोई अन्य परियोजना नाम चुनें।",

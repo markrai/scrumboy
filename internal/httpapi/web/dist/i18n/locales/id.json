@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "Proyek yang diimpor tidak memiliki nama.",
   "errors.VALIDATION_ERROR.project_missing_slug": "Proyek yang diimpor tidak memiliki slug.",
   "errors.VALIDATION_ERROR.project_name_no_slug": "Nama proyek harus menyertakan setidaknya satu huruf (A-Z) atau angka.",
+  "errors.VALIDATION_ERROR.project_slug_required": "Buka papan anonim yang ingin Anda cadangkan, lalu coba lagi.",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "Workflow harus memiliki tepat satu kolom selesai.",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "Workflow harus memiliki minimal 2 kolom.",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "Alamat proyek ini dicadangkan dan tidak dapat dipublikasikan. Pilih nama proyek lain.",

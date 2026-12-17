@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "У импортированного проекта отсутствует название.",
   "errors.VALIDATION_ERROR.project_missing_slug": "У импортированного проекта отсутствует slug.",
   "errors.VALIDATION_ERROR.project_name_no_slug": "Название проекта должно содержать хотя бы одну букву (A–Z) или цифру.",
+  "errors.VALIDATION_ERROR.project_slug_required": "Откройте анонимную доску, для которой хотите создать резервную копию, и попробуйте снова.",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "В рабочем процессе должна быть ровно одна колонка «Готово».",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "В рабочем процессе должно быть не менее 2 колонок.",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "Адрес этого проекта зарезервирован и не может быть опубликован. Выберите другое название проекта.",

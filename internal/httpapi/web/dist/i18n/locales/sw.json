@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "Mradi uliyoingizwa hauna jina.",
   "errors.VALIDATION_ERROR.project_missing_slug": "Mradi uliyoingizwa hauna slug.",
   "errors.VALIDATION_ERROR.project_name_no_slug": "Jina la mradi lazima lijumuishe angalau herufi moja (A-Z) au nambari.",
+  "errors.VALIDATION_ERROR.project_slug_required": "Fungua ubao usiojulikana unaotaka kunakili kwa ajili ya hifadhi rudufu na ujaribu tena.",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "Workflow lazima iwe na safu moja tu ya Done.",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "Workflow lazima iwe na angalau safu 2.",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "Anwani ya mradi huu imehifadhiwa na haiwezi kuchapishwa. Chagua jina tofauti la mradi.",

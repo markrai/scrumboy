@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "Importowanemu projektowi brakuje nazwy.",
   "errors.VALIDATION_ERROR.project_missing_slug": "Importowanemu projektowi brakuje sluga.",
   "errors.VALIDATION_ERROR.project_name_no_slug": "Nazwa projektu musi zawierać co najmniej jedną literę (A-Z) lub cyfrę.",
+  "errors.VALIDATION_ERROR.project_slug_required": "Otwórz anonimową tablicę, której kopię zapasową chcesz utworzyć, i spróbuj ponownie.",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "Workflow musi mieć dokładnie jedną kolumnę Done.",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "Workflow musi mieć co najmniej 2 kolumny.",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "Adres tego projektu jest zarezerwowany i nie może zostać opublikowany. Wybierz inną nazwę projektu.",

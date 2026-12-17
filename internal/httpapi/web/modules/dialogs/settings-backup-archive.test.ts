@@ -131,7 +131,7 @@ describe("backup archives", () => {
     const request = install("browser", () => ({ ok: true, status: 200, json: async () => ({}), blob: async () => new Blob(["{}"]) }));
     await __handleBackupExportForTest();
     expect(request).not.toHaveBeenCalled();
-    expect(showToast).toHaveBeenCalledWith("settings.backup.toast.exportFailed");
+    expect(showToast).toHaveBeenCalledWith("errors.VALIDATION_ERROR.project_slug_required");
   });
 
   it("refuses native archive and oversize imports without reading the file", async () => {

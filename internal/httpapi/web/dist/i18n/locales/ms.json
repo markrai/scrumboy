@@ -452,6 +452,7 @@
   "errors.VALIDATION_ERROR.project_missing_name": "Projek yang diimport tiada nama.",
   "errors.VALIDATION_ERROR.project_missing_slug": "Projek yang diimport tiada slug.",
   "errors.VALIDATION_ERROR.project_name_no_slug": "Nama projek mesti merangkumi sekurang-kurangnya satu huruf (A-Z) atau nombor.",
+  "errors.VALIDATION_ERROR.project_slug_required": "Buka papan tanpa nama yang ingin anda sandarkan dan cuba lagi.",
   "errors.VALIDATION_ERROR.project_workflow_done_column_required": "Workflow mesti mempunyai tepat satu lajur Done.",
   "errors.VALIDATION_ERROR.project_workflow_min_columns": "Workflow mesti mempunyai sekurang-kurangnya 2 lajur.",
   "errors.VALIDATION_ERROR.publication_slug_reserved": "Alamat projek ini telah dikhaskan dan tidak boleh diterbitkan. Pilih nama projek lain.",

@@ -718,7 +718,7 @@ async function handleBackupExport() {
         if (!getAuthStatusAvailable()) {
             const slug = getSlug();
             if (!slug) {
-                showToast(t("settings.backup.toast.exportFailed"));
+                showToast(t("errors.VALIDATION_ERROR.project_slug_required"));
                 return;
             }
             query.set("projectSlug", slug);
