@@ -291,7 +291,7 @@ test("a. a pasted image appears in the editor at the caret, locks save while upl
   await openStory(page, main, slug, "Paste story");
   await expect(page.locator(widgetSel)).toHaveCount(1);
   expect((await imageBox(page)).cw).toBe(32);
-  await page.locator("#todoBodyPreviewTab").click();
+  await page.locator("#todoBodyPreviewButton").click();
   const img = page.locator("#todoBodyPreview img");
   await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBe(32);
 });
@@ -371,7 +371,7 @@ test("l. click selects, drag resizes proportionally, and the width survives save
   expect(await savedBody("Resize story")).toBe(body.replace("![resize]", `![resize|${width}]`));
   await openStory(page, main, slug, "Resize story");
   expect(Math.round((await imageBox(page)).width)).toBe(width);
-  await page.locator("#todoBodyPreviewTab").click();
+  await page.locator("#todoBodyPreviewButton").click();
   const preview = page.locator("#todoBodyPreview img");
   await expect.poll(() => preview.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBe(400);
   expect(Math.round((await preview.boundingBox())!.width)).toBe(width);
@@ -484,8 +484,10 @@ test("p. several images, a broken image and references in code", async ({ page }
   await expect(page.locator(widgetSel)).toHaveCount(3);
   await expect(page.locator("#todoBodyEditor .todo-notes-image--unavailable")).toHaveCount(1);
   await expect(page.locator("#todoBodyEditor .todo-notes-image--unavailable")).toContainText("gone");
-  await expect(page.locator("#todoBodyEditor .cm-content")).toContainText("`![c](" + a.body.url + ")`");
+  await expect(page.locator("#todoBodyEditor .cm-live-inline-code")).toContainText("![c](" + a.body.url + ")");
   await expect(page.locator("#todoBodyEditor .cm-content")).toContainText(`![d](${b.body.url})`);
+  await page.locator("#todoBodyWriteTab").click();
+  await expect(page.locator("#todoBodyEditor .cm-content")).toContainText("`![c](" + a.body.url + ")`");
   expect(Math.round((await imageBox(page, 1)).width)).toBe(100);
   // Unchanged notes save byte for byte.
   await page.locator("#todoTitle").fill("Mixed story renamed");
@@ -783,7 +785,7 @@ test("v. the selection outline and handles follow the image itself on the first 
   }
 
   // Switching to Preview and back, then selecting again: still the image's bounds.
-  await page.locator("#todoBodyPreviewTab").click();
+  await page.locator("#todoBodyPreviewButton").click();
   await page.locator("#todoBodyWriteTab").click();
   await expectSelectionMatchesImage(page, 1);
 
@@ -1116,7 +1118,7 @@ test("j. the storage budget rejects uploads past the limit", async ({ page }) =>
   expect(res.status).toBe(507);
 });
 
-test("h. with the flag off, the notes stay a textarea and image syntax stays text", async ({ page }) => {
+test("h. with inline images off, Live editing remains available and image syntax stays text", async ({ page }) => {
   const client = apiClient(off.url);
   await client.json("POST", "/api/auth/bootstrap", OWNER);
   const project = await client.json<{ slug: string }>("POST", "/api/projects", { name: "Plain Board" });
@@ -1125,11 +1127,14 @@ test("h. with the flag off, the notes stay a textarea and image syntax stays tex
   expect(status.inlineImagesEnabled).toBe(false);
   await signedInContext(page, client);
   await openStory(page, off, project.slug, "Plain story");
-  await expect(page.locator("#todoBody")).toBeVisible();
-  await expect(page.locator("#todoBodyEditor")).toBeHidden();
+  await expect(page.locator("#todoBody")).toBeHidden();
+  await expect(page.locator("#todoBodyEditor")).toBeVisible();
+  await expect(page.locator("#todoBodyLiveTab")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#todoBodyEditor .todo-notes-image")).toHaveCount(0);
+  await expect(page.locator("#todoBodyEditor .cm-content")).toContainText("![x](/api/assets/");
   await expect(page.locator("#todoDialog input[type=file]:not(#todoAttachmentUpload)")).toHaveCount(0);
   await expect(page.locator("#todoBodyInsertImage")).toHaveCount(0);
-  await page.locator("#todoBodyPreviewTab").click();
+  await page.locator("#todoBodyPreviewButton").click();
   await expect(page.locator("#todoBodyPreview img")).toHaveCount(0);
   await expect(page.locator("#todoBodyPreview")).toContainText("![x](/api/assets/");
 });
@@ -1141,7 +1146,7 @@ test("q. with no notes variables set, all three capabilities are on", async ({ p
   await owner.json("POST", `/api/board/${project.slug}/todos`, { title: "Default story" });
   await signedInContext(page, owner);
   await openStory(page, main, project.slug, "Default story");
-  await expect(page.locator("#todoBodyPreviewTab")).toBeVisible();
+  await expect(page.locator("#todoBodyPreviewButton")).toBeVisible();
   await expect(page.locator(editorSel)).toBeVisible();
   await expect(page.locator("#todoBodyInsertImage")).toHaveCount(0);
 });
@@ -1157,7 +1162,7 @@ test("r. Markdown opt-out disables Mermaid and images despite explicit 1", async
   expect((await fetch(`${markdownOff.url}/api/assets/11111111-1111-4111-8111-111111111111`)).status).toBe(404);
   await signedInContext(page, client);
   await openStory(page, markdownOff, project.slug, "Text story");
-  await expect(page.locator("#todoBodyPreviewTab")).toBeHidden();
+  await expect(page.locator("#todoBodyPreviewButton")).toBeHidden();
   await expect(page.locator("#todoBodyEditor")).toBeHidden();
   await expect(page.locator("#todoBody")).toHaveValue(body);
 });

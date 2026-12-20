@@ -1067,12 +1067,23 @@ html[data-wallpaper-active] #settingsDialog.dialog {
   .todo-attachments__scroll { max-block-size: min(260px, 36vh); }
 }
 
-.todo-notes-tabs {
+.todo-notes-controls {
   align-items: center;
   display: flex;
   flex-shrink: 0;
   gap: var(--s-6);
   margin-left: auto;
+}
+
+.todo-notes-tabs {
+  align-items: center;
+  background: color-mix(in srgb, var(--panel) 78%, var(--border));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-8);
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 2px;
 }
 
 .todo-notes-tabs[hidden] {
@@ -1083,15 +1094,16 @@ html[data-wallpaper-active] #settingsDialog.dialog {
   appearance: none;
   background: transparent;
   border: none;
-  border-radius: 0;
+  border-radius: calc(var(--radius-8) - 2px);
   box-shadow: none;
   color: color-mix(in srgb, var(--muted) 42%, transparent);
   cursor: pointer;
   font-size: var(--fs-10);
   font-weight: 600;
   line-height: 1.2;
-  padding: 0;
-  transition: color 0.15s ease;
+  min-height: 26px;
+  padding: 0 var(--s-8);
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
 .todo-notes-tab:hover {
@@ -1099,7 +1111,9 @@ html[data-wallpaper-active] #settingsDialog.dialog {
 }
 
 .todo-notes-tab.is-active {
-  color: color-mix(in srgb, var(--text) 50%, transparent);
+  background: var(--bg);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000000 18%, transparent);
+  color: var(--text);
 }
 
 .todo-notes-tab.is-active:hover {
@@ -1107,6 +1121,36 @@ html[data-wallpaper-active] #settingsDialog.dialog {
 }
 
 .todo-notes-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.todo-notes-tab:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.todo-notes-preview-button {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: var(--fs-10);
+  padding: var(--s-4);
+}
+
+.todo-notes-preview-button[hidden] {
+  display: none;
+}
+
+.todo-notes-preview-button.is-active {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.todo-notes-preview-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -1161,6 +1205,73 @@ html[data-wallpaper-active] #settingsDialog.dialog {
 #todoBodyEditor .cm-line,
 .public-todo__notes--surface .cm-line {
   padding: 0;
+}
+
+/* Phase 1 Live Markdown presentation. Source text remains the CodeMirror document. */
+#todoBodyEditor .cm-live-heading,
+.public-todo__notes--surface .cm-live-heading {
+  color: var(--text);
+  font-weight: 700;
+}
+
+#todoBodyEditor .cm-live-heading-1 { font-size: 1.7em; }
+#todoBodyEditor .cm-live-heading-2 { font-size: 1.45em; }
+#todoBodyEditor .cm-live-heading-3 { font-size: 1.25em; }
+#todoBodyEditor .cm-live-heading-4 { font-size: 1.1em; }
+#todoBodyEditor .cm-live-heading-5,
+#todoBodyEditor .cm-live-heading-6 { font-size: 1em; }
+
+#todoBodyEditor .cm-line.cm-live-heading-line {
+  line-height: 1.3;
+  margin-block: 0.18em;
+}
+
+#todoBodyEditor .cm-live-strong { font-weight: 700; }
+#todoBodyEditor .cm-live-emphasis { font-style: italic; }
+#todoBodyEditor .cm-live-strikethrough { text-decoration: line-through; }
+
+#todoBodyEditor .cm-live-inline-code {
+  background: color-mix(in srgb, var(--border) 62%, transparent);
+  border-radius: 4px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: 0.92em;
+  padding-inline: 0.2em;
+}
+
+#todoBodyEditor .cm-live-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+#todoBodyEditor .cm-line.cm-live-codeblock-line {
+  background: color-mix(in srgb, var(--panel) 82%, var(--border));
+  padding-inline: var(--s-10);
+}
+
+#todoBodyEditor .cm-live-codeblock {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: 0.92em;
+}
+
+#todoBodyEditor .cm-line.cm-live-blockquote-line {
+  border-inline-start: 3px solid color-mix(in srgb, var(--accent) 54%, var(--border));
+  color: var(--muted);
+  padding-inline-start: var(--s-10);
+}
+
+#todoBodyEditor .cm-live-list-bullet,
+#todoBodyEditor .cm-live-list-mark {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+#todoBodyEditor .cm-live-task-marker {
+  color: var(--accent);
+  display: inline-block;
+  font-style: normal;
+  margin-inline-end: 0.25em;
 }
 
 #todoBodyEditor .cm-editor.todo-notes-visual__editor--drop-target {
@@ -7843,7 +7954,7 @@ button.omni-tag-pill:focus-visible {
   right: 0;
 }
 
-[dir="rtl"] .todo-notes-tabs {
+[dir="rtl"] .todo-notes-controls {
   margin-left: 0;
   margin-right: auto;
 }
@@ -7948,24 +8059,6 @@ button.omni-tag-pill:focus-visible {
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-.notes-ink-toggle {
-  align-items: center;
-  display: inline-flex;
-  justify-content: center;
-  margin-inline-start: var(--s-8);
-  min-height: 32px;
-  min-width: 32px;
-}
-
-.notes-ink-toggle[hidden] {
-  display: none;
-}
-
-.notes-ink-toggle[aria-pressed="true"] {
-  background: var(--accent);
-  color: #ffffff;
-}
-
 .notes-ink-tools {
   align-items: center;
   display: flex;
@@ -7979,15 +8072,27 @@ button.omni-tag-pill:focus-visible {
 }
 
 .notes-ink-tools__btn {
+  align-items: center;
   background: transparent;
   border: 1px solid var(--border);
   border-radius: 999px;
   color: var(--text);
   cursor: pointer;
+  display: inline-flex;
   font-size: var(--fs-12);
   min-height: 32px;
   min-width: 32px;
-  padding: 0 var(--s-8);
+  justify-content: center;
+  padding: 0;
+}
+
+.notes-ink-tools__btn svg {
+  pointer-events: none;
+}
+
+.notes-ink-tools__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .notes-ink-tools__btn[aria-pressed="true"] {
@@ -8055,7 +8160,8 @@ button.omni-tag-pill:focus-visible {
 }
 
 @media (pointer: coarse) {
-  .notes-ink-toggle,
+  .todo-notes-tab,
+  .todo-notes-preview-button,
   .notes-ink-tools__btn {
     min-height: 40px;
     min-width: 40px;
@@ -8190,8 +8296,7 @@ button.omni-tag-pill:focus-visible {
   color: #7f1d1d;
 }
 
-.wall-draw-toggle-btn svg,
-.notes-ink-toggle svg {
+.wall-draw-toggle-btn svg {
   pointer-events: none;
 }
 

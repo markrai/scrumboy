@@ -4,6 +4,7 @@
 // redo and copy all act on that text. Resizing rewrites only the width suffix of the alt text
 // (see note-images.ts). Everything outside image references is ordinary text editing.
 import type * as CMCommands from "@codemirror/commands";
+import type * as CMLanguage from "@codemirror/language";
 import type * as CMState from "@codemirror/state";
 import type * as CMView from "@codemirror/view";
 import { hasI18nKey, t } from "../i18n/index.js";
@@ -28,6 +29,7 @@ import { STANDALONE_DEFAULT_HEIGHT, STANDALONE_DEFAULT_WIDTH, type DrawingDocume
 import { getAppRuntime } from "../platform/runtime.js";
 import type { AcquiredServerResource } from "../platform/server-transport.js";
 import type { ImageUploadHandlers, ImageUploadTarget, UploadReservation } from "./todo-image-upload.js";
+import { createLiveMarkdownController, type NotesEditorMode } from "./todo-live-markdown.js";
 
 type CodeMirrorApi = {
   Compartment: typeof CMState.Compartment;
@@ -38,6 +40,8 @@ type CodeMirrorApi = {
   StateEffect: typeof CMState.StateEffect;
   StateField: typeof CMState.StateField;
   Transaction: typeof CMState.Transaction;
+  notesMarkdownLanguage: CMLanguage.Language;
+  syntaxTree: typeof CMLanguage.syntaxTree;
   /** Missing from bundles cached before it was exported. */
   isolateHistory?: typeof CMCommands.isolateHistory;
   WidgetType: typeof CMView.WidgetType;
@@ -55,6 +59,8 @@ export type NotesEditor = {
   getValue(): string;
   /** Loads a note with a fresh undo history; releases images of the previous note. */
   setValue(text: string): void;
+  /** Reconfigures presentation and editability without replacing state or adding an undo step. */
+  setMode(mode: NotesEditorMode, liveFormatting?: boolean): void;
   setReadOnly(readOnly: boolean): void;
   focus(): void;
   /** Inserts text at the current selection as one ordinary undoable edit. */
@@ -93,6 +99,9 @@ function mediaOf(wrapper: Element | null | undefined): (HTMLElement | SVGSVGElem
 export type NotesEditorOptions = {
   parent: HTMLElement;
   maxLength: number;
+  /** Feature flags determine which atomic media ranges replace their Markdown source. */
+  inlineImagesEnabled?: boolean;
+  drawingsEnabled?: boolean;
   /** id of the element that labels the notes field. */
   labelledBy?: string;
   /** Short status messages for assistive technology (selection, resize, removal). */
@@ -435,7 +444,9 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
     let refs: NoteImageRef[] = [];
     try {
       const doc = state.doc.toString();
-      refs = findNoteImageRefs(doc, parseNoteMarkdownTokens(doc));
+      refs = findNoteImageRefs(doc, parseNoteMarkdownTokens(doc)).filter((ref) =>
+        ref.kind === "drawing" ? opts.drawingsEnabled !== false : opts.inlineImagesEnabled !== false,
+      );
     } catch {
       refs = [];
     }
@@ -457,6 +468,11 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
       EditorView.atomicRanges.of((view) => view.state.field(field).deco),
     ],
   });
+
+  const liveMarkdown = createLiveMarkdownController(
+    CM,
+    (state) => state.field(imageField).refs.map(({ from, to }) => ({ from, to })),
+  );
 
   // ---- uploads in progress: shown at their insertion point, never written into the text ----
 
@@ -817,10 +833,12 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
     CM.history(),
     CM.keymap.of(imageKeymap),
     CM.keymap.of(CM.notesKeymap as CMView.KeyBinding[]),
+    EditorState.allowMultipleSelections.of(true),
     EditorView.lineWrapping,
     EditorView.contentAttributes.of(contentAttributes),
     readOnlyCompartment.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
     imageField,
+    liveMarkdown.extension,
     uploadField,
     pasteDrawingFilter,
     maxLengthFilter,
@@ -852,8 +870,17 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
   };
 
   let readOnly = false;
+  let mode: NotesEditorMode = "markdown";
   const view = new EditorView({ parent: opts.parent, state: EditorState.create({ doc: "", extensions: extensions(false) }) });
   view.dom.classList.add("todo-notes-visual__editor");
+  view.dom.dataset.notesMode = mode;
+
+  const effectiveReadOnly = () => readOnly || mode === "draw";
+  const editorAccessEffect = () =>
+    readOnlyCompartment.reconfigure([
+      EditorState.readOnly.of(effectiveReadOnly()),
+      EditorView.editable.of(!effectiveReadOnly()),
+    ]);
 
   const lfText = () => view.state.doc.toString();
 
@@ -942,7 +969,11 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
     original = value;
     originalLF = value.replace(LINE_BREAK_RE, "\n");
     shownSelection = "";
+    mode = "markdown";
     view.setState(EditorState.create({ doc: originalLF, extensions: extensions(readOnly) }));
+    view.dom.dataset.notesMode = mode;
+    view.dom.classList.remove("todo-notes-visual__editor--source-layout");
+    view.dom.classList.toggle("is-readonly", readOnly);
   };
 
   return {
@@ -957,12 +988,35 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
     setValue(value: string) {
       load(value);
     },
+    setMode(next: NotesEditorMode, liveFormatting = next !== "markdown") {
+      if (next === mode && (next === "markdown" || liveFormatting === !view.dom.classList.contains("todo-notes-visual__editor--source-layout"))) return;
+      const top = view.scrollDOM.scrollTop;
+      const left = view.scrollDOM.scrollLeft;
+      mode = next;
+      view.dispatch({
+        effects: [editorAccessEffect(), liveMarkdown.setMode(view, next, liveFormatting)],
+      });
+      view.dom.dataset.notesMode = next;
+      view.dom.classList.toggle("is-readonly", effectiveReadOnly());
+      view.dom.classList.toggle("todo-notes-visual__editor--source-layout", next !== "markdown" && !liveFormatting);
+      // Decorations may change line geometry, but a mode change must not unexpectedly jump the
+      // user to another part of a long note.
+      view.scrollDOM.scrollTop = top;
+      view.scrollDOM.scrollLeft = left;
+      view.requestMeasure({
+        read: () => ({ top, left }),
+        write: (scroll) => {
+          view.scrollDOM.scrollTop = scroll.top;
+          view.scrollDOM.scrollLeft = scroll.left;
+        },
+      });
+    },
     setReadOnly(next: boolean) {
       readOnly = next;
       view.dispatch({
-        effects: readOnlyCompartment.reconfigure([EditorState.readOnly.of(next), EditorView.editable.of(!next)]),
+        effects: editorAccessEffect(),
       });
-      view.dom.classList.toggle("is-readonly", next);
+      view.dom.classList.toggle("is-readonly", effectiveReadOnly());
     },
     focus() {
       view.focus();
@@ -987,6 +1041,8 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
     },
     destroy() {
       pool.releaseAll();
+      drawingUnsubscribe?.();
+      drawingUnsubscribe = null;
       view.destroy();
     },
     uploadTarget,

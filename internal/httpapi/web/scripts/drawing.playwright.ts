@@ -235,16 +235,17 @@ async function editorText(page: Page): Promise<string> {
 }
 
 async function enableNotesInk(page: Page): Promise<void> {
-  const toggle = page.locator(".notes-ink-toggle");
-  await expect(toggle).toBeVisible();
-  await expect(toggle).toBeEnabled();
-  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+  const draw = page.locator("#todoBodyDrawTab");
+  await expect(draw).toBeVisible();
+  await expect(draw).toBeEnabled();
+  if ((await draw.getAttribute("aria-pressed")) !== "true") await draw.click();
   await expect(page.locator(NOTES_INK)).toHaveClass(/notes-ink-layer--drawing/);
 }
 
 async function disableNotesInk(page: Page): Promise<void> {
-  const toggle = page.locator(".notes-ink-toggle");
-  if ((await toggle.getAttribute("aria-pressed")) === "true") await toggle.click();
+  const live = page.locator("#todoBodyLiveTab");
+  const target = await live.isEnabled() ? live : page.locator("#todoBodyWriteTab");
+  if ((await target.getAttribute("aria-pressed")) !== "true") await target.click();
   await expect(page.locator(NOTES_INK)).not.toHaveClass(/notes-ink-layer--drawing/);
 }
 
@@ -268,6 +269,71 @@ function inkStroke(points: number[][], id = "s1", color = "#2563eb", size = 6) {
   return { id, tool: "pen", color, size, opacity: 1, points: points.map((p) => [p[0], p[1], 0.5]), createdAt: 1 };
 }
 
+test("0. Markdown, Live, and Draw share one persistent editor and preserve text history", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signIn(page);
+  const body = "# Heading\n\n**bold** _italic_ ~~strike~~ `code` [link](https://example.test)\n\n- [x] task\n> quote";
+  await owner.json("POST", `/api/board/${slug}/todos`, { title: "Live modes", body });
+  await openStory(page, main, "Live modes");
+
+  const editor = page.locator("#todoBodyEditor .cm-editor");
+  await expect(page.locator("#todoBodyLiveTab")).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.locator(".cm-live-heading-1")).toBeVisible();
+  await expect(editor.locator(".cm-live-strong")).toBeVisible();
+  await expect(editor.locator(".cm-live-task-marker")).toContainText("☑");
+  await page.evaluate(() => {
+    (window as any).__liveNotesView = (window as any).ScrumboyCodeMirror.EditorView.findFromDOM(document.querySelector("#todoBodyEditor .cm-editor"));
+  });
+
+  await page.locator("#todoBodyWriteTab").click();
+  await expect(page.locator("#todoBodyWriteTab")).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.locator(".cm-live-heading")).toHaveCount(0);
+  await expect(editor.locator(".cm-content")).toContainText("# Heading");
+  await page.locator("#todoBodyLiveTab").click();
+  await page.locator("#todoBodyDrawTab").click();
+  await expect(page.locator("#todoBodyDrawTab")).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.locator(".cm-live-heading")).toHaveCount(0);
+  await expect(editor.locator(".cm-content")).toContainText("# Heading");
+  await expect(editor.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
+  await expect(page.locator(".notes-ink-tools")).toBeVisible();
+  // The SVG must own pointer input in Draw mode, so focus the underlying read-only
+  // content without attempting to click through that intentional hit target.
+  await editor.locator(".cm-content").focus();
+  await page.keyboard.type("blocked");
+  expect(await editorText(page)).toBe(body);
+
+  for (let i = 0; i < 3; i += 1) {
+    await page.locator("#todoBodyLiveTab").click();
+    await page.locator("#todoBodyDrawTab").click();
+  }
+  await page.locator("#todoBodyLiveTab").click();
+  await editor.locator(".cm-line").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" changed");
+  expect(await editorText(page)).toBe(`${body} changed`);
+  await page.locator("#todoBodyWriteTab").click();
+  await page.locator("#todoBodyLiveTab").click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+  expect(await editorText(page)).toBe(body);
+  expect(await page.evaluate(() =>
+    (window as any).__liveNotesView === (window as any).ScrumboyCodeMirror.EditorView.findFromDOM(document.querySelector("#todoBodyEditor .cm-editor")),
+  )).toBe(true);
+
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = "light";
+    document.documentElement.dir = "rtl";
+  });
+  await page.locator("#todoBodyWriteTab").click();
+  await page.locator("#todoBodyLiveTab").click();
+  await expect(editor.locator(".cm-live-heading-1")).toBeVisible();
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = "dark";
+    document.documentElement.dir = "ltr";
+  });
+  await page.locator("#closeTodoBtn").click();
+  await expect(page.locator("#todoDialog")).toBeHidden();
+});
+
 test("1. empty Story Notes accept handwriting directly, with no drawing block, insert button, or full-screen editor", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await signIn(page);
@@ -280,6 +346,7 @@ test("1. empty Story Notes accept handwriting directly, with no drawing block, i
   expect(scroller.height).toBeGreaterThan(250);
   await drawStroke(page, NOTES_SCROLLER, [0.2, 0.3], [0.7, 0.7]);
   await expect(inkPaths(page)).toHaveCount(1);
+  await expect(page.locator("#todoBodyLiveTab")).toBeDisabled();
   expect(await editorText(page)).toBe("");
   await expect(page.locator(".drawing-modal")).toHaveCount(0);
   await expect(page.locator("#todoBodyEditor .todo-notes-drawing")).toHaveCount(0);
@@ -292,7 +359,9 @@ test("1. empty Story Notes accept handwriting directly, with no drawing block, i
 
   await page.reload();
   await openStory(page, main, "Blank sheet");
-  await expect(page.locator(".notes-ink-toggle")).toBeEnabled();
+  await expect(page.locator("#todoBodyLiveTab")).toBeDisabled();
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
+  await expect(page.locator("#todoBodyWriteTab")).toHaveAttribute("aria-pressed", "true");
   await expect(inkPaths(page)).toHaveCount(1);
   const reopened = (await page.locator(NOTES_SCROLLER).boundingBox())!;
   const pathBox = (await inkPaths(page).first().boundingBox())!;
@@ -305,7 +374,8 @@ test("2. text stays visible under ink, modes switch without losing ink, and typi
   await signIn(page);
   await owner.json("POST", `/api/board/${slug}/todos`, { title: "Text and ink", body: "Alpha line\nBeta line\nGamma line" });
   await openStory(page, main, "Text and ink");
-  await expect(page.locator(".notes-ink-toggle")).toBeEnabled();
+  await expect(page.locator("#todoBodyLiveTab")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
   const firstLine = page.locator("#todoBodyEditor .cm-line").first();
   const blur = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await enableNotesInk(page);
@@ -327,6 +397,8 @@ test("2. text stays visible under ink, modes switch without losing ink, and typi
   expect(isColor(await pixelAt(page, scroller.x + 120, strokeY), BLUE)).toBe(true);
 
   await disableNotesInk(page);
+  await expect(page.locator("#todoBodyWriteTab")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#todoBodyLiveTab")).toBeDisabled();
   await expect(inkPaths(page)).toHaveCount(1);
   await enableNotesInk(page);
   await line(page, scroller.x + 40, scroller.y + scroller.height - 60, scroller.x + 300, scroller.y + scroller.height - 50);
@@ -401,7 +473,7 @@ test("5. cancelling a Story edit persists no ink", async ({ page }) => {
   await expect(page.locator("#todoDialog")).toBeHidden();
   expect(inkFor("Cancel me")).toBeUndefined();
   await openStory(page, main, "Cancel me");
-  await expect(page.locator(".notes-ink-toggle")).toBeEnabled();
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
   await expect(inkPaths(page)).toHaveCount(0);
 });
 
@@ -439,6 +511,27 @@ test("6. a failed Save leaves both the notes text and the ink unchanged", async 
   expect(JSON.parse(inkFor("Failing save")!.data).strokes).toHaveLength(2);
 });
 
+test("6b. failed drawing hydration locks Draw and prevents a text-only overwrite", async ({ page }) => {
+  await signIn(page);
+  await owner.json("POST", `/api/board/${slug}/todos`, {
+    title: "Hydration lock",
+    body: "protected",
+    notesInk: { version: 1, width: 600, height: 200, strokes: [inkStroke([[20, 20], [200, 40]])] },
+  });
+  await page.route(`**/api/board/${slug}/todos/*/drawings`, (route) => route.abort("failed"));
+  await openStory(page, main, "Hydration lock");
+  await expect(page.locator("#todoBodyDrawTab")).toBeDisabled();
+  await expect(page.locator(".notes-ink-tools")).toBeHidden();
+  await page.locator("#todoTitle").fill("Hydration lock changed");
+  await page.locator("#saveTodoBtn").click();
+  await expect(page.locator("#todoDialog")).toBeVisible();
+  expect(await storyBody("Hydration lock")).toBe("protected");
+  await page.unroute(`**/api/board/${slug}/todos/*/drawings`);
+  await page.locator("#closeTodoBtn").click();
+  await page.locator("#confirmDialogConfirm").click();
+  await expect(page.locator("#todoDialog")).toBeHidden();
+});
+
 test("7. read-only members and public visitors see the ink without drawing controls", async ({ page, browser }) => {
   await owner.json("POST", `/api/board/${slug}/todos`, {
     title: "Shared ink",
@@ -450,7 +543,8 @@ test("7. read-only members and public visitors see the ink without drawing contr
   const viewerPage = await viewerContext.newPage();
   await openStory(viewerPage, main, "Shared ink");
   await expect(viewerPage.locator(`${NOTES_INK} g.drawing-strokes path`)).toHaveCount(1);
-  await expect(viewerPage.locator(".notes-ink-toggle")).toBeHidden();
+  await expect(viewerPage.locator("#todoBodyDrawTab")).toBeDisabled();
+  await expect(viewerPage.locator(".notes-ink-tools")).toBeHidden();
   await expect(viewerPage.locator(NOTES_INK)).not.toHaveClass(/notes-ink-layer--drawing/);
   await viewerContext.close();
 
@@ -462,7 +556,7 @@ test("7. read-only members and public visitors see the ink without drawing contr
   const surface = pub.locator("#publicTodoDialog .public-todo__notes--surface");
   await expect(surface.locator("svg.notes-ink-layer g.drawing-strokes path")).toHaveCount(1);
   await expect(surface.locator(".cm-content")).toContainText("Public notes line");
-  await expect(pub.locator("#publicTodoDialog .notes-ink-toggle")).toHaveCount(0);
+  await expect(pub.locator("#publicTodoDialog .notes-ink-tools")).toHaveCount(0);
   await expect(surface.locator("svg.notes-ink-layer")).not.toHaveClass(/notes-ink-layer--drawing/);
   await expect(surface.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
   await anon.close();
@@ -519,7 +613,7 @@ test("10. mobile viewport (simulated touch): Notes handwriting works with touch-
   await page.goto(`${main.url}/${slug}`);
   await page.locator(".card[data-todo-local-id]", { hasText: "Phone notes" }).first().click();
   await expect(page.locator("#todoDialog")).toBeVisible();
-  const toggle = page.locator(".notes-ink-toggle");
+  const toggle = page.locator("#todoBodyDrawTab");
   await expect(toggle).toBeEnabled();
   const toggleBox = (await toggle.boundingBox())!;
   expect(toggleBox.width).toBeGreaterThanOrEqual(40);
@@ -769,7 +863,8 @@ test("15. disabling drawing hides the UI but preserves every stored drawing and 
   await expect(widget.locator("img")).toBeVisible();
   await expect(widget.locator("svg")).toHaveCount(0);
   await expect(page.locator("#todoBodyEditor svg.notes-ink-layer g.drawing-strokes path")).toHaveCount(0);
-  await expect(page.locator(".notes-ink-toggle:visible")).toHaveCount(0);
+  await expect(page.locator("#todoBodyDrawTab")).toBeDisabled();
+  await expect(page.locator(".notes-ink-tools:visible")).toHaveCount(0);
   await expect(page.locator("#todoInsertDrawingBtn")).toHaveCount(0);
   await page.locator("#todoTitle").fill("Annotated renamed");
   await saveStory(page);

@@ -3,7 +3,7 @@ import { findErasedStrokeIds } from "./drawing-eraser.js";
 import { freezeImageCapture } from "./drawing-math.js";
 import { DRAWING_COLORS, DRAWING_SIZES } from "./drawing-palette.js";
 import { bindDrawingPointer } from "./drawing-pointer.js";
-import { createPencilIcon, renderStrokesInto, SVG_NS, updatePreviewPath } from "./drawing-svg.js";
+import { createLucideIcon, renderStrokesInto, SVG_NS, updatePreviewPath } from "./drawing-svg.js";
 import { HIGHLIGHTER_OPACITY, MAX_NOTES_INK_BYTES, MAX_NOTES_INK_STROKES, newStrokeId, PEN_OPACITY, stripScreenKept, } from "./drawing-types.js";
 export const NOTES_INK_EXTEND_PX = 48;
 export const NOTES_INK_REFLOW_TOLERANCE_PX = 24;
@@ -65,14 +65,6 @@ export function mountNotesInk(host) {
     previewGroup.setAttribute("class", "drawing-preview");
     svg.append(strokeGroup, previewGroup);
     scroller.appendChild(svg);
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "todo-notes-tab notes-ink-toggle";
-    toggle.append(createPencilIcon(16));
-    toggle.setAttribute("aria-pressed", "false");
-    toggle.setAttribute("aria-label", label("drawing.notesToggle", "Draw on notes"));
-    toggle.title = label("drawing.notesToggle", "Draw on notes");
-    toggle.hidden = true;
     const tools = document.createElement("div");
     tools.className = "notes-ink-tools";
     tools.setAttribute("role", "toolbar");
@@ -82,18 +74,27 @@ export function mountNotesInk(host) {
     notice.className = "notes-ink-notice";
     notice.setAttribute("role", "status");
     notice.hidden = true;
-    const makeButton = (text, cls, aria) => {
+    const makeButton = (content, cls, aria) => {
         const b = document.createElement("button");
         b.type = "button";
         b.className = `notes-ink-tools__btn ${cls}`;
-        b.textContent = text;
-        if (aria)
+        if (typeof content === "string")
+            b.textContent = content;
+        else
+            b.append(content);
+        if (aria) {
             b.setAttribute("aria-label", aria);
+            b.title = aria;
+        }
         return b;
     };
     const toolButtons = new Map();
-    for (const [key, text] of [["pen", label("drawing.tool.pen", "Pen")], ["highlighter", label("drawing.tool.highlighter", "Highlighter")], ["eraser", label("drawing.tool.eraser", "Eraser")]]) {
-        const b = makeButton(text, `notes-ink-tools__tool notes-ink-tools__tool--${key}`);
+    for (const [key, icon, text] of [
+        ["pen", "pencil", label("drawing.tool.pen", "Pen")],
+        ["highlighter", "highlighter", label("drawing.tool.highlighter", "Highlighter")],
+        ["eraser", "eraser", label("drawing.tool.eraser", "Eraser")],
+    ]) {
+        const b = makeButton(createLucideIcon(icon, 18), `notes-ink-tools__tool notes-ink-tools__tool--${key}`, text);
         b.addEventListener("click", () => {
             tool = key;
             syncTools();
@@ -130,11 +131,13 @@ export function mountNotesInk(host) {
         sizeButtons.push(b);
         tools.appendChild(b);
     }
-    const undoBtn = makeButton(label("drawing.undo", "Undo"), "notes-ink-tools__undo");
-    const redoBtn = makeButton(label("drawing.redo", "Redo"), "notes-ink-tools__redo");
-    const clearBtn = makeButton(label("drawing.clear", "Clear"), "notes-ink-tools__clear");
+    const undoLabel = label("drawing.undo", "Undo");
+    const redoLabel = label("drawing.redo", "Redo");
+    const clearLabel = label("drawing.clear", "Clear");
+    const undoBtn = makeButton(createLucideIcon("undo-2", 18), "notes-ink-tools__undo", undoLabel);
+    const redoBtn = makeButton(createLucideIcon("redo-2", 18), "notes-ink-tools__redo", redoLabel);
+    const clearBtn = makeButton(createLucideIcon("trash-2", 18), "notes-ink-tools__clear", clearLabel);
     tools.append(undoBtn, redoBtn, clearBtn);
-    host.toggleHost?.appendChild(toggle);
     if (host.toolsHost)
         host.toolsHost.appendChild(tools);
     (host.noticeHost ?? host.toolsHost)?.appendChild(notice);
@@ -176,7 +179,12 @@ export function mountNotesInk(host) {
     const layout = () => {
         if (destroyed)
             return;
-        const width = Math.max(1, scroller.clientWidth);
+        const measuredWidth = scroller.clientWidth;
+        // display:none CodeMirror scrollers report zero (and older code promoted that to a valid
+        // one-pixel surface). Keep the last valid geometry and reference width until measurable.
+        if (!(measuredWidth > 1))
+            return;
+        const width = measuredWidth;
         const contentBottom = content.offsetTop + content.offsetHeight;
         const { maxY } = strokeExtent(strokes);
         const height = Math.max(1, Math.ceil(Math.max(scroller.clientHeight, contentBottom, maxY + (drawing ? NOTES_INK_EXTEND_PX : 8))));
@@ -302,7 +310,7 @@ export function mountNotesInk(host) {
     ro?.observe(scroller);
     ro?.observe(content);
     const setDrawing = (on) => {
-        const next = on && editable && !locked;
+        const next = on && editable && !locked && scroller.clientWidth > 1;
         if (next === drawing)
             return;
         if (!next && pointer.isActive())
@@ -310,16 +318,11 @@ export function mountNotesInk(host) {
         drawing = next;
         svg.classList.toggle("notes-ink-layer--drawing", drawing);
         scroller.classList.toggle("notes-ink-host--drawing", drawing);
-        toggle.setAttribute("aria-pressed", String(drawing));
         tools.hidden = !drawing;
         syncTools();
         layout();
         host.onDrawingChange?.(drawing);
     };
-    toggle.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        setDrawing(!drawing);
-    });
     undoBtn.addEventListener("click", () => {
         const prev = past.pop();
         if (!prev)
@@ -373,13 +376,11 @@ export function mountNotesInk(host) {
         revision: () => rev,
         setEditable(next) {
             editable = next;
-            toggle.hidden = !editable;
             if (!editable)
                 setDrawing(false);
         },
         setLocked(next) {
             locked = next;
-            toggle.disabled = locked;
             if (locked)
                 setDrawing(false);
         },
@@ -394,7 +395,6 @@ export function mountNotesInk(host) {
             ro?.disconnect();
             scroller.removeEventListener("scroll", onScroll);
             svg.remove();
-            toggle.remove();
             tools.remove();
             notice.remove();
             scroller.classList.remove("notes-ink-host", "notes-ink-host--drawing");

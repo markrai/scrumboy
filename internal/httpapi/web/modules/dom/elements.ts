@@ -8,7 +8,11 @@ const todoTitle = document.getElementById("todoTitle");
 const todoBody = document.getElementById("todoBody");
 const todoBodyToggle = document.getElementById("todoBodyToggle");
 const todoBodyWriteTab = document.getElementById("todoBodyWriteTab");
-const todoBodyPreviewTab = document.getElementById("todoBodyPreviewTab");
+const todoBodyLiveTab = document.getElementById("todoBodyLiveTab");
+const todoBodyDrawTab = document.getElementById("todoBodyDrawTab");
+// The legacy id fallback keeps isolated dialog fixtures and cached HTML shells safe while the
+// application index moves Preview outside the three-state editor controller.
+const todoBodyPreviewButton = document.getElementById("todoBodyPreviewButton") ?? document.getElementById("todoBodyPreviewTab");
 const todoBodyPreview = document.getElementById("todoBodyPreview");
 const todoTags = document.getElementById("todoTags");
 const addTagBtn = document.getElementById("addTagBtn");
@@ -46,7 +50,9 @@ export {
   todoBody,
   todoBodyToggle,
   todoBodyWriteTab,
-  todoBodyPreviewTab,
+  todoBodyLiveTab,
+  todoBodyDrawTab,
+  todoBodyPreviewButton,
   todoBodyPreview,
   todoTags,
   addTagBtn,

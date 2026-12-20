@@ -5,6 +5,8 @@
 // textarea it replaces) instead of language-aware indentation, plus undo/redo.
 import { Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
+import { Language, defineLanguageFacet, languageDataProp, syntaxTree } from "@codemirror/language";
+import { parser as markdownParser, Strikethrough, TaskList } from "@lezer/markdown";
 import {
   cursorCharLeft, cursorCharRight, cursorDocEnd, cursorDocStart, cursorGroupLeft, cursorGroupRight,
   cursorLineBoundaryBackward, cursorLineBoundaryForward, cursorLineBoundaryLeft, cursorLineBoundaryRight,
@@ -48,6 +50,18 @@ const notesKeymap = [
   { key: "Mod-Shift-z", run: redo, preventDefault: true },
 ];
 
+// Keep the browser bundle focused on Scrumboy's Phase 1 syntax needs. The convenience
+// @codemirror/lang-markdown package also brings HTML-language and autocomplete integration;
+// the Lezer parser plus CodeMirror's Language wrapper gives this editor the same incremental
+// syntax tree without those unused runtime features.
+const notesMarkdownData = defineLanguageFacet({});
+const notesMarkdownParser = markdownParser.configure([
+  Strikethrough,
+  TaskList,
+  { props: [languageDataProp.add((type) => (type.isTop ? notesMarkdownData : undefined))] },
+]);
+const notesMarkdownLanguage = new Language(notesMarkdownData, notesMarkdownParser, [], "scrumboy-markdown");
+
 globalThis.ScrumboyCodeMirror = Object.freeze({
   Compartment,
   Decoration,
@@ -62,6 +76,8 @@ globalThis.ScrumboyCodeMirror = Object.freeze({
   isolateHistory,
   keymap,
   notesKeymap,
+  notesMarkdownLanguage,
   redo,
+  syntaxTree,
   undo,
 });

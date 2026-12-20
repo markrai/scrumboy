@@ -14,8 +14,10 @@ function installTodoDom(): void {
         <input id="todoTitle" />
         <div id="todoBodyToggle" hidden>
           <button id="todoBodyWriteTab" type="button"></button>
-          <button id="todoBodyPreviewTab" type="button"></button>
+          <button id="todoBodyLiveTab" type="button"></button>
+          <button id="todoBodyDrawTab" type="button"></button>
         </div>
+        <button id="todoBodyPreviewButton" type="button" hidden></button>
         <textarea id="todoBody"></textarea>
         <div id="todoBodyPreview" hidden></div>
         <input id="todoTags" />
@@ -150,7 +152,7 @@ describe("todo markdown preview", () => {
     expect((document.getElementById("todoBodyPreview") as HTMLElement).hidden).toBe(true);
   });
 
-  it("shows the markdown/preview toggle and empty preview state when enabled", async () => {
+  it("keeps editor modes unavailable without CodeMirror and exposes the safe preview fallback", async () => {
     mockTodoModule(true);
     const { openTodoDialog } = await import("./todo.js");
 
@@ -158,10 +160,11 @@ describe("todo markdown preview", () => {
 
     const toggle = document.getElementById("todoBodyToggle") as HTMLElement;
     const body = document.getElementById("todoBody") as HTMLTextAreaElement;
-    const previewTab = document.getElementById("todoBodyPreviewTab") as HTMLButtonElement;
+    const previewTab = document.getElementById("todoBodyPreviewButton") as HTMLButtonElement;
     const preview = document.getElementById("todoBodyPreview") as HTMLElement;
 
-    expect(toggle.hidden).toBe(false);
+    expect(toggle.hidden).toBe(true);
+    expect(previewTab.hidden).toBe(false);
     previewTab.click();
 
     expect(body.hidden).toBe(true);
@@ -186,7 +189,7 @@ describe("todo markdown preview", () => {
       const { applyTheme } = await import("../theme.js");
 
       await openTodoDialog({ mode: "create", role: "maintainer" });
-      (document.getElementById("todoBodyPreviewTab") as HTMLButtonElement).click();
+      (document.getElementById("todoBodyPreviewButton") as HTMLButtonElement).click();
       expect(renderSpy).toHaveBeenCalledTimes(1);
 
       applyTheme("light");
@@ -214,8 +217,7 @@ describe("todo markdown preview", () => {
 
     const title = document.getElementById("todoTitle") as HTMLInputElement;
     const body = document.getElementById("todoBody") as HTMLTextAreaElement;
-    const previewTab = document.getElementById("todoBodyPreviewTab") as HTMLButtonElement;
-    const markdownTab = document.getElementById("todoBodyWriteTab") as HTMLButtonElement;
+    const previewTab = document.getElementById("todoBodyPreviewButton") as HTMLButtonElement;
     const preview = document.getElementById("todoBodyPreview") as HTMLElement;
 
     expect(title.value).toBe(rawTitle);
@@ -226,7 +228,7 @@ describe("todo markdown preview", () => {
     expect(preview.innerHTML).toContain("<h1>Heading</h1>");
     expect(preview.innerHTML).toContain("<strong>bold</strong>");
 
-    markdownTab.click();
+    previewTab.click();
     expect(body.hidden).toBe(false);
     expect(body.value).toBe(rawBody);
   });
@@ -263,8 +265,8 @@ describe("todo markdown preview resource lifecycle", () => {
     const opened = releaseSpy.mock.calls.length;
     expect(opened).toBeGreaterThanOrEqual(1);
 
-    (document.getElementById("todoBodyPreviewTab") as HTMLButtonElement).click();
-    (document.getElementById("todoBodyWriteTab") as HTMLButtonElement).click();
+    (document.getElementById("todoBodyPreviewButton") as HTMLButtonElement).click();
+    (document.getElementById("todoBodyPreviewButton") as HTMLButtonElement).click();
     expect(releaseSpy.mock.calls.length).toBe(opened + 1);
     expect(releaseSpy).toHaveBeenLastCalledWith(preview);
 

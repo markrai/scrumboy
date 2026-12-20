@@ -32,7 +32,6 @@ beforeAll(async () => {
 
 describe("notes ink surface", () => {
   let parent: HTMLElement;
-  let toggleHost: HTMLElement;
   let toolsHost: HTMLElement;
   let ink: NotesInkController;
   let editor: any;
@@ -47,10 +46,9 @@ describe("notes ink surface", () => {
       acquireResource: vi.fn(async (path: string): Promise<AcquiredServerResource> => ({ url: `blob:${path}`, release: () => undefined })),
     };
     installAppRuntime({ kind: "browser", transport: () => transport } as unknown as AppRuntime);
-    toggleHost = document.createElement("div");
     toolsHost = document.createElement("div");
     parent = document.createElement("div");
-    document.body.append(toggleHost, toolsHost, parent);
+    document.body.append(toolsHost, parent);
     const { createNotesEditor } = await import("../dialogs/todo-notes-editor.js");
     editor = createNotesEditor({ parent, maxLength: 20000 });
     editor.setValue("Line one\nLine two");
@@ -58,7 +56,7 @@ describe("notes ink surface", () => {
     Object.defineProperty(editor.scroller, "clientWidth", { configurable: true, value: 400 });
     Object.defineProperty(editor.scroller, "clientHeight", { configurable: true, value: 300 });
     changes = 0;
-    ink = mountNotesInk({ scroller: editor.scroller, content: editor.content, toggleHost, toolsHost, onChange: () => (changes += 1) });
+    ink = mountNotesInk({ scroller: editor.scroller, content: editor.content, toolsHost, onChange: () => (changes += 1) });
     ink.setEditable(true);
     ink.layout();
   });
@@ -71,7 +69,6 @@ describe("notes ink surface", () => {
 
   const svg = () => editor.scroller.querySelector("svg.notes-ink-layer") as SVGSVGElement;
   const paths = () => svg().querySelectorAll("g.drawing-strokes path");
-  const toggle = () => toggleHost.querySelector<HTMLButtonElement>(".notes-ink-toggle")!;
   const scrollTo = (top: number) => {
     svg().getBoundingClientRect = () => ({ left: 10, top: 20 - top, width: 400, height: 600, right: 410, bottom: 620 - top, x: 10, y: 20 - top, toJSON() {} }) as DOMRect;
   };
@@ -97,7 +94,7 @@ describe("notes ink surface", () => {
   });
 
   it("records strokes in document coordinates that include the scroll offset", () => {
-    toggle().click();
+    ink.setDrawing(true);
     expect(ink.isDrawing()).toBe(true);
     expect(toolsHost.querySelector<HTMLElement>(".notes-ink-tools")!.hidden).toBe(false);
     scrollTo(200);
@@ -111,10 +108,10 @@ describe("notes ink surface", () => {
   });
 
   it("keeps ink visible after leaving drawing mode and stops intercepting input", () => {
-    toggle().click();
+    ink.setDrawing(true);
     scrollTo(0);
     draw(60, 60, 160, 60);
-    toggle().click();
+    ink.setDrawing(false);
     expect(ink.isDrawing()).toBe(false);
     expect(svg().classList.contains("notes-ink-layer--drawing")).toBe(false);
     expect(paths()).toHaveLength(1);
@@ -125,7 +122,7 @@ describe("notes ink surface", () => {
   it("reports unchanged, changed and cleared save values against the loaded baseline", () => {
     ink.setDocument(inkDoc());
     expect(ink.saveValue()).toBeUndefined();
-    toggle().click();
+    ink.setDrawing(true);
     scrollTo(0);
     draw(60, 60, 160, 60);
     expect(ink.saveValue()?.strokes).toHaveLength(2);
@@ -140,7 +137,7 @@ describe("notes ink surface", () => {
 
   it("does not commit an erase interrupted by native pointer cancellation", () => {
     ink.setDocument(inkDoc());
-    toggle().click();
+    ink.setDrawing(true);
     toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__tool--eraser")!.click();
     scrollTo(0);
     svg().dispatchEvent(pe("pointerdown", 110, 270, "touch"));
@@ -152,7 +149,7 @@ describe("notes ink surface", () => {
 
   it("erases on a completed gesture with one undo step", () => {
     ink.setDocument(inkDoc());
-    toggle().click();
+    ink.setDrawing(true);
     toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__tool--eraser")!.click();
     scrollTo(0);
     svg().dispatchEvent(pe("pointerdown", 110, 270));
@@ -166,15 +163,15 @@ describe("notes ink surface", () => {
   it("is display-only when read-only or while hydration is locked", () => {
     ink.setDocument(inkDoc());
     ink.setEditable(false);
-    expect(toggle().hidden).toBe(true);
+    expect(document.querySelector(".notes-ink-toggle")).toBeNull();
     ink.setDrawing(true);
     expect(ink.isDrawing()).toBe(false);
     expect(paths()).toHaveLength(1);
     ink.setEditable(true);
     ink.setLocked(true);
-    expect(toggle().disabled).toBe(true);
     ink.setDrawing(true);
     expect(ink.isDrawing()).toBe(false);
+    expect(toolsHost.querySelector<HTMLElement>(".notes-ink-tools")!.hidden).toBe(true);
   });
 
   it("states the reflow limitation when the notes width differs from the drawing width", () => {
@@ -184,6 +181,28 @@ describe("notes ink surface", () => {
     expect(notice.textContent).toContain("original position");
     ink.setDocument(inkDoc(405));
     expect(notice.hidden).toBe(true);
+  });
+
+  it("ignores hidden one-pixel surfaces without changing valid geometry or warning state", () => {
+    ink.setDocument(inkDoc(400));
+    const notice = toolsHost.querySelector<HTMLElement>(".notes-ink-notice")!;
+    expect(svg().getAttribute("width")).toBe("400");
+    expect(notice.hidden).toBe(true);
+    Object.defineProperty(editor.scroller, "clientWidth", { configurable: true, value: 1 });
+    ink.layout();
+    expect(svg().getAttribute("width")).toBe("400");
+    expect(notice.hidden).toBe(true);
+    expect(ink.saveValue()).toBeUndefined();
+  });
+
+  it("uses compact accessible Lucide icons for drawing actions", () => {
+    expect(toolsHost.querySelector(".notes-ink-tools__tool--pen svg.lucide-pencil")).not.toBeNull();
+    expect(toolsHost.querySelector(".notes-ink-tools__tool--highlighter svg.lucide-highlighter")).not.toBeNull();
+    expect(toolsHost.querySelector(".notes-ink-tools__tool--eraser svg.lucide-eraser")).not.toBeNull();
+    expect(toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__undo")?.getAttribute("aria-label")).toBe("Undo");
+    expect(toolsHost.querySelector(".notes-ink-tools__undo svg.lucide-undo-2")).not.toBeNull();
+    expect(toolsHost.querySelector(".notes-ink-tools__redo svg.lucide-redo-2")).not.toBeNull();
+    expect(toolsHost.querySelector(".notes-ink-tools__clear svg.lucide-trash-2")).not.toBeNull();
   });
 
   it("survives a note reload inside the same editor", async () => {
@@ -198,10 +217,10 @@ describe("notes ink surface", () => {
   it("swallows editor pointer handling while drawing so text is not selected", () => {
     const seen = vi.fn();
     editor.scroller.parentElement.addEventListener("mousedown", seen);
-    toggle().click();
+    ink.setDrawing(true);
     svg().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
     expect(seen).not.toHaveBeenCalled();
-    toggle().click();
+    ink.setDrawing(false);
     svg().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
     expect(seen).toHaveBeenCalledTimes(1);
   });

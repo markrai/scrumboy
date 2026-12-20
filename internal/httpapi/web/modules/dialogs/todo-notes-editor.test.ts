@@ -472,6 +472,119 @@ describe("visual notes editor", () => {
     expect(ed.uploadTarget.isReadOnly()).toBe(true);
   });
 
+  describe("Live Markdown modes", () => {
+    const liveBody = [
+      "# Heading",
+      "",
+      "**bold** and _italic_ and ~~strike~~ and `code` and [link](https://example.test)",
+      "",
+      "- item",
+      "- [x] task",
+      "1. ordered",
+      "> quote",
+      "",
+      "```ts",
+      "const answer = 42",
+      "```",
+    ].join("\n");
+
+    it("formats supported syntax from the Lezer tree without changing Markdown", async () => {
+      const ed = await editor(liveBody);
+      ed.setMode("live");
+      await flush();
+      const content = parent.querySelector(".cm-content")!;
+      expect(ed.getValue()).toBe(liveBody);
+      expect(content.querySelector(".cm-live-heading-1")).not.toBeNull();
+      expect(content.querySelector(".cm-live-strong")).not.toBeNull();
+      expect(content.querySelector(".cm-live-emphasis")).not.toBeNull();
+      expect(content.querySelector(".cm-live-strikethrough")).not.toBeNull();
+      expect(content.querySelector(".cm-live-inline-code")).not.toBeNull();
+      expect(content.querySelector(".cm-live-link")).not.toBeNull();
+      expect(content.querySelector(".cm-live-task-marker")?.textContent).toBe("☑");
+      expect(content.querySelectorAll(".cm-live-codeblock-line").length).toBeGreaterThanOrEqual(3);
+      expect(content.textContent).not.toContain("https://example.test");
+    });
+
+    it("reveals syntax for every selected region in Live and hides it again outside", async () => {
+      const body = "**first** and **second** and \\*escaped\\*";
+      const ed = await editor(body);
+      const v = view();
+      const { EditorSelection } = (window as any).ScrumboyCodeMirror;
+      ed.setMode("live");
+      v.dispatch({ selection: EditorSelection.create([
+        EditorSelection.cursor(body.indexOf("first") + 2),
+        EditorSelection.cursor(body.indexOf("second") + 2),
+      ]) });
+      await flush();
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("**first**");
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("**second**");
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("\\*escaped\\*");
+
+      v.dispatch({ selection: EditorSelection.cursor(body.length) });
+      await flush();
+      expect(parent.querySelector(".cm-content")?.textContent).not.toContain("**first**");
+      expect(ed.getValue()).toBe(body);
+    });
+
+    it("keeps one editor and text history across every mode while Draw rejects ordinary input", async () => {
+      const ed = await editor("start");
+      const dom = ed.dom;
+      const v = view();
+      v.dispatch({ changes: { from: 5, insert: " edited" }, userEvent: "input.type" });
+      ed.setMode("live");
+      ed.setMode("draw");
+      expect(ed.dom).toBe(dom);
+      expect(v.state.readOnly).toBe(true);
+      expect(v.contentDOM.getAttribute("contenteditable")).toBe("false");
+      v.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true, cancelable: true }));
+      expect(ed.getValue()).toBe("start edited");
+      ed.setMode("markdown");
+      expect(v.state.readOnly).toBe(false);
+      expect((window as any).ScrumboyCodeMirror.undo(v)).toBe(true);
+      expect(ed.getValue()).toBe("start");
+    });
+
+    it("uses a stable source layout in Draw so version 1 ink remains reopen-compatible", async () => {
+      const body = "**bold**";
+      const ed = await editor(body);
+      const v = view();
+      const { EditorSelection } = (window as any).ScrumboyCodeMirror;
+      v.dispatch({ selection: EditorSelection.cursor(3) });
+      ed.setMode("live");
+      await flush();
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("**bold**");
+      ed.setMode("draw", false);
+      await flush();
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("**bold**");
+      expect(parent.querySelector(".cm-live-strong")).toBeNull();
+      expect(ed.getValue()).toBe(body);
+    });
+
+    it("preserves atomic image behavior without overlapping Live decorations", async () => {
+      const body = `**before** ${img(U1)} _after_`;
+      const ed = await editor(body);
+      ed.setMode("live");
+      await flush();
+      expect(widgets()).toHaveLength(1);
+      expect(parent.querySelector(".cm-live-strong")).not.toBeNull();
+      expect(parent.querySelector(".cm-live-emphasis")).not.toBeNull();
+      widgets()[0].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      key("Delete");
+      expect(ed.getValue()).toBe("**before**  _after_");
+      expect((window as any).ScrumboyCodeMirror.undo(view())).toBe(true);
+      expect(ed.getValue()).toBe(body);
+    });
+
+    it("can keep Draw read-only on the legacy source layout", async () => {
+      const ed = await editor("# Legacy\n\n**ink anchor**");
+      ed.setMode("draw", false);
+      await flush();
+      expect(view().state.readOnly).toBe(true);
+      expect(parent.querySelector(".cm-live-heading")).toBeNull();
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("# Legacy");
+    });
+  });
+
   it("acquires each image once and releases everything on clear", async () => {
     const ed = await editor(`${img(U1)}\n\n${img(U1, "again")}\n\n${img(U2)}`);
     expect(fake.acquired.sort()).toEqual([`/api/assets/${U1}`, `/api/assets/${U2}`]);

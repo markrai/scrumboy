@@ -147,9 +147,13 @@
         <div class="field todo-notes-field">
           <div class="field__label-row">
             <label class="field__label" for="todoBody" id="todoBodyLabel" data-i18n-text="todo.fields.notes">Notes</label>
-            <div class="todo-notes-tabs" id="todoBodyToggle" hidden role="tablist" aria-label="Notes editor mode" data-i18n-aria-label="todo.notes.modeLabel">
-              <button class="todo-notes-tab is-active" type="button" id="todoBodyWriteTab" role="tab" aria-pressed="true" data-i18n-text="todo.notes.markdown">markdown</button>
-              <button class="todo-notes-tab" type="button" id="todoBodyPreviewTab" role="tab" aria-pressed="false" data-i18n-text="todo.notes.preview">preview</button>
+            <div class="todo-notes-controls">
+              <div class="todo-notes-tabs" id="todoBodyToggle" hidden role="group" aria-label="Notes editor mode" data-i18n-aria-label="todo.notes.modeLabel">
+                <button class="todo-notes-tab" type="button" id="todoBodyWriteTab" aria-pressed="false" data-i18n-text="todo.notes.markdown">markdown</button>
+                <button class="todo-notes-tab is-active" type="button" id="todoBodyLiveTab" aria-pressed="true" data-i18n-text="todo.notes.live">live</button>
+                <button class="todo-notes-tab" type="button" id="todoBodyDrawTab" aria-pressed="false" data-i18n-text="todo.notes.draw">draw</button>
+              </div>
+              <button class="todo-notes-preview-button" type="button" id="todoBodyPreviewButton" hidden aria-pressed="false" data-i18n-text="todo.notes.preview">preview</button>
             </div>
           </div>
           <div class="todo-notes-editor">

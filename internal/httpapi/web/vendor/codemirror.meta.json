@@ -1,11 +1,15 @@
 {
   "schemaVersion": 2,
   "artifact": "vendor/codemirror.min.js",
-  "sha256": "c687871f197584ebaba224817dd3cf643da750b64589da9e32b1a7882a1a312f",
+  "sha256": "cbf6dc8389cecbaf1c8201df3488c43a04b18bd6ff059d63aee2a256ff15e52b",
   "dependencies": {
     "@codemirror/commands": {
       "version": "6.11.1",
       "entry": "node_modules/@codemirror/commands/dist/index.js"
+    },
+    "@codemirror/language": {
+      "version": "6.13.1",
+      "entry": "node_modules/@codemirror/language/dist/index.js"
     },
     "@codemirror/state": {
       "version": "6.7.6",
@@ -14,6 +18,10 @@
     "@codemirror/view": {
       "version": "6.43.14",
       "entry": "node_modules/@codemirror/view/dist/index.js"
+    },
+    "@lezer/markdown": {
+      "version": "1.8.3",
+      "entry": "node_modules/@lezer/markdown/dist/index.js"
     }
   },
   "builder": {
@@ -83,6 +91,15 @@
         "LICENSE"
       ],
       "textSha256": "9d429661e9d9873ca971cb1e890feb4f1cae6aea785fcab58c61f02fb320c12e"
+    },
+    {
+      "name": "@lezer/markdown",
+      "version": "1.8.3",
+      "license": "MIT",
+      "files": [
+        "LICENSE"
+      ],
+      "textSha256": "52279aa58466bc93c51354e76e6be2246e7f1f3b124cbc0eed60d247bfb5520e"
     },
     {
       "name": "@marijn/find-cluster-break",
