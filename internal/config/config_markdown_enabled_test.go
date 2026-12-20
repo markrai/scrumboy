@@ -129,3 +129,18 @@ func TestEnvExampleLeavesNoteFeaturesAtDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestDrawingCapabilityIndependentOfMarkdownAndImages(t *testing.T) {
+	for _, mode := range []string{"full", "anonymous"} {
+		for _, markdown := range []bool{false, true} {
+			for _, images := range []bool{false, true} {
+				for _, drawing := range []bool{false, true} {
+					cfg := Config{ScrumboyMode: mode, MarkdownNotesEnabled: markdown, InlineImagesEnabled: images, DrawingEnabled: drawing}
+					if got, want := cfg.DrawingActive(), mode == "full" && drawing; got != want {
+						t.Fatalf("mode=%s markdown=%v images=%v drawing=%v: got %v, want %v", mode, markdown, images, drawing, got, want)
+					}
+				}
+			}
+		}
+	}
+}

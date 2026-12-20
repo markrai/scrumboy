@@ -363,7 +363,7 @@ func (c Config) InlineImagesActive() bool {
 }
 
 func (c Config) DrawingActive() bool {
-	return c.DrawingEnabled && c.InlineImagesActive()
+	return c.DrawingEnabled && c.ScrumboyMode == "full"
 }
 
 func (c Config) WallDrawingActive() bool {

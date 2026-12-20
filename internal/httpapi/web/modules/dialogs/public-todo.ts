@@ -147,7 +147,7 @@ function chip(text: string, colorValue: string | null, className: string, accent
 const publicNotesSurfaces = new WeakMap<HTMLElement, { editor: NotesEditor; ink: NotesInkController }>();
 
 function publicDrawingsEnabled(ctx: PublicTodoDialogContext): boolean {
-  return !!ctx.drawingEnabled && !!ctx.inlineImagesEnabled;
+  return !!ctx.drawingEnabled;
 }
 
 function sanitizedDrawings(payload: PublicTodoDrawingPayload | null): Map<string, DrawingDocument> {
@@ -159,10 +159,10 @@ function sanitizedDrawings(payload: PublicTodoDrawingPayload | null): Map<string
   return out;
 }
 
-function renderPublicNotesSurface(container: HTMLElement, body: string, ink: DrawingDocument, drawings: Map<string, DrawingDocument>): void {
+function renderPublicNotesSurface(container: HTMLElement, body: string, ink: DrawingDocument, drawings: Map<string, DrawingDocument>, inlineImagesEnabled: boolean): void {
   container.className = 'public-todo__notes public-todo__notes--surface';
   container.replaceChildren();
-  const editor = createNotesEditor({ parent: container, maxLength: Math.max(20000, body.length) });
+  const editor = createNotesEditor({ parent: container, maxLength: Math.max(20000, body.length), inlineImagesEnabled });
   editor.setDrawingHost({
     canEdit: () => false,
     slug: () => null,
@@ -189,9 +189,9 @@ async function renderBody(container: HTMLElement, body: string, ctx: PublicTodoD
   const payload = publicDrawingsEnabled(ctx) ? await fetchPublicTodoDrawings(ctx.slug, localId).catch(() => null) : null;
   const drawings = sanitizedDrawings(payload);
   const ink = sanitizeNotesInk(payload?.notesInk ?? null);
-  if (ink && ink.strokes.length > 0 && ctx.markdownEnabled && notesEditorAvailable()) {
+  if (ink && ink.strokes.length > 0 && notesEditorAvailable()) {
     try {
-      renderPublicNotesSurface(container, body, ink, drawings);
+      renderPublicNotesSurface(container, body, ink, drawings, !!ctx.inlineImagesEnabled);
       return;
     } catch {
       container.className = 'todo-markdown-preview public-todo__notes';

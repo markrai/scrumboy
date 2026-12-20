@@ -81,6 +81,27 @@ describe("visual notes editor", () => {
     content.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
   };
 
+  it("retains source editing with an older CodeMirror vendor lacking Live support", async () => {
+    const original = (window as any).ScrumboyCodeMirror;
+    const { notesMarkdownLanguage, syntaxTree, ...older } = original;
+    (window as any).ScrumboyCodeMirror = older;
+    try {
+      const { notesLiveMarkdownAvailable } = await import("./todo-notes-editor.js");
+      expect(notesLiveMarkdownAvailable()).toBe(false);
+      const ed = await editor("**source**");
+      ed.setMode("live");
+      expect(ed.getValue()).toBe("**source**");
+      expect(ed.dom.dataset.notesMode).toBe("markdown");
+      ed.setMode("draw");
+      expect(view().state.readOnly).toBe(true);
+      ed.setMode("markdown");
+      expect(view().state.readOnly).toBe(false);
+      ed.destroy();
+    } finally {
+      (window as any).ScrumboyCodeMirror = original;
+    }
+  });
+
   it("shows image references as images and leaves code as text", async () => {
     await editor(`Intro\n\n${img(U1)}\n\n\`${img(U2)}\`\n\n\`\`\`\n${img(U2)}\n\`\`\``);
     expect(widgets().map((w) => w.dataset.path)).toEqual([`/api/assets/${U1}`]);

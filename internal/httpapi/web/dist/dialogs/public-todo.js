@@ -108,7 +108,7 @@ function chip(text, colorValue, className, accentText = true) {
 }
 const publicNotesSurfaces = new WeakMap();
 function publicDrawingsEnabled(ctx) {
-    return !!ctx.drawingEnabled && !!ctx.inlineImagesEnabled;
+    return !!ctx.drawingEnabled;
 }
 function sanitizedDrawings(payload) {
     const out = new Map();
@@ -119,10 +119,10 @@ function sanitizedDrawings(payload) {
     }
     return out;
 }
-function renderPublicNotesSurface(container, body, ink, drawings) {
+function renderPublicNotesSurface(container, body, ink, drawings, inlineImagesEnabled) {
     container.className = 'public-todo__notes public-todo__notes--surface';
     container.replaceChildren();
-    const editor = createNotesEditor({ parent: container, maxLength: Math.max(20000, body.length) });
+    const editor = createNotesEditor({ parent: container, maxLength: Math.max(20000, body.length), inlineImagesEnabled });
     editor.setDrawingHost({
         canEdit: () => false,
         slug: () => null,
@@ -148,9 +148,9 @@ async function renderBody(container, body, ctx, localId) {
     const payload = publicDrawingsEnabled(ctx) ? await fetchPublicTodoDrawings(ctx.slug, localId).catch(() => null) : null;
     const drawings = sanitizedDrawings(payload);
     const ink = sanitizeNotesInk(payload?.notesInk ?? null);
-    if (ink && ink.strokes.length > 0 && ctx.markdownEnabled && notesEditorAvailable()) {
+    if (ink && ink.strokes.length > 0 && notesEditorAvailable()) {
         try {
-            renderPublicNotesSurface(container, body, ink, drawings);
+            renderPublicNotesSurface(container, body, ink, drawings, !!ctx.inlineImagesEnabled);
             return;
         }
         catch {

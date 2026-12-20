@@ -5,7 +5,7 @@ import { isoToLocalInputValue, resolveDueAtForOverdueCheck, setTodoOverdueIndica
 import { DIALOG_CLOSE_REQUEST_EVENT } from '../core/modal-outside-click.js';
 import { releaseMarkdownPreviewResources, renderMarkdownPreviewInto } from '../markdown-preview.js';
 import { createTodoImageUploader } from './todo-image-upload.js';
-import { createNotesEditor, notesEditorAvailable } from './todo-notes-editor.js';
+import { createNotesEditor, notesEditorAvailable, notesLiveMarkdownAvailable } from './todo-notes-editor.js';
 import { DrawingSession, clipboardDrawing, rememberClipboardDrawing } from '../drawing/drawing-session.js';
 import { isStoryDrawingEnabled as getDrawingEnabled } from '../drawing/drawing-flags.js';
 import { mountNotesInk } from '../drawing/notes-ink.js';
@@ -273,7 +273,7 @@ function todoNotesEditorHost() {
     return document.getElementById("todoBodyEditor");
 }
 function useVisualNotesEditor() {
-    return !!todoNotesEditorHost() && getMarkdownNotesEnabled() && notesEditorAvailable();
+    return !!todoNotesEditorHost() && (getMarkdownNotesEnabled() || getDrawingEnabled()) && notesEditorAvailable();
 }
 function ensureTodoNotesEditor() {
     const host = todoNotesEditorHost();
@@ -382,11 +382,13 @@ async function renderTodoNotesPreview() {
 }
 function syncTodoNotesModeUI() {
     const previewEnabled = markdownNotesPreviewEnabled();
-    const editorModesEnabled = getMarkdownNotesEnabled() && todoNotesVisual && !!todoNotesEditor;
-    const liveAvailable = editorModesEnabled && !todoLegacyInkLayout;
-    const drawAvailable = editorModesEnabled && todoDrawModeAvailable;
+    const editorModesEnabled = todoNotesVisual && !!todoNotesEditor;
+    const markdownEnabled = getMarkdownNotesEnabled();
+    const liveSupported = markdownEnabled && notesLiveMarkdownAvailable();
+    const liveAvailable = editorModesEnabled && liveSupported && !todoLegacyInkLayout;
+    const drawAvailable = editorModesEnabled && todoDrawModeAvailable && !isTodoImageUploadPending();
     if (todoBodyToggle) {
-        todoBodyToggle.hidden = !editorModesEnabled;
+        todoBodyToggle.hidden = !editorModesEnabled || (!markdownEnabled && !todoDrawModeAvailable);
     }
     if (todoBodyPreviewButton) {
         todoBodyPreviewButton.hidden = !previewEnabled;
@@ -402,7 +404,8 @@ function syncTodoNotesModeUI() {
     }
     const isPreview = previewEnabled && todoNotesMode === "preview";
     const editorMode = todoNotesMode === "preview" ? null : todoNotesMode;
-    todoNotesInk?.setDrawing(editorMode === "draw" && drawAvailable);
+    if (editorMode !== "draw" || !drawAvailable)
+        todoNotesInk?.setDrawing(false);
     if (todoBody) {
         todoBody.hidden = isPreview || todoNotesVisual;
     }
@@ -416,7 +419,11 @@ function syncTodoNotesModeUI() {
     if (editorMode && todoNotesEditor) {
         // Draw must remain byte/layout compatible with persisted v1 coordinates. A future ink
         // document version can distinguish Live-layout anchors and remove this conservative seam.
-        todoNotesEditor.setMode(editorMode, editorMode === "live" && !todoLegacyInkLayout);
+        todoNotesEditor.setMode(editorMode, editorMode === "live" && liveAvailable);
+    }
+    if (editorMode === "draw" && drawAvailable) {
+        todoNotesInk?.layout();
+        todoNotesInk?.setDrawing(true);
     }
     for (const [mode, element, available] of [
         ["markdown", todoBodyWriteTab, editorModesEnabled],
@@ -430,6 +437,7 @@ function syncTodoNotesModeUI() {
         button.classList.toggle("is-active", selected);
         button.setAttribute("aria-pressed", selected.toString());
         button.disabled = !available;
+        button.hidden = mode === "markdown" ? !markdownEnabled : mode === "live" ? !liveSupported : !getDrawingEnabled();
         if (mode === "live") {
             const legacyMessage = drawingText("drawing.legacySourceLayout", "Live formatting is unavailable for this story because its existing handwriting uses the original Markdown source layout.");
             button.title = todoLegacyInkLayout ? legacyMessage : "";
@@ -460,6 +468,7 @@ export function isTodoImageUploadPending() {
     return (todoImageUploader?.pending() ?? 0) + (todoEditorImageUploader?.pending() ?? 0) > 0;
 }
 function updateTodoSaveLock(pending, total) {
+    syncTodoNotesModeUI();
     const saveTodoBtn = document.getElementById("saveTodoBtn");
     if (!saveTodoBtn) {
         return;
@@ -526,16 +535,16 @@ function bindTodoNotesPreviewControls() {
     }
     if (todoBodyLiveTab) {
         todoBodyLiveTab.addEventListener("click", () => {
-            if (!todoNotesVisual || todoLegacyInkLayout)
+            if (!todoNotesVisual || !getMarkdownNotesEnabled() || !notesLiveMarkdownAvailable() || todoLegacyInkLayout)
                 return;
             setTodoNotesMode("live");
         });
     }
     if (todoBodyDrawTab) {
         todoBodyDrawTab.addEventListener("click", () => {
-            if (!todoDrawModeAvailable)
+            if (!todoDrawModeAvailable || isTodoImageUploadPending())
                 return;
-            setTodoNotesMode("draw");
+            setTodoNotesMode(todoNotesMode === "draw" && !getMarkdownNotesEnabled() ? "markdown" : "draw");
         });
     }
     if (todoBodyPreviewButton) {
@@ -1112,7 +1121,7 @@ export async function openTodoDialog(opts) {
     todoDueAt?.addEventListener("input", syncOverdueIndicator, { signal: todoOverdueStateAbort.signal });
     todoStatus?.addEventListener("change", syncOverdueIndicator, { signal: todoOverdueStateAbort.signal });
     syncOverdueIndicator();
-    setTodoNotesMode(todoNotesVisual ? "live" : "markdown");
+    setTodoNotesMode(todoNotesVisual && getMarkdownNotesEnabled() && notesLiveMarkdownAvailable() ? "live" : "markdown");
     const tagInputEl = document.getElementById("todoTags");
     if (tagInputEl) {
         tagInputEl.replaceWith(tagInputEl.cloneNode(true));

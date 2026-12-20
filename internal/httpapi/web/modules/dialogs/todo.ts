@@ -28,7 +28,7 @@ import { isoToLocalInputValue, resolveDueAtForOverdueCheck, setTodoOverdueIndica
 import { DIALOG_CLOSE_REQUEST_EVENT, type DialogCloseRequestDetail } from '../core/modal-outside-click.js';
 import { releaseMarkdownPreviewResources, renderMarkdownPreviewInto } from '../markdown-preview.js';
 import { createTodoImageUploader, type ImageUploadContext, type TodoImageUploader } from './todo-image-upload.js';
-import { createNotesEditor, notesEditorAvailable, type NotesDrawingHost, type NotesEditor } from './todo-notes-editor.js';
+import { createNotesEditor, notesEditorAvailable, notesLiveMarkdownAvailable, type NotesDrawingHost, type NotesEditor } from './todo-notes-editor.js';
 import { DrawingSession, clipboardDrawing, rememberClipboardDrawing } from '../drawing/drawing-session.js';
 import { isStoryDrawingEnabled as getDrawingEnabled } from '../drawing/drawing-flags.js';
 import { mountNotesInk, type NotesInkController } from '../drawing/notes-ink.js';
@@ -360,7 +360,7 @@ function todoNotesEditorHost(): HTMLElement | null {
 }
 
 function useVisualNotesEditor(): boolean {
-  return !!todoNotesEditorHost() && getMarkdownNotesEnabled() && notesEditorAvailable();
+  return !!todoNotesEditorHost() && (getMarkdownNotesEnabled() || getDrawingEnabled()) && notesEditorAvailable();
 }
 
 function ensureTodoNotesEditor(): NotesEditor | null {
@@ -473,11 +473,13 @@ async function renderTodoNotesPreview(): Promise<void> {
 
 function syncTodoNotesModeUI(): void {
   const previewEnabled = markdownNotesPreviewEnabled();
-  const editorModesEnabled = getMarkdownNotesEnabled() && todoNotesVisual && !!todoNotesEditor;
-  const liveAvailable = editorModesEnabled && !todoLegacyInkLayout;
-  const drawAvailable = editorModesEnabled && todoDrawModeAvailable;
+  const editorModesEnabled = todoNotesVisual && !!todoNotesEditor;
+  const markdownEnabled = getMarkdownNotesEnabled();
+  const liveSupported = markdownEnabled && notesLiveMarkdownAvailable();
+  const liveAvailable = editorModesEnabled && liveSupported && !todoLegacyInkLayout;
+  const drawAvailable = editorModesEnabled && todoDrawModeAvailable && !isTodoImageUploadPending();
   if (todoBodyToggle) {
-    (todoBodyToggle as HTMLElement).hidden = !editorModesEnabled;
+    (todoBodyToggle as HTMLElement).hidden = !editorModesEnabled || (!markdownEnabled && !todoDrawModeAvailable);
   }
   if (todoBodyPreviewButton) {
     (todoBodyPreviewButton as HTMLElement).hidden = !previewEnabled;
@@ -492,7 +494,7 @@ function syncTodoNotesModeUI(): void {
 
   const isPreview = previewEnabled && todoNotesMode === "preview";
   const editorMode = todoNotesMode === "preview" ? null : todoNotesMode;
-  todoNotesInk?.setDrawing(editorMode === "draw" && drawAvailable);
+  if (editorMode !== "draw" || !drawAvailable) todoNotesInk?.setDrawing(false);
   if (todoBody) {
     (todoBody as HTMLTextAreaElement).hidden = isPreview || todoNotesVisual;
   }
@@ -506,7 +508,11 @@ function syncTodoNotesModeUI(): void {
   if (editorMode && todoNotesEditor) {
     // Draw must remain byte/layout compatible with persisted v1 coordinates. A future ink
     // document version can distinguish Live-layout anchors and remove this conservative seam.
-    todoNotesEditor.setMode(editorMode, editorMode === "live" && !todoLegacyInkLayout);
+    todoNotesEditor.setMode(editorMode, editorMode === "live" && liveAvailable);
+  }
+  if (editorMode === "draw" && drawAvailable) {
+    todoNotesInk?.layout();
+    todoNotesInk?.setDrawing(true);
   }
   for (const [mode, element, available] of [
     ["markdown", todoBodyWriteTab, editorModesEnabled],
@@ -519,6 +525,7 @@ function syncTodoNotesModeUI(): void {
     button.classList.toggle("is-active", selected);
     button.setAttribute("aria-pressed", selected.toString());
     button.disabled = !available;
+    button.hidden = mode === "markdown" ? !markdownEnabled : mode === "live" ? !liveSupported : !getDrawingEnabled();
     if (mode === "live") {
       const legacyMessage = drawingText(
         "drawing.legacySourceLayout",
@@ -552,6 +559,7 @@ export function isTodoImageUploadPending(): boolean {
 }
 
 function updateTodoSaveLock(pending: number, total: number): void {
+  syncTodoNotesModeUI();
   const saveTodoBtn = document.getElementById("saveTodoBtn") as HTMLButtonElement | null;
   if (!saveTodoBtn) {
     return;
@@ -624,14 +632,14 @@ function bindTodoNotesPreviewControls(): void {
   }
   if (todoBodyLiveTab) {
     (todoBodyLiveTab as HTMLButtonElement).addEventListener("click", () => {
-      if (!todoNotesVisual || todoLegacyInkLayout) return;
+      if (!todoNotesVisual || !getMarkdownNotesEnabled() || !notesLiveMarkdownAvailable() || todoLegacyInkLayout) return;
       setTodoNotesMode("live");
     });
   }
   if (todoBodyDrawTab) {
     (todoBodyDrawTab as HTMLButtonElement).addEventListener("click", () => {
-      if (!todoDrawModeAvailable) return;
-      setTodoNotesMode("draw");
+      if (!todoDrawModeAvailable || isTodoImageUploadPending()) return;
+      setTodoNotesMode(todoNotesMode === "draw" && !getMarkdownNotesEnabled() ? "markdown" : "draw");
     });
   }
   if (todoBodyPreviewButton) {
@@ -1228,7 +1236,7 @@ export async function openTodoDialog(opts: {
   todoDueAt?.addEventListener("input", syncOverdueIndicator, { signal: todoOverdueStateAbort.signal });
   todoStatus?.addEventListener("change", syncOverdueIndicator, { signal: todoOverdueStateAbort.signal });
   syncOverdueIndicator();
-  setTodoNotesMode(todoNotesVisual ? "live" : "markdown");
+  setTodoNotesMode(todoNotesVisual && getMarkdownNotesEnabled() && notesLiveMarkdownAvailable() ? "live" : "markdown");
 
   const tagInputEl = document.getElementById("todoTags") as HTMLInputElement | null;
   if (tagInputEl) {

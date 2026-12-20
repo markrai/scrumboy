@@ -76,6 +76,10 @@ export function applyEditsPreservingLineBreaks(original, changes) {
 export function notesEditorAvailable() {
     return getCodeMirror() !== null;
 }
+export function notesLiveMarkdownAvailable() {
+    const api = getCodeMirror();
+    return !!api?.notesMarkdownLanguage?.extension && typeof api.syntaxTree === "function";
+}
 function text(key, fallback, values = {}) {
     return hasI18nKey(key) ? t(key, values) : fallback.replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ""));
 }
@@ -350,7 +354,7 @@ export function createNotesEditor(opts) {
             EditorView.atomicRanges.of((view) => view.state.field(field).deco),
         ],
     });
-    const liveMarkdown = createLiveMarkdownController(CM, (state) => state.field(imageField).refs.map(({ from, to }) => ({ from, to })));
+    const liveMarkdown = notesLiveMarkdownAvailable() ? createLiveMarkdownController(CM, (state) => state.field(imageField).refs.map(({ from, to }) => ({ from, to }))) : null;
     // ---- uploads in progress: shown at their insertion point, never written into the text ----
     const addPending = StateEffect.define();
     const removePending = StateEffect.define();
@@ -717,7 +721,7 @@ export function createNotesEditor(opts) {
         EditorView.contentAttributes.of(contentAttributes),
         readOnlyCompartment.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
         imageField,
-        liveMarkdown.extension,
+        ...(liveMarkdown ? [liveMarkdown.extension] : []),
         uploadField,
         pasteDrawingFilter,
         maxLengthFilter,
@@ -867,13 +871,18 @@ export function createNotesEditor(opts) {
             load(value);
         },
         setMode(next, liveFormatting = next !== "markdown") {
+            if (!liveMarkdown) {
+                if (next === "live")
+                    next = "markdown";
+                liveFormatting = false;
+            }
             if (next === mode && (next === "markdown" || liveFormatting === !view.dom.classList.contains("todo-notes-visual__editor--source-layout")))
                 return;
             const top = view.scrollDOM.scrollTop;
             const left = view.scrollDOM.scrollLeft;
             mode = next;
             view.dispatch({
-                effects: [editorAccessEffect(), liveMarkdown.setMode(view, next, liveFormatting)],
+                effects: [editorAccessEffect(), ...(liveMarkdown ? [liveMarkdown.setMode(view, next, liveFormatting)] : [])],
             });
             view.dom.dataset.notesMode = next;
             view.dom.classList.toggle("is-readonly", effectiveReadOnly());

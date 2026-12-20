@@ -290,7 +290,10 @@ test("0. Markdown, Live, and Draw share one persistent editor and preserve text 
   await expect(editor.locator(".cm-live-heading")).toHaveCount(0);
   await expect(editor.locator(".cm-content")).toContainText("# Heading");
   await page.locator("#todoBodyLiveTab").click();
+  await page.locator("#todoBodyPreviewButton").click();
+  await expect(page.locator("#todoBodyPreview")).toBeVisible();
   await page.locator("#todoBodyDrawTab").click();
+  await expect(page.locator(NOTES_INK)).toHaveClass(/notes-ink-layer--drawing/);
   await expect(page.locator("#todoBodyDrawTab")).toHaveAttribute("aria-pressed", "true");
   await expect(editor.locator(".cm-live-heading")).toHaveCount(0);
   await expect(editor.locator(".cm-content")).toContainText("# Heading");
@@ -877,6 +880,32 @@ test("15. disabling drawing hides the UI but preserves every stored drawing and 
     body: JSON.stringify({ baseVersion: 0, erase: ["x"] }),
   });
   expect(wallPost.status).toBe(404);
+});
+
+test("16. drawing remains available with Markdown and inline images disabled", async ({ page }) => {
+  const dataDir = main.dataDir;
+  await stopInstance(main);
+  instances.splice(instances.indexOf(main), 1);
+  main = await startInstance({ SCRUMBOY_MARKDOWN_NOTES_ENABLED: "0", SCRUMBOY_INLINE_IMAGES_ENABLED: "0", SCRUMBOY_DRAWING_ENABLED: "1" }, dataDir);
+  owner = apiClient(main.url);
+  await owner.json("POST", "/api/auth/login", { email: OWNER.email, password: OWNER.password });
+  await owner.json("POST", `/api/board/${slug}/todos`, { title: "Plain text and ink", body: "**literal**" });
+  await signIn(page);
+  await openStory(page, main, "Plain text and ink");
+  await expect(page.locator("#todoBodyLiveTab")).toBeHidden();
+  await expect(page.locator("#todoBodyWriteTab")).toBeHidden();
+  await expect(page.locator("#todoBodyPreviewButton")).toBeHidden();
+  await expect(page.locator("#todoBodyEditor .cm-content")).toContainText("**literal**");
+  await enableNotesInk(page);
+  await drawStroke(page, NOTES_SCROLLER, [0.2, 0.3], [0.7, 0.7]);
+  await expect(inkPaths(page)).toHaveCount(1);
+  await page.locator("#todoBodyDrawTab").click();
+  await expect(page.locator(NOTES_INK)).not.toHaveClass(/notes-ink-layer--drawing/);
+  await expect(page.locator("#todoBodyEditor .cm-content")).toHaveAttribute("contenteditable", "true");
+  await saveStory(page);
+  await openStory(page, main, "Plain text and ink");
+  await expect(inkPaths(page)).toHaveCount(1);
+  expect(await editorText(page)).toBe("**literal**");
 });
 
 function toBrowserCookies(cookies: Cookie[]) {
