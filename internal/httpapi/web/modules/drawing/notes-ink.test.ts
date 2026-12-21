@@ -4,8 +4,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { installAppRuntime, resetAppRuntimeForTests, type AppRuntime } from "../platform/runtime.js";
 import type { AcquiredServerResource, ServerTransport } from "../platform/server-transport.js";
 import { mountNotesInk, type NotesInkController } from "./notes-ink.js";
-import type { DrawingDocument } from "./drawing-types.js";
-import type { NotesInkDocument, NotesInkDocumentV2, NotesInkSaveValue } from "./notes-ink-document.js";
+import { MAX_NOTES_INK_BYTES, type DrawingDocument } from "./drawing-types.js";
+import { notesInkContentFingerprint, type NotesInkDocument, type NotesInkDocumentV2, type NotesInkSaveValue } from "./notes-ink-document.js";
 
 const flush = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
@@ -43,6 +43,36 @@ beforeAll(async () => {
   });
   (window as any).markdownit = (preset?: string, options?: Record<string, unknown>) => new MarkdownIt(preset, options);
   await import("../../scripts/codemirror-vendor-entry.mjs");
+});
+
+describe("notes ink content fingerprint", () => {
+  const reference = (text: string) => {
+    let hash = 0xcbf29ce484222325n;
+    for (const byte of new TextEncoder().encode(text.replace(/\r\n?/g, "\n"))) {
+      hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+    }
+    return `fnv1a64:${hash.toString(16).padStart(16, "0")}`;
+  };
+
+  it("matches published FNV-1a vectors", () => {
+    expect(notesInkContentFingerprint("")).toBe("fnv1a64:cbf29ce484222325");
+    expect(notesInkContentFingerprint("a")).toBe("fnv1a64:af63dc4c8601ec8c");
+    expect(notesInkContentFingerprint("foobar")).toBe("fnv1a64:85944171f73967e8");
+  });
+
+  it("matches 64-bit arithmetic for every carry pattern, Unicode, and line ending", () => {
+    let seed = 1;
+    const next = () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0);
+    for (let sample = 0; sample < 400; sample += 1) {
+      const text = String.fromCodePoint(...Array.from({ length: next() % 90 }, () => {
+        const point = next() % 0x10ffff;
+        return point >= 0xd800 && point <= 0xdfff ? 0x0a : point;
+      }));
+      expect(notesInkContentFingerprint(text)).toBe(reference(text));
+    }
+    const mixed = "one\r\ntwo\rthree\n".repeat(400);
+    expect(notesInkContentFingerprint(mixed)).toBe(reference(mixed));
+  });
 });
 
 describe("notes ink surface", () => {
@@ -456,6 +486,112 @@ describe("notes ink surface", () => {
     draw(60, 60, 160, 60);
     const fresh = ink.saveValue();
     expect(fresh && "version" in fresh).toBe(true);
+  });
+
+  it("keeps every stroke element and coordinate through drawing, undo, redo, and erasing", () => {
+    ink.setDocument({ ...inkDoc(), strokes: [...inkDoc().strokes, { ...inkDoc().strokes[0], id: "b", points: [[50, 20, 0.5], [150, 20, 0.5]] }] });
+    ink.setDrawing(true);
+    scrollTo(0);
+    const loaded = Array.from(paths());
+    const before = ink.getDocument()!.strokes;
+    draw(60, 120, 160, 120);
+    expect(Array.from(paths()).slice(0, 2)).toEqual(loaded);
+    expect(paths()[0]).toBe(loaded[0]);
+    expect(ink.getDocument()!.strokes.slice(0, 2)).toEqual(before);
+    const drawn = ink.getDocument()!.strokes;
+    const button = (name: string) => toolsHost.querySelector<HTMLButtonElement>(`.notes-ink-tools__${name}`)!;
+
+    button("undo").click();
+    expect(ink.getDocument()!.strokes).toEqual(before);
+    expect(ink.isDirty()).toBe(false);
+    expect(Array.from(paths()).every((path, index) => path === loaded[index])).toBe(true);
+    button("redo").click();
+    expect(ink.getDocument()!.strokes).toEqual(drawn);
+
+    button("tool--eraser").click();
+    draw(110, 270, 112, 270);
+    expect(Array.from(paths(), (path) => path.getAttribute("data-stroke-id"))).toEqual(["b", drawn[2].id]);
+    button("undo").click();
+    expect(ink.getDocument()!.strokes).toEqual(drawn);
+    expect(Array.from(paths(), (path) => path.getAttribute("data-stroke-id"))).toEqual(drawn.map((stroke) => stroke.id));
+    ink.getDocument()!.strokes[0].points[0][0] = 999;
+    expect(ink.getDocument()!.strokes).toEqual(drawn);
+  });
+
+  it("enforces the stored byte limit exactly", () => {
+    const bytes = () => new TextEncoder().encode(JSON.stringify(ink.getDocument())).length;
+    const load = (padding: number) => {
+      ink.setDocument({ ...inkDoc(), strokes: [{ ...inkDoc().strokes[0], id: "a".repeat(padding + 1) }] });
+      ink.setDrawing(true);
+      scrollTo(0);
+      draw(60, 60, 160, 60);
+    };
+    load(0);
+    expect(paths()).toHaveLength(2);
+    const room = MAX_NOTES_INK_BYTES - bytes();
+    load(room);
+    expect(paths()).toHaveLength(2);
+    expect(bytes()).toBe(MAX_NOTES_INK_BYTES);
+    load(room + 1);
+    expect(paths()).toHaveLength(1);
+    expect(toolsHost.querySelector<HTMLElement>(".notes-ink-notice")!.hidden).toBe(false);
+  });
+
+  it("leaves the toolbar, notice, and ink layer untouched when a layout changes nothing", async () => {
+    ink.setDocument(inkDoc());
+    ink.setDrawing(true);
+    ink.layout();
+    const observer = new MutationObserver(() => undefined);
+    observer.observe(toolsHost, { subtree: true, childList: true, attributes: true, characterData: true });
+    observer.observe(svg(), { subtree: true, childList: true, attributes: true });
+    ink.layout();
+    ink.layout();
+    expect(observer.takeRecords()).toEqual([]);
+    observer.disconnect();
+  });
+
+  it("evaluates one layout context per layout and reads line geometry only for layout-bound ink", () => {
+    const original = editor.layoutContext.bind(editor);
+    let contexts = 0;
+    let fingerprints = 0;
+    vi.spyOn(editor, "layoutContext").mockImplementation((kind: any) => {
+      const context = original(kind);
+      contexts += 1;
+      return Object.create(context, {
+        stable: { get: () => context.stable },
+        geometryFingerprint: {
+          get: () => {
+            fingerprints += 1;
+            return context.geometryFingerprint;
+          },
+        },
+      });
+    });
+    ink.setDocument(inkDoc());
+    contexts = 0;
+    fingerprints = 0;
+    ink.layout();
+    expect(ink.layoutState()).toBe("legacy");
+    expect(contexts).toBe(1);
+    expect(fingerprints).toBe(0);
+
+    ink.setDocument(null);
+    contexts = 0;
+    ink.layout();
+    expect(ink.layoutState()).toBe("empty");
+    expect(contexts).toBe(1);
+    expect(fingerprints).toBe(0);
+
+    ink.setDrawing(true);
+    scrollTo(0);
+    draw(60, 60, 160, 60);
+    expect(ink.documentVersion()).toBe(2);
+    contexts = 0;
+    fingerprints = 0;
+    ink.layout();
+    expect(ink.layoutState()).toBe("compatible");
+    expect(contexts).toBe(1);
+    expect(fingerprints).toBe(1);
   });
 
   it("swallows editor pointer handling while drawing so text is not selected", () => {

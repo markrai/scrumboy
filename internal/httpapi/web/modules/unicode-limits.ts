@@ -16,7 +16,14 @@ type BoundElement = (HTMLInputElement | HTMLTextAreaElement) & {
 };
 
 export function codePointLength(value: string): number {
-  return [...String(value ?? "")].length;
+  const text = String(value ?? "");
+  let count = text.length;
+  for (let index = 1; index < text.length; index += 1) {
+    if ((text.charCodeAt(index) & 0xfc00) !== 0xdc00 || (text.charCodeAt(index - 1) & 0xfc00) !== 0xd800) continue;
+    count -= 1;
+    index += 1;
+  }
+  return count;
 }
 
 export function exceedsCodePointLimit(value: string, max: number): boolean {

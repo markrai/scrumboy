@@ -31,11 +31,39 @@ export type LiveMarkdownController = {
   configure(view: CMView.EditorView, configuration: NotesEditorConfiguration): CMState.StateEffect<unknown>;
 };
 
+type SyntaxTree = ReturnType<typeof CMLanguage.syntaxTree>;
+
+type LiveBlock = { from: number; to: number; tree: object | null };
+
 type LiveFieldValue = {
   configuration: NotesEditorConfiguration;
-  revealKey: string;
+  revealKey: string | null;
+  selection: CMState.EditorSelection;
+  tree: SyntaxTree | null;
+  blocks: readonly LiveBlock[];
   decorations: CMView.DecorationSet;
 };
+
+function topLevelBlocks(tree: SyntaxTree): LiveBlock[] {
+  const blocks: LiveBlock[] = [];
+  const cursor = tree.cursor();
+  if (!cursor.firstChild()) return blocks;
+  do blocks.push({ from: cursor.from, to: cursor.to, tree: cursor.tree }); while (cursor.nextSibling());
+  return blocks;
+}
+
+function markTouchedBlocks(blocks: readonly LiveBlock[], ranges: readonly { from: number; to: number }[], marked: Set<number>): void {
+  for (const range of ranges) {
+    let low = 0;
+    let high = blocks.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (blocks[middle].to < range.from) low = middle + 1;
+      else high = middle;
+    }
+    for (let index = low; index < blocks.length && blocks[index].from <= range.to; index += 1) marked.add(index);
+  }
+}
 
 const headingLevel = (name: string): number => {
   const match = /^ATXHeading([1-6])$/.exec(name);
@@ -118,10 +146,14 @@ export function createLiveMarkdownController(
     ranges.push(Decoration.line({ class: className }).range(state.doc.lineAt(pos).from));
   };
 
-  const build = (state: CMState.EditorState, configuration: NotesEditorConfiguration): CMView.DecorationSet => {
-    if (configuration.presentation === "source") return Decoration.none;
+  const collect = (
+    state: CMState.EditorState,
+    configuration: NotesEditorConfiguration,
+    excluded: readonly ExcludedRange[],
+    from: number,
+    to: number,
+  ): CMState.Range<CMView.Decoration>[] => {
     const ranges: CMState.Range<CMView.Decoration>[] = [];
-    const excluded = excludedRanges(state);
     const decoratedLines = new Set<string>();
 
     const addLine = (pos: number, className: string) => {
@@ -133,6 +165,8 @@ export function createLiveMarkdownController(
     };
 
     CM.syntaxTree(state).iterate({
+      from,
+      to,
       enter(node) {
         const name = node.name;
         if (name === "Image" && rangeExcluded(node.from, node.to, excluded)) return false;
@@ -233,37 +267,134 @@ export function createLiveMarkdownController(
         return true;
       },
     });
-    return Decoration.set(ranges, true);
+    return ranges;
+  };
+
+  const rebuild = (state: CMState.EditorState, configuration: NotesEditorConfiguration): LiveFieldValue => {
+    const base = { configuration, revealKey: null, selection: state.selection };
+    if (configuration.presentation === "source") return { ...base, tree: null, blocks: [], decorations: Decoration.none };
+    const tree = CM.syntaxTree(state);
+    return {
+      ...base,
+      tree,
+      blocks: topLevelBlocks(tree),
+      decorations: Decoration.set(collect(state, configuration, excludedRanges(state), 0, state.doc.length), true),
+    };
+  };
+
+  const markChangedExclusions = (
+    before: readonly ExcludedRange[],
+    after: readonly ExcludedRange[],
+    blocks: readonly LiveBlock[],
+    shift: (position: number) => number,
+    marked: Set<number>,
+  ) => {
+    if (before.length === 0 && after.length === 0) return;
+    const remaining = new Map(before.map((range) => {
+      const moved = { from: shift(range.from), to: shift(range.to) };
+      return [`${moved.from}:${moved.to}`, moved] as const;
+    }));
+    const added = after.filter((range) => !remaining.delete(`${range.from}:${range.to}`));
+    markTouchedBlocks(blocks, [...added, ...remaining.values()], marked);
+  };
+
+  const revise = (value: LiveFieldValue, transaction: CMState.Transaction): LiveFieldValue => {
+    const { state, startState, changes } = transaction;
+    const { configuration } = value;
+    const tree = CM.syntaxTree(state);
+    const previous = value.blocks;
+    const blocks = tree === value.tree ? previous : topLevelBlocks(tree);
+    const growth = state.doc.length - startState.doc.length;
+    const tail = blocks.length - previous.length;
+    let changedFromBefore = Infinity;
+    let changedFrom = Infinity;
+    let changedTo = Infinity;
+    if (transaction.docChanged) {
+      changedTo = -1;
+      changes.iterChangedRanges((fromA, _toA, fromB, toB) => {
+        changedFromBefore = Math.min(changedFromBefore, fromA);
+        changedFrom = Math.min(changedFrom, fromB);
+        changedTo = Math.max(changedTo, toB);
+      });
+      changedFrom = state.doc.lineAt(changedFrom).from;
+      changedTo = state.doc.lineAt(changedTo).to;
+    }
+
+    const refreshed = new Set<number>();
+    const refreshedBefore = new Set<number>();
+    if (configuration.interaction === "edit" && configuration.syntax === "contextual") {
+      markTouchedBlocks(previous, value.selection.ranges, refreshedBefore);
+      markTouchedBlocks(blocks, state.selection.ranges, refreshed);
+    }
+    const excluded = excludedRanges(state);
+    if (transaction.docChanged) {
+      markChangedExclusions(
+        excludedRanges(startState),
+        excluded,
+        blocks,
+        (position) => (position < changedFromBefore ? position : position + growth),
+        refreshed,
+      );
+    }
+
+    const reusedFrom = (index: number): number => {
+      if (refreshed.has(index)) return -1;
+      const block = blocks[index];
+      const shifted = block.from > changedTo;
+      if (!shifted && block.to >= changedFrom) return -1;
+      const candidate = shifted ? index - tail : index;
+      const before = previous[candidate];
+      const offset = shifted ? growth : 0;
+      return before && before.tree !== null && before.tree === block.tree && !refreshedBefore.has(candidate) &&
+        before.from + offset === block.from && before.to + offset === block.to
+        ? candidate
+        : -1;
+    };
+
+    let decorations = transaction.docChanged ? value.decorations.map(changes) : value.decorations;
+    let lastReused = -1;
+    let lastPrevious = -1;
+    for (let index = 0; index <= blocks.length; index += 1) {
+      const before = index === blocks.length ? previous.length : reusedFrom(index);
+      if (before <= lastPrevious) continue;
+      if (index > lastReused + 1 || before > lastPrevious + 1) {
+        const lower = lastReused < 0 ? -1 : state.doc.lineAt(blocks[lastReused].to).to;
+        const upper = index === blocks.length ? Infinity : state.doc.lineAt(blocks[index].from).from;
+        decorations = decorations.update({
+          filterFrom: Math.max(0, lower),
+          filterTo: Math.min(state.doc.length, upper),
+          filter: (from, to) => to <= lower || from >= upper,
+          add: index > lastReused + 1
+            ? collect(state, configuration, excluded, blocks[lastReused + 1].from, blocks[index - 1].to)
+            : [],
+          sort: true,
+        });
+      }
+      lastReused = index;
+      lastPrevious = before;
+    }
+    return { configuration, revealKey: null, selection: state.selection, tree, blocks, decorations };
   };
 
   const field = StateField.define<LiveFieldValue>({
-    create: () => ({
-      configuration: { interaction: "edit", presentation: "source", syntax: "contextual" },
-      revealKey: "source",
-      decorations: Decoration.none,
-    }),
+    create: (state) => rebuild(state, { interaction: "edit", presentation: "source", syntax: "contextual" }),
     update(value, transaction) {
       let configuration = value.configuration;
       for (const effect of transaction.effects) {
-        if (!effect.is(setPresentation)) continue;
-        configuration = effect.value;
+        if (effect.is(setPresentation)) configuration = effect.value;
       }
-      const nextRevealKey = revealKey(transaction.state, configuration);
-      const configurationChanged =
+      if (
         configuration.interaction !== value.configuration.interaction ||
         configuration.presentation !== value.configuration.presentation ||
-        configuration.syntax !== value.configuration.syntax;
-      const treeChanged = configuration.presentation === "formatted" &&
-        CM.syntaxTree(transaction.state) !== CM.syntaxTree(transaction.startState);
-      if (
-        configurationChanged ||
-        transaction.docChanged ||
-		nextRevealKey !== value.revealKey ||
-        treeChanged
-      ) {
-        return { configuration, revealKey: nextRevealKey, decorations: build(transaction.state, configuration) };
-      }
-      return value;
+        configuration.syntax !== value.configuration.syntax
+      ) return rebuild(transaction.state, configuration);
+      if (configuration.presentation === "source") return value;
+      if (transaction.docChanged || CM.syntaxTree(transaction.state) !== value.tree) return revise(value, transaction);
+      if (!transaction.selection) return value;
+      const previousKey = value.revealKey ?? revealKey(transaction.startState, configuration);
+      const nextKey = revealKey(transaction.state, configuration);
+      if (nextKey !== previousKey) return { ...revise(value, transaction), revealKey: nextKey };
+      return value.revealKey === nextKey ? value : { ...value, revealKey: nextKey };
     },
     provide: (liveField) => EditorView.decorations.from(liveField, (value) => value.decorations),
   });

@@ -234,6 +234,33 @@ describe("visual notes editor", () => {
     ed.destroy();
   });
 
+  it("reports several edits in one frame as a single layout change", async () => {
+    const { createNotesEditor } = await import("./todo-notes-editor.js");
+    let layouts = 0;
+    const ed = createNotesEditor({ parent, maxLength: 20000, onLayoutChange: () => (layouts += 1) });
+    ed.setValue("text");
+    await settleLayout();
+    layouts = 0;
+    const v = view();
+    for (const insert of ["a", "b", "c", "d"]) v.dispatch({ changes: { from: 0, insert } });
+    expect(ed.layoutContext("live-markdown").stable).toBe(false);
+    await settleLayout();
+    expect(layouts).toBe(1);
+    expect(ed.layoutContext("live-markdown").stable).toBe(true);
+    ed.destroy();
+  });
+
+  it("shows an image typed into a note without media and drops it again", async () => {
+    const ed = await editor("plain");
+    const v = view();
+    v.dispatch({ changes: { from: 5, insert: `\n${img(U1)}` } });
+    expect(widgets().map((w) => w.dataset.path)).toEqual([`/api/assets/${U1}`]);
+    v.dispatch({ changes: { from: 5, to: v.state.doc.length } });
+    expect(widgets()).toHaveLength(0);
+    expect(ed.getValue()).toBe("plain");
+    ed.destroy();
+  });
+
   it("keeps CRLF line endings after an edit of a CRLF note", async () => {
     const ed = await editor(`one\r\n${img(U1)}\r\ntwo`);
     // Type at the end through a CodeMirror transaction (what keyboard input produces).

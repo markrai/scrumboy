@@ -1,7 +1,7 @@
 import { hasI18nKey, t } from "../i18n/index.js";
 import { codePointLength } from "../unicode-limits.js";
 import { parseNoteMarkdownTokens } from "../markdown-preview.js";
-import { CANONICAL_ASSET_PATH_RE, NOTE_IMAGE_DEFAULT_MAX_WIDTH, NOTE_IMAGE_MIN_WIDTH, clampImageWidth, drawingPath, findNoteImageRefs, formatImageAlt, parseDrawingPath, parseImageAlt, referencedDrawingIds, } from "../note-images.js";
+import { CANONICAL_ASSET_PATH_RE, NOTE_IMAGE_DEFAULT_MAX_WIDTH, NOTE_IMAGE_MIN_WIDTH, clampImageWidth, drawingPath, findNoteImageRefs, formatImageAlt, mayContainNoteImageRefs, parseDrawingPath, parseImageAlt, referencedDrawingIds, } from "../note-images.js";
 import { attachImageOverlay, createStandaloneSvg, detachImageOverlay, renderDocumentIntoSvg } from "../drawing/drawing-overlay.js";
 import { STANDALONE_DEFAULT_HEIGHT, STANDALONE_DEFAULT_WIDTH } from "../drawing/drawing-types.js";
 import { getAppRuntime } from "../platform/runtime.js";
@@ -17,6 +17,7 @@ function mediaOf(wrapper) {
 const RESOURCE_GRACE_MS = 30000;
 const KEYBOARD_RESIZE_FACTOR = 1.1;
 const KEYBOARD_RESIZE_MIN_STEP = 16;
+const UNSTABLE_GEOMETRY_FINGERPRINT = notesInkContentFingerprint("unstable");
 function getCodeMirror() {
     const api = typeof window !== "undefined" ? window.ScrumboyCodeMirror : undefined;
     return api && typeof api.EditorView === "function" ? api : null;
@@ -192,17 +193,17 @@ export function createNotesEditor(opts) {
     const { Decoration, EditorSelection, EditorState, EditorView, StateEffect, StateField, WidgetType } = CM;
     let view;
     let measuredDocument = null;
+    const layoutMeasurement = {
+        read: () => null,
+        write: () => {
+            measuredDocument = view.state.doc;
+            opts.onLayoutChange?.();
+        },
+    };
     const requestLayoutMeasurement = () => {
         measuredDocument = null;
-        if (!view)
-            return;
-        view.requestMeasure({
-            read: () => null,
-            write: () => {
-                measuredDocument = view.state.doc;
-                opts.onLayoutChange?.();
-            },
-        });
+        if (view)
+            view.requestMeasure(layoutMeasurement);
     };
     const pool = new ImageResourcePool(requestLayoutMeasurement);
     const readOnlyCompartment = new CM.Compartment();
@@ -372,16 +373,19 @@ export function createNotesEditor(opts) {
             return el;
         }
     }
+    const NO_IMAGES = { refs: [], deco: Decoration.none };
     const computeImages = (state) => {
         measuredMedia.clear();
         let refs = [];
         try {
             const doc = state.doc.toString();
-            refs = findNoteImageRefs(doc, parseNoteMarkdownTokens(doc)).filter((ref) => ref.kind === "drawing" ? opts.drawingsEnabled !== false : opts.inlineImagesEnabled !== false);
+            refs = !mayContainNoteImageRefs(doc) ? [] : findNoteImageRefs(doc, parseNoteMarkdownTokens(doc)).filter((ref) => ref.kind === "drawing" ? opts.drawingsEnabled !== false : opts.inlineImagesEnabled !== false);
         }
         catch {
             refs = [];
         }
+        if (refs.length === 0)
+            return NO_IMAGES;
         const deco = Decoration.set(refs.map((ref) => Decoration.replace({
             widget: ref.kind === "drawing" && ref.drawingId
                 ? new StandaloneDrawingWidget(ref.path, ref.alt, ref.width, ref.drawingId, imageLayoutKey(ref))
@@ -613,8 +617,10 @@ export function createNotesEditor(opts) {
     let shownSelection = "";
     const syncSelection = (view) => {
         const ref = selectedRef(view.state);
-        for (const el of Array.from(view.contentDOM.querySelectorAll(".todo-notes-image[data-path]"))) {
-            el.classList.toggle("is-selected", !!ref && view.posAtDOM(el) === ref.from);
+        if (view.state.field(imageField).refs.length > 0) {
+            for (const el of Array.from(view.contentDOM.querySelectorAll(".todo-notes-image[data-path]"))) {
+                el.classList.toggle("is-selected", !!ref && view.posAtDOM(el) === ref.from);
+            }
         }
         view.dom.classList.toggle("has-selected-image", !!ref);
         const key = ref ? `${ref.from}:${ref.to}` : "";
@@ -741,7 +747,7 @@ export function createNotesEditor(opts) {
     });
     // maxLength is Unicode code points (Go rune count), not UTF-16 / CM positions.
     const maxLengthFilter = EditorState.transactionFilter.of((tr) => {
-        if (!tr.docChanged)
+        if (!tr.docChanged || tr.newDoc.length <= opts.maxLength)
             return tr;
         const nextPoints = codePointLength(tr.newDoc.toString());
         if (nextPoints <= opts.maxLength)
@@ -949,7 +955,7 @@ export function createNotesEditor(opts) {
             if (resolved.interaction === configuration.interaction &&
                 resolved.presentation === configuration.presentation &&
                 resolved.syntax === configuration.syntax)
-                return;
+                return false;
             const top = view.scrollDOM.scrollTop;
             const left = view.scrollDOM.scrollLeft;
             configuration = resolved;
@@ -987,6 +993,7 @@ export function createNotesEditor(opts) {
                     opts.onLayoutChange?.();
                 },
             });
+            return true;
         },
         layoutContext(kind) {
             const uploads = view.state.field(uploadField);
@@ -994,96 +1001,128 @@ export function createNotesEditor(opts) {
                 fingerprintDocument = view.state.doc;
                 fingerprintValue = notesInkContentFingerprint(view.state.doc.toString());
             }
-            let geometry = null;
-            const computeGeometry = () => {
-                if (geometry)
-                    return geometry;
-                const style = getComputedStyle(view.contentDOM);
+            const doc = view.state.doc;
+            let stability = null;
+            const measureStability = () => {
+                if (stability)
+                    return stability;
+                const { fontFamily, fontSize, fontWeight, fontStyle, lineHeight, letterSpacing, direction, whiteSpace } = getComputedStyle(view.contentDOM);
+                const style = { fontFamily, fontSize, fontWeight, fontStyle, lineHeight, letterSpacing, direction, whiteSpace };
                 const width = Math.ceil(view.scrollDOM.clientWidth);
                 const viewportScale = window.visualViewport?.scale ?? 1;
-                const viewportKey = JSON.stringify([width, style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.lineHeight, style.letterSpacing, style.direction, style.whiteSpace, window.devicePixelRatio || 1, viewportScale]);
-                if (mediaViewportKey !== viewportKey) {
-                    measuredMedia.clear();
-                    mediaViewportKey = viewportKey;
-                }
-                for (const wrapper of Array.from(view.contentDOM.querySelectorAll(".todo-notes-image[data-layout-key]"))) {
-                    const key = wrapper.dataset.layoutKey;
-                    if (!key)
-                        continue;
-                    const dimensions = `${wrapper.offsetWidth}x${wrapper.offsetHeight}`;
-                    if (wrapper.classList.contains("todo-notes-image--unavailable")) {
-                        measuredMedia.set(key, `error:${dimensions}`);
-                        continue;
-                    }
-                    if (wrapper.dataset.standalone === "1") {
-                        const svg = wrapper.querySelector("svg");
-                        measuredMedia.set(key, `drawing:${dimensions}:${svg?.getAttribute("viewBox") ?? ""}`);
-                        continue;
-                    }
-                    const img = wrapper.querySelector("img");
-                    if (img && !wrapper.classList.contains("todo-notes-image--loading")) {
-                        measuredMedia.set(key, `loaded:${dimensions}:${img.naturalWidth}x${img.naturalHeight}`);
-                    }
-                }
                 const refs = view.state.field(imageField).refs;
-                const media = refs.map((ref) => [imageLayoutKey(ref), measuredMedia.get(imageLayoutKey(ref))]);
-                const legacyStable = uploads.pending.length === 0 && !view.contentDOM.querySelector(".todo-notes-image--loading, .todo-notes-image--uploading");
+                if (refs.length > 0) {
+                    const viewportKey = JSON.stringify([width, ...Object.values(style), window.devicePixelRatio || 1, viewportScale]);
+                    if (mediaViewportKey !== viewportKey) {
+                        measuredMedia.clear();
+                        mediaViewportKey = viewportKey;
+                    }
+                    for (const wrapper of Array.from(view.contentDOM.querySelectorAll(".todo-notes-image[data-layout-key]"))) {
+                        const key = wrapper.dataset.layoutKey;
+                        if (!key)
+                            continue;
+                        const dimensions = `${wrapper.offsetWidth}x${wrapper.offsetHeight}`;
+                        if (wrapper.classList.contains("todo-notes-image--unavailable")) {
+                            measuredMedia.set(key, `error:${dimensions}`);
+                            continue;
+                        }
+                        if (wrapper.dataset.standalone === "1") {
+                            const svg = wrapper.querySelector("svg");
+                            measuredMedia.set(key, `drawing:${dimensions}:${svg?.getAttribute("viewBox") ?? ""}`);
+                            continue;
+                        }
+                        const img = wrapper.querySelector("img");
+                        if (img && !wrapper.classList.contains("todo-notes-image--loading")) {
+                            measuredMedia.set(key, `loaded:${dimensions}:${img.naturalWidth}x${img.naturalHeight}`);
+                        }
+                    }
+                }
+                const media = refs.map((ref) => {
+                    const key = imageLayoutKey(ref);
+                    return [key, measuredMedia.get(key)];
+                });
+                const legacyStable = uploads.pending.length === 0 && (refs.length === 0 || !view.contentDOM.querySelector(".todo-notes-image--loading, .todo-notes-image--uploading"));
                 const fonts = document.fonts;
-                const stable = legacyStable && measuredDocument === view.state.doc &&
+                const stable = legacyStable && measuredDocument === doc &&
                     (!fonts || fonts.status === "loaded") && media.every(([, value]) => value !== undefined);
-                const legacyGeometryFingerprint = notesInkContentFingerprint([
+                stability = { style, width, viewportScale, refs, media, stable, legacyStable };
+                return stability;
+            };
+            let lineBlocks = null;
+            const measureLineBlocks = () => {
+                if (lineBlocks)
+                    return lineBlocks;
+                lineBlocks = [];
+                let from = 0;
+                for (const lines = doc.iterLines(); !lines.next().done;) {
+                    const { top, height } = view.lineBlockAt(from);
+                    lineBlocks.push({ top, height });
+                    from += lines.value.length + 1;
+                }
+                return lineBlocks;
+            };
+            let geometryParts = null;
+            const measureGeometryParts = () => {
+                if (geometryParts !== null)
+                    return geometryParts;
+                const { style, width, viewportScale } = measureStability();
+                const quantize = (value) => Math.round(value * 4) / 4;
+                geometryParts = [
+                    kind,
                     width,
-                    view.state.doc.lines,
+                    quantize(view.contentHeight),
                     style.fontFamily,
                     style.fontSize,
                     style.fontWeight,
+                    style.fontStyle,
                     style.lineHeight,
                     style.letterSpacing,
                     style.direction,
-                ].join(";"));
-                let geometryFingerprint = notesInkContentFingerprint("unstable");
-                let revision2GeometryFingerprint = geometryFingerprint;
-                if (stable) {
-                    const quantize = (value) => Math.round(value * 4) / 4;
-                    const blocks = [];
-                    for (let lineNumber = 1; lineNumber <= view.state.doc.lines; lineNumber += 1) {
-                        const line = view.state.doc.line(lineNumber);
-                        const block = view.lineBlockAt(line.from);
-                        blocks.push(`${quantize(block.top)},${quantize(block.height)}`);
-                    }
-                    const geometryParts = [
-                        kind,
-                        width,
-                        quantize(view.contentHeight),
-                        style.fontFamily,
-                        style.fontSize,
-                        style.fontWeight,
-                        style.fontStyle,
-                        style.lineHeight,
-                        style.letterSpacing,
-                        style.direction,
-                        style.whiteSpace,
-                        window.devicePixelRatio || 1,
-                        viewportScale,
-                        blocks.join("|"),
-                    ];
-                    revision2GeometryFingerprint = notesInkContentFingerprint(["notes-ink-layout-v2", ...geometryParts, media.map(([key, value]) => `${key}=${value}`).join("|")].join(";"));
-                    const mediaGeometry = refs.map((ref, index) => [ref.kind, ref.width ?? "auto", media[index][1]]);
-                    geometryFingerprint = notesInkContentFingerprint(["notes-ink-layout-v3", ...geometryParts, JSON.stringify(mediaGeometry)].join(";"));
-                }
-                geometry = { geometryFingerprint, revision2GeometryFingerprint, legacyGeometryFingerprint, stable, legacyStable };
-                return geometry;
+                    style.whiteSpace,
+                    window.devicePixelRatio || 1,
+                    viewportScale,
+                    measureLineBlocks().map(({ top, height }) => `${quantize(top)},${quantize(height)}`).join("|"),
+                ].join(";");
+                return geometryParts;
             };
+            const measuredFingerprint = (version, mediaIdentity) => {
+                const measured = measureStability();
+                if (!measured.stable)
+                    return UNSTABLE_GEOMETRY_FINGERPRINT;
+                return notesInkContentFingerprint(`${version};${measureGeometryParts()};${mediaIdentity(measured)}`);
+            };
+            let geometryFingerprint = null;
+            let revision2GeometryFingerprint = null;
+            let legacyGeometryFingerprint = null;
             return {
                 kind,
                 revision: NOTES_INK_LAYOUT_REVISION,
                 contentFingerprint: fingerprintValue,
-                lineCount: view.state.doc.lines,
-                get geometryFingerprint() { return computeGeometry().geometryFingerprint; },
-                get revision2GeometryFingerprint() { return computeGeometry().revision2GeometryFingerprint; },
-                get legacyGeometryFingerprint() { return computeGeometry().legacyGeometryFingerprint; },
+                lineCount: doc.lines,
+                get geometryFingerprint() {
+                    return geometryFingerprint ?? (geometryFingerprint = measuredFingerprint("notes-ink-layout-v3", ({ refs, media }) => JSON.stringify(refs.map((ref, index) => [ref.kind, ref.width ?? "auto", media[index][1]]))));
+                },
+                get revision2GeometryFingerprint() {
+                    return revision2GeometryFingerprint ?? (revision2GeometryFingerprint = measuredFingerprint("notes-ink-layout-v2", ({ media }) => media.map(([key, value]) => `${key}=${value}`).join("|")));
+                },
+                get legacyGeometryFingerprint() {
+                    if (legacyGeometryFingerprint !== null)
+                        return legacyGeometryFingerprint;
+                    const { style, width } = measureStability();
+                    legacyGeometryFingerprint = notesInkContentFingerprint([
+                        width,
+                        doc.lines,
+                        style.fontFamily,
+                        style.fontSize,
+                        style.fontWeight,
+                        style.lineHeight,
+                        style.letterSpacing,
+                        style.direction,
+                    ].join(";"));
+                    return legacyGeometryFingerprint;
+                },
                 appendSnapshot() {
-                    if (!computeGeometry().stable || configuration.syntax !== "stable" ||
+                    if (!measureStability().stable || configuration.syntax !== "stable" ||
                         view.viewport.from !== 0 || view.viewport.to !== view.state.doc.length ||
                         view.state.field(imageField).refs.length !== 0)
                         return null;
@@ -1101,14 +1140,11 @@ export function createNotesEditor(opts) {
                     ]);
                     if (!Number.isFinite(origin) || !Number.isFinite(left))
                         return null;
-                    const blocks = Array.from({ length: view.state.doc.lines }, (_, index) => {
-                        const block = view.lineBlockAt(view.state.doc.line(index + 1).from);
-                        return { top: origin + block.top, height: block.height };
-                    });
+                    const blocks = measureLineBlocks().map(({ top, height }) => ({ top: origin + top, height }));
                     return { body, styleKey, blocks };
                 },
-                get stable() { return computeGeometry().stable; },
-                get legacyStable() { return computeGeometry().legacyStable; },
+                get stable() { return measureStability().stable; },
+                get legacyStable() { return measureStability().legacyStable; },
             };
         },
         setReadOnly(next) {

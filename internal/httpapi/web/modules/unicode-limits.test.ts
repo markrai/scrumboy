@@ -39,6 +39,15 @@ describe("unicode-limits", () => {
     expect(codePointLength("😀")).toBe(1);
   });
 
+  it("counts unpaired surrogates exactly like string iteration", () => {
+    const units = ["a", "\ud83d", "\ude00", "é"];
+    for (let value = 0; value < 4 ** 6; value += 1) {
+      const text = Array.from({ length: 6 }, (_, index) => units[Math.floor(value / 4 ** index) % 4]).join("");
+      if (codePointLength(text) !== [...text].length) throw new Error(JSON.stringify(text));
+    }
+    expect(codePointLength(null as unknown as string)).toBe(0);
+  });
+
   it("exceedsCodePointLimit uses code points, not UTF-16 units", () => {
     expect(exceedsCodePointLimit("😀😀", 2)).toBe(false);
     expect(exceedsCodePointLimit("😀😀😀", 2)).toBe(true);

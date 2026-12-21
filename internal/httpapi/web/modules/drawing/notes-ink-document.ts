@@ -95,12 +95,15 @@ export function notesInkContentFingerprint(text: string): string {
   // CodeMirror normalizes its state to LF. Normalize server/original input the same way so the
   // layout identity remains stable across mixed-line-ending round trips.
   const bytes = new TextEncoder().encode(text.replace(/\r\n?/g, "\n"));
-  let hash = 0xcbf29ce484222325n;
-  for (const byte of bytes) {
-    hash ^= BigInt(byte);
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  let high = 0xcbf29ce4;
+  let low = 0x84222325;
+  for (let index = 0; index < bytes.length; index += 1) {
+    low = (low ^ bytes[index]) >>> 0;
+    const product = low * 0x1b3;
+    high = (high * 0x1b3 + Math.floor(product / 0x100000000) + ((low << 8) >>> 0)) >>> 0;
+    low = product >>> 0;
   }
-  return `${NOTES_INK_FINGERPRINT_PREFIX}${hash.toString(16).padStart(16, "0")}`;
+  return `${NOTES_INK_FINGERPRINT_PREFIX}${high.toString(16).padStart(8, "0")}${low.toString(16).padStart(8, "0")}`;
 }
 
 export function isNotesInkFingerprint(value: unknown): value is string {

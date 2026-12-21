@@ -382,8 +382,12 @@ function syncTodoNotesModeUI() {
         todoBodyToggle.hidden = !selectorVisible;
     if (todoBodyLiveTab && selectorVisible) {
         const key = getMarkdownNotesEnabled() ? "todo.notes.live" : "todo.notes.text";
-        todoBodyLiveTab.setAttribute("data-i18n-text", key);
-        todoBodyLiveTab.textContent = t(key);
+        const liveTab = todoBodyLiveTab;
+        const liveLabel = t(key);
+        if (liveTab.getAttribute("data-i18n-text") !== key)
+            liveTab.setAttribute("data-i18n-text", key);
+        if (liveTab.textContent !== liveLabel)
+            liveTab.textContent = liveLabel;
     }
     if (todoNotesMode === "draw" && !drawAvailable)
         todoNotesMode = "live";
@@ -392,12 +396,13 @@ function syncTodoNotesModeUI() {
     editorHost?.classList.toggle("todo-notes-visual--inking", todoNotesMode === "draw");
     if (editorModesEnabled && todoNotesEditor) {
         const presentation = todoNotesPresentation();
-        todoNotesEditor.configure({
+        const reconfigured = todoNotesEditor.configure({
             interaction: todoNotesMode === "draw" ? "draw" : "edit",
             presentation: presentation.liveFormatting ? "formatted" : "source",
             syntax: presentation.stableSyntax ? "stable" : "contextual",
         });
-        todoNotesInk?.layout();
+        if (reconfigured)
+            todoNotesInk?.layout();
     }
     if (todoNotesMode === "draw")
         todoNotesInk?.setDrawing(true);
