@@ -4,6 +4,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { findNoteImageRefs, formatImageAlt, formatMediaMarkdown, parseImageAlt } from "../note-images.js";
 import { DrawingBudgetError, DrawingSession } from "./drawing-session.js";
 import type { DrawingDocument } from "./drawing-types.js";
+import { notesInkContentFingerprint, type NotesInkDocumentV2 } from "./notes-ink-document.js";
+import { inspectNotesInk } from "./drawing-validate.js";
 import { renderMarkdownPreviewInto } from "../markdown-preview.js";
 import { installAppRuntime, resetAppRuntimeForTests, type AppRuntime } from "../platform/runtime.js";
 
@@ -19,6 +21,17 @@ const doc = (strokes = 1, pad = 0): DrawingDocument => ({
     id: `s${i}`, tool: "pen" as const, color: "#112233", size: 4, opacity: 1, createdAt: 1,
     points: Array.from({ length: 2 + pad }, () => [10, 10, 0.5] as [number, number, number]),
   })),
+});
+
+const inkV2 = (body = "# notes"): NotesInkDocumentV2 => ({
+  version: 2,
+  layout: {
+    kind: "live-markdown",
+    revision: 1,
+    contentFingerprint: notesInkContentFingerprint(body),
+    reference: { width: 400, height: 300, lineCount: 1, geometryFingerprint: "fnv1a64:0123456789abcdef" },
+  },
+  strokes: doc().strokes,
 });
 
 describe("image alt metadata grammar", () => {
@@ -73,6 +86,27 @@ describe("dialog drawing session", () => {
       throw new Error("offline");
     });
     expect(s.hydrationFailed).toBe(true);
+  });
+
+  it("hydrates dedicated Notes Ink v2 and rejects unknown versions without treating them as empty", async () => {
+    const supported = new DrawingSession();
+    await supported.hydrate("/x", async () => ({ drawings: {}, notesInk: inkV2() }));
+    expect(supported.hydrationFailed).toBe(false);
+    expect(supported.notesInk).toEqual(inkV2());
+    expect(supported.notesInk).not.toBe(supported.notesInk);
+
+    const future = new DrawingSession();
+    await future.hydrate("/x", async () => ({ drawings: {}, notesInk: { version: 99, future: true } }));
+    expect(future.hydrationFailed).toBe(true);
+    expect(future.unsupportedNotesInkVersion).toBe(99);
+    expect(future.notesInk).toBeNull();
+  });
+
+  it("strictly validates v2 layout metadata without changing shared drawing validation", () => {
+    expect(inspectNotesInk(inkV2()).status).toBe("supported");
+    expect(inspectNotesInk({ ...inkV2(), extra: true }).status).toBe("unsupported");
+    expect(inspectNotesInk({ ...inkV2(), layout: { ...inkV2().layout, revision: 2 } }).status).toBe("unsupported");
+    expect(inspectNotesInk({ ...inkV2(), layout: { ...inkV2().layout, reference: { ...inkV2().layout.reference, width: 0 } } }).status).toBe("unsupported");
   });
 
   it("enforces the per-save submitted byte budget", () => {

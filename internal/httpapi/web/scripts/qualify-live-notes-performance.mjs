@@ -234,8 +234,11 @@ async function measure() {
 
     const transitionSamples = [];
     if (isFeature) {
+	  const drawButton = page.locator("#todoBodyDrawTab");
+	  const writeButton = page.locator("#todoBodyWriteTab");
       for (let index = 0; index < 10; index += 1) {
-        await page.locator("#todoBodyWriteTab").click();
+		if (await drawButton.count()) await drawButton.click();
+		else await writeButton.click();
         const started = performance.now();
         await liveButton.click();
         await page.locator("#todoBodyLiveTab[aria-pressed='true']").waitFor();
@@ -253,6 +256,9 @@ async function measure() {
         transitionSamples.push(performance.now() - started);
       }
     }
+	const transitionName = isFeature
+	  ? (await page.locator("#todoBodyDrawTab").count() ? "Draw to Live" : "Markdown to Live")
+	  : "Markdown to legacy Preview";
     await page.locator("#saveTodoBtn").click();
     await page.locator("#todoDialog").waitFor({ state: "hidden" });
 
@@ -274,7 +280,7 @@ async function measure() {
         typingSamples: typingSamples.length,
         charactersPerTypingSample: 200,
         transitionSamples: transitionSamples.length,
-        transition: isFeature ? "Markdown to Live" : "Markdown to legacy Preview",
+		transition: transitionName,
       },
       vendor: vendorSizes(),
       goBuildMs: Number(buildMs.toFixed(2)),

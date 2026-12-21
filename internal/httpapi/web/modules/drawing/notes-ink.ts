@@ -12,11 +12,20 @@ import {
   newStrokeId,
   PEN_OPACITY,
   stripScreenKept,
-  type DrawingDocument,
+	type DrawingDocument,
   type DrawingStroke,
   type StrokeOutcome,
   type StrokeTool,
 } from "./drawing-types.js";
+import {
+  cloneNotesInkDocument,
+  notesInkContentFingerprint,
+  type NotesInkDocument,
+  type NotesInkDocumentV2,
+  type NotesInkLayoutContext,
+  type NotesInkLayoutV2,
+  type NotesInkReferenceGeometry,
+} from "./notes-ink-document.js";
 
 export const NOTES_INK_EXTEND_PX = 48;
 export const NOTES_INK_REFLOW_TOLERANCE_PX = 24;
@@ -28,18 +37,26 @@ export type NotesInkHost = {
   noticeHost?: HTMLElement | null;
   onChange?: () => void;
   onDrawingChange?: (drawing: boolean) => void;
+	getLayoutContext?: () => NotesInkLayoutContext;
+	onLayoutStateChange?: () => void;
 };
 
+export type NotesInkLayoutState = "empty" | "legacy" | "compatible" | "unstable" | "incompatible";
+
 export type NotesInkController = {
-  setDocument(doc: DrawingDocument | null): void;
-  getDocument(): DrawingDocument | null;
-  saveValue(): DrawingDocument | null | undefined;
+  setDocument(doc: NotesInkDocument | null): void;
+  getDocument(): NotesInkDocument | null;
+  saveValue(): NotesInkDocument | null | undefined;
   isDirty(): boolean;
   hasInk(): boolean;
   revision(): number;
   setEditable(editable: boolean): void;
   setLocked(locked: boolean): void;
   isDrawing(): boolean;
+	canDraw(): boolean;
+	documentVersion(): 1 | 2 | null;
+	layoutKind(): "live-markdown" | "plain-text" | null;
+	layoutState(): NotesInkLayoutState;
   setDrawing(on: boolean): void;
   layout(): void;
   destroy(): void;
@@ -75,10 +92,26 @@ export function buildNotesInkDocument(strokes: readonly DrawingStroke[], referen
   };
 }
 
+export function buildNotesInkV2Document(strokes: readonly DrawingStroke[], layout: NotesInkLayoutV2): NotesInkDocumentV2 {
+  const { maxY } = strokeExtent(strokes);
+  return {
+	version: 2,
+	layout: {
+	  ...layout,
+	  reference: {
+		...layout.reference,
+		height: Math.max(layout.reference.height, Math.ceil(maxY + 1)),
+	  },
+	},
+	strokes: cloneStrokes(strokes),
+  };
+}
+
 export function mountNotesInk(host: NotesInkHost): NotesInkController {
   const { scroller, content } = host;
   let strokes: DrawingStroke[] = [];
   let baseline = "[]";
+	let sourceDocument: NotesInkDocument | null = null;
   let referenceWidth = 0;
   let past: DrawingStroke[][] = [];
   let future: DrawingStroke[][] = [];
@@ -94,6 +127,78 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
   let surfaceWidth = 1;
   let surfaceHeight = 1;
   let destroyed = false;
+	let currentLayoutState: NotesInkLayoutState = "empty";
+	let notifiedLayoutState: NotesInkLayoutState = "empty";
+
+	const measuredGeometry = (): { reference: NotesInkReferenceGeometry; context: NotesInkLayoutContext } | null => {
+	  const context = host.getLayoutContext?.();
+	  const width = scroller.clientWidth;
+	  if (!context || !context.stable || !(width > 1)) return null;
+	  const contentBottom = Math.max(scroller.clientHeight, content.offsetTop + content.offsetHeight);
+	  if (!(contentBottom > 0)) return null;
+	  const style = getComputedStyle(content);
+	  const signature = [
+		Math.ceil(width),
+		context.lineCount,
+		style.fontFamily,
+		style.fontSize,
+		style.fontWeight,
+		style.lineHeight,
+		style.letterSpacing,
+		style.direction,
+	  ].join(";");
+	  return {
+		context,
+		reference: {
+		  width: Math.ceil(width),
+		  height: Math.ceil(contentBottom),
+		  lineCount: context.lineCount,
+		  geometryFingerprint: notesInkContentFingerprint(signature),
+		},
+	  };
+	};
+
+	const computeLayoutState = (): NotesInkLayoutState => {
+	  const measured = measuredGeometry();
+	  if (strokes.length === 0 && !sourceDocument) return measured ? "empty" : "unstable";
+	  if (sourceDocument?.version === 1) return measured ? "legacy" : "unstable";
+	  if (!measured) return "unstable";
+	  if (!sourceDocument) return "compatible";
+	  const layout = sourceDocument.layout;
+	  const reference = measured.reference;
+	  return layout.kind === measured.context.kind &&
+		layout.revision === measured.context.revision &&
+		layout.contentFingerprint === measured.context.contentFingerprint &&
+		layout.reference.width === reference.width &&
+		layout.reference.lineCount === reference.lineCount &&
+		layout.reference.geometryFingerprint === reference.geometryFingerprint
+		? "compatible"
+		: "incompatible";
+	};
+
+	const notifyLayoutState = () => {
+	  if (currentLayoutState === notifiedLayoutState) return;
+	  notifiedLayoutState = currentLayoutState;
+	  queueMicrotask(() => {
+		if (!destroyed) host.onLayoutStateChange?.();
+	  });
+	};
+
+	const makeDocument = (candidate: readonly DrawingStroke[]): NotesInkDocument | null => {
+	  if (candidate.length === 0) return null;
+	  if (sourceDocument?.version === 1) {
+		return buildNotesInkDocument(candidate, referenceWidth > 0 ? referenceWidth : surfaceWidth);
+	  }
+	  if (sourceDocument?.version === 2) return buildNotesInkV2Document(candidate, sourceDocument.layout);
+	  const measured = measuredGeometry();
+	  if (!measured) return null;
+	  return buildNotesInkV2Document(candidate, {
+		kind: measured.context.kind,
+		revision: measured.context.revision,
+		contentFingerprint: measured.context.contentFingerprint,
+		reference: measured.reference,
+	  });
+	};
 
   scroller.classList.add("notes-ink-host");
   const svg = document.createElementNS(SVG_NS, "svg") as SVGSVGElement;
@@ -204,18 +309,33 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
 
   const syncNotice = () => {
     if (strokes.length === 0) {
+	  currentLayoutState = computeLayoutState();
       notice.hidden = true;
       notice.textContent = "";
       svg.dataset.reflow = "false";
+	  strokeGroup.style.display = "";
+	  notifyLayoutState();
       return;
     }
-    const doc = buildNotesInkDocument(strokes, referenceWidth);
-    const reflowed = Math.abs(surfaceWidth - doc.width) > NOTES_INK_REFLOW_TOLERANCE_PX;
+	currentLayoutState = computeLayoutState();
+	strokeGroup.style.display = currentLayoutState === "incompatible" || currentLayoutState === "unstable" ? "none" : "";
+	if (sourceDocument?.version === 2 && currentLayoutState !== "compatible") {
+	  svg.dataset.reflow = "true";
+	  notice.hidden = false;
+	  notice.textContent = currentLayoutState === "unstable"
+		? label("drawing.notesLayoutPending", "Handwriting is retained but drawing is paused until the formatted notes layout is stable.")
+		: label("drawing.notesLayoutMismatch", "Handwriting is retained but hidden because the notes content or rendered layout no longer matches where it was drawn.");
+	  notifyLayoutState();
+	  return;
+	}
+	const doc = buildNotesInkDocument(strokes, referenceWidth);
+	const reflowed = sourceDocument?.version === 1 && Math.abs(surfaceWidth - doc.width) > NOTES_INK_REFLOW_TOLERANCE_PX;
     svg.dataset.reflow = String(reflowed);
     notice.hidden = !reflowed;
     notice.textContent = reflowed
       ? label("drawing.notesReflow", "The notes area is a different width than when this handwriting was drawn. Handwriting keeps its original position, so it may not line up with re-wrapped text.")
       : "";
+	notifyLayoutState();
   };
 
   const layout = () => {
@@ -223,7 +343,10 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
     const measuredWidth = scroller.clientWidth;
     // display:none CodeMirror scrollers report zero (and older code promoted that to a valid
     // one-pixel surface). Keep the last valid geometry and reference width until measurable.
-    if (!(measuredWidth > 1)) return;
+	if (!(measuredWidth > 1)) {
+	  if (drawing) setDrawing(false);
+	  return;
+	}
     const width = measuredWidth;
     const contentBottom = content.offsetTop + content.offsetHeight;
     const { maxY } = strokeExtent(strokes);
@@ -238,6 +361,10 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
       svg.style.height = `${height}px`;
     }
     if (scroller.lastElementChild !== svg) scroller.appendChild(svg);
+	currentLayoutState = computeLayoutState();
+	if (drawing && currentLayoutState !== "legacy" && currentLayoutState !== "compatible" && currentLayoutState !== "empty") {
+	  setDrawing(false);
+	}
     syncNotice();
   };
 
@@ -259,14 +386,21 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
     if (outcome.status !== "finished") return;
     const stroke = stripScreenKept(outcome.stroke);
     const candidate = [...strokes, stroke];
-    const width = referenceWidth > 0 ? referenceWidth : surfaceWidth;
-    if (new TextEncoder().encode(JSON.stringify(buildNotesInkDocument(candidate, width))).length > MAX_NOTES_INK_BYTES) {
+	const document = makeDocument(candidate);
+	if (!document) {
+	  notice.hidden = false;
+	  notice.textContent = label("drawing.notesLayoutPending", "Handwriting is retained but drawing is paused until the formatted notes layout is stable.");
+	  return;
+	}
+	if (new TextEncoder().encode(JSON.stringify(document)).length > MAX_NOTES_INK_BYTES) {
       notice.hidden = false;
       notice.textContent = label("drawing.notesFull", "The notes handwriting is full. Erase strokes to add more.");
       return;
     }
     pushHistory();
     if (referenceWidth <= 0 || surfaceWidth > referenceWidth) referenceWidth = surfaceWidth;
+	if (!sourceDocument) sourceDocument = cloneNotesInkDocument(document);
+	else if (sourceDocument.version === 2 && document.version === 2) sourceDocument.layout = document.layout;
     strokes = candidate;
     changed();
   };
@@ -281,7 +415,7 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
       if (!(r.width > 0) || !(r.height > 0)) return null;
       return freezeImageCapture({ rectLeft: r.left, rectTop: r.top, rectWidth: r.width, rectHeight: r.height, naturalWidth: r.width, naturalHeight: r.height });
     },
-    canStartStroke: () => strokes.length < MAX_NOTES_INK_STROKES,
+    canStartStroke: () => strokes.length < MAX_NOTES_INK_STROKES && (computeLayoutState() === "legacy" || computeLayoutState() === "compatible" || computeLayoutState() === "empty"),
     newStrokeId,
     onPreview: (points, size, style) => updatePreviewPath(previewGroup, { tool: style.tool, color: style.color, size, opacity: style.opacity, points }, points),
     onOutcome,
@@ -342,7 +476,9 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
   ro?.observe(content);
 
   const setDrawing = (on: boolean) => {
-    const next = on && editable && !locked && scroller.clientWidth > 1;
+	currentLayoutState = computeLayoutState();
+	const compatible = currentLayoutState === "legacy" || currentLayoutState === "compatible" || currentLayoutState === "empty";
+    const next = on && editable && !locked && scroller.clientWidth > 1 && compatible;
     if (next === drawing) return;
     if (!next && pointer.isActive()) pointer.finishActive();
     drawing = next;
@@ -379,25 +515,28 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
   layout();
 
   return {
-    setDocument(doc: DrawingDocument | null) {
+    setDocument(doc: NotesInkDocument | null) {
       if (pointer.isActive()) pointer.abortActive("user-cancel");
       strokes = doc ? cloneStrokes(doc.strokes) : [];
-      referenceWidth = doc ? doc.width : 0;
+	  sourceDocument = doc ? cloneNotesInkDocument(doc) : null;
+	  referenceWidth = doc?.version === 1 ? doc.width : 0;
       baseline = JSON.stringify(strokes);
       past = [];
       future = [];
       eraseSnapshot = null;
       rev = 0;
+	  currentLayoutState = computeLayoutState();
+	  notifiedLayoutState = currentLayoutState;
       render();
       syncTools();
       layout();
     },
     getDocument() {
-      return strokes.length > 0 ? buildNotesInkDocument(strokes, referenceWidth > 0 ? referenceWidth : surfaceWidth) : null;
+	  return makeDocument(strokes);
     },
     saveValue() {
       if (JSON.stringify(strokes) === baseline) return undefined;
-      return strokes.length > 0 ? buildNotesInkDocument(strokes, referenceWidth > 0 ? referenceWidth : surfaceWidth) : null;
+	  return makeDocument(strokes);
     },
     isDirty: () => JSON.stringify(strokes) !== baseline,
     hasInk: () => strokes.length > 0,
@@ -411,6 +550,13 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
       if (locked) setDrawing(false);
     },
     isDrawing: () => drawing,
+	canDraw: () => {
+	  const state = computeLayoutState();
+	  return editable && !locked && (state === "empty" || state === "legacy" || state === "compatible");
+	},
+	documentVersion: () => sourceDocument?.version ?? null,
+	layoutKind: () => sourceDocument?.version === 2 ? sourceDocument.layout.kind : null,
+	layoutState: () => currentLayoutState,
     setDrawing,
     layout,
     destroy() {

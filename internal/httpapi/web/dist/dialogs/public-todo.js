@@ -10,7 +10,7 @@ import { releaseMarkdownPreviewResources, renderMarkdownPreviewInto } from '../m
 import { sanitizeHexColor } from '../utils.js';
 import { sanitizeDrawingDocument, sanitizeNotesInk } from '../drawing/drawing-validate.js';
 import { mountNotesInk } from '../drawing/notes-ink.js';
-import { createNotesEditor, notesEditorAvailable } from './todo-notes-editor.js';
+import { createNotesEditor, notesEditorAvailable, notesLiveMarkdownAvailable } from './todo-notes-editor.js';
 import { t } from '../i18n/index.js';
 import { readableTagTextColor } from '../tag-text-color.js';
 export const PUBLIC_TODO_DIALOG_ID = 'publicTodoDialog';
@@ -119,7 +119,7 @@ function sanitizedDrawings(payload) {
     }
     return out;
 }
-function renderPublicNotesSurface(container, body, ink, drawings, inlineImagesEnabled) {
+function renderPublicNotesSurface(container, body, ink, drawings, inlineImagesEnabled, markdownEnabled) {
     container.className = 'public-todo__notes public-todo__notes--surface';
     container.replaceChildren();
     const editor = createNotesEditor({ parent: container, maxLength: Math.max(20000, body.length), inlineImagesEnabled });
@@ -135,10 +135,23 @@ function renderPublicNotesSurface(container, body, ink, drawings, inlineImagesEn
     });
     editor.setReadOnly(true);
     editor.setValue(body);
+    let presentationKind = "plain-text";
+    if (ink.version === 2 && ink.layout.kind === "live-markdown" && markdownEnabled && notesLiveMarkdownAvailable()) {
+        presentationKind = "live-markdown";
+        editor.setMode("live", true, true);
+    }
+    else {
+        editor.setMode("markdown", false, true);
+    }
     const noticeHost = document.createElement('div');
     noticeHost.className = 'notes-ink-tools-host notes-ink-tools-host--readonly';
     container.append(noticeHost);
-    const inkController = mountNotesInk({ scroller: editor.scroller, content: editor.content, noticeHost });
+    const inkController = mountNotesInk({
+        scroller: editor.scroller,
+        content: editor.content,
+        noticeHost,
+        getLayoutContext: () => editor.layoutContext(presentationKind),
+    });
     inkController.setEditable(false);
     inkController.setDocument(ink);
     publicNotesSurfaces.set(container, { editor, ink: inkController });
@@ -150,7 +163,7 @@ async function renderBody(container, body, ctx, localId) {
     const ink = sanitizeNotesInk(payload?.notesInk ?? null);
     if (ink && ink.strokes.length > 0 && notesEditorAvailable()) {
         try {
-            renderPublicNotesSurface(container, body, ink, drawings, !!ctx.inlineImagesEnabled);
+            renderPublicNotesSurface(container, body, ink, drawings, !!ctx.inlineImagesEnabled, !!ctx.markdownEnabled);
             return;
         }
         catch {

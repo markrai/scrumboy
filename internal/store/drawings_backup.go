@@ -147,10 +147,16 @@ func importDrawingRecords(t TodoExport) (map[string][]byte, error) {
 	return records, nil
 }
 
-func validateTodoExportDrawings(t TodoExport) error {
+func validateTodoExportDrawings(t TodoExport, validateInkIdentity bool) error {
 	if hasNotesInk(t) {
-		if _, _, err := ParseNotesInkDocument(t.NotesInk); err != nil {
+		doc, _, err := ParseNotesInkDocument(t.NotesInk)
+		if err != nil {
 			return fmt.Errorf("story %d notes ink: %w", t.LocalID, err)
+		}
+		if validateInkIdentity {
+			if err := validateNotesInkBody(doc, t.Body); err != nil {
+				return fmt.Errorf("story %d notes ink: %w", t.LocalID, err)
+			}
 		}
 	}
 	records, err := importDrawingRecords(t)
@@ -190,7 +196,7 @@ func validateBackupDrawings(data *ExportData, fromArchive bool) error {
 			if (t.DrawingsPresent || len(t.Drawings) > 0 || t.NotesInkPresent || len(t.NotesInk) > 0) && !drawingsAllowed {
 				return fmt.Errorf("%w: format %s story %d contains drawings; drawings require a %s .sbz archive", ErrValidation, data.Version, t.LocalID, version.ArchiveExportFormatVersion)
 			}
-			if err := validateTodoExportDrawings(t); err != nil {
+			if err := validateTodoExportDrawings(t, true); err != nil {
 				return err
 			}
 		}
@@ -231,39 +237,50 @@ func planImportDrawingsTx(ctx context.Context, tx *sql.Tx, projectID int64, todo
 	out := make([]TodoExport, len(todos))
 	copy(out, todos)
 	for i := range out {
-		if err := validateTodoExportDrawings(out[i]); err != nil {
+		// The archive identity was checked before asset remapping. At this point Body can already
+		// contain freshly allocated asset URLs, so revalidate structure/budgets and rebind below.
+		if err := validateTodoExportDrawings(out[i], false); err != nil {
 			return nil, plan, err
 		}
-		if hasNotesInk(out[i]) {
-			_, canonical, err := ParseNotesInkDocument(out[i].NotesInk)
+		refs := drawrefs.Extract(out[i].Body)
+		if len(refs) > 0 {
+			records, err := importDrawingRecords(out[i])
 			if err != nil {
 				return nil, plan, err
 			}
+			mapping := make(map[string]string, len(refs))
+			for _, id := range refs {
+				fresh := drawrefs.NewID()
+				mapping[id] = fresh
+				rows[i] = append(rows[i], pendingImportDrawing{id: fresh, data: records[id]})
+			}
+			body, err := drawrefs.Remap(out[i].Body, mapping, slug)
+			if err != nil {
+				if errors.Is(err, drawrefs.ErrRemapInvariant) || errors.Is(err, drawrefs.ErrTooManyReferences) || errors.Is(err, drawrefs.ErrNoteTooLarge) || errors.Is(err, drawrefs.ErrInvalidMapping) {
+					return nil, plan, drawingError(ReasonUnresolvedDrawingReference, fmt.Sprintf("story %d drawings could not be remapped: %v", out[i].LocalID, err))
+				}
+				return nil, plan, err
+			}
+			out[i].Body = body
+			out[i].Drawings = nil
+		}
+		if hasNotesInk(out[i]) {
+			doc, canonical, err := ParseNotesInkDocument(out[i].NotesInk)
+			if err != nil {
+				return nil, plan, err
+			}
+			if doc.Version == 2 && doc.Layout != nil && doc.Layout.ContentFingerprint != NotesInkContentFingerprint(out[i].Body) {
+				doc.Layout.ContentFingerprint = NotesInkContentFingerprint(out[i].Body)
+				canonical, err = json.Marshal(doc)
+				if err != nil {
+					return nil, plan, fmt.Errorf("encode imported notes ink: %w", err)
+				}
+				if len(canonical) > MaxNotesInkBytes {
+					return nil, plan, drawingError(ReasonDrawingTooLarge, "imported notes ink is too large")
+				}
+			}
 			plan.ink[i] = canonical
 		}
-		refs := drawrefs.Extract(out[i].Body)
-		if len(refs) == 0 {
-			continue
-		}
-		records, err := importDrawingRecords(out[i])
-		if err != nil {
-			return nil, plan, err
-		}
-		mapping := make(map[string]string, len(refs))
-		for _, id := range refs {
-			fresh := drawrefs.NewID()
-			mapping[id] = fresh
-			rows[i] = append(rows[i], pendingImportDrawing{id: fresh, data: records[id]})
-		}
-		body, err := drawrefs.Remap(out[i].Body, mapping, slug)
-		if err != nil {
-			if errors.Is(err, drawrefs.ErrRemapInvariant) || errors.Is(err, drawrefs.ErrTooManyReferences) || errors.Is(err, drawrefs.ErrNoteTooLarge) || errors.Is(err, drawrefs.ErrInvalidMapping) {
-				return nil, plan, drawingError(ReasonUnresolvedDrawingReference, fmt.Sprintf("story %d drawings could not be remapped: %v", out[i].LocalID, err))
-			}
-			return nil, plan, err
-		}
-		out[i].Body = body
-		out[i].Drawings = nil
 	}
 	return out, plan, nil
 }

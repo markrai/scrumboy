@@ -1,5 +1,6 @@
 import { cloneDrawing, MAX_SUBMITTED_DRAWING_BYTES } from "./drawing-types.js";
-import { drawingByteSize, sanitizeDrawingDocument, sanitizeNotesInk } from "./drawing-validate.js";
+import { drawingByteSize, inspectNotesInk, sanitizeDrawingDocument } from "./drawing-validate.js";
+import { cloneNotesInkDocument } from "./notes-ink-document.js";
 export class DrawingBudgetError extends Error {
     constructor(message) {
         super(message);
@@ -17,9 +18,13 @@ export class DrawingSession {
         this.rev = 0;
         this.failed = false;
         this.serverNotesInk = null;
+        this.unsupportedInkVersion = null;
     }
     get notesInk() {
-        return this.serverNotesInk ? cloneDrawing(this.serverNotesInk) : null;
+        return this.serverNotesInk ? cloneNotesInkDocument(this.serverNotesInk) : null;
+    }
+    get unsupportedNotesInkVersion() {
+        return this.unsupportedInkVersion;
     }
     get hydrationFailed() {
         return this.failed;
@@ -56,12 +61,21 @@ export class DrawingSession {
         const controller = new AbortController();
         this.controller = controller;
         this.failed = false;
+        this.serverNotesInk = null;
+        this.unsupportedInkVersion = null;
         const task = fetcher(url, controller.signal)
             .then((res) => {
             if (controller.signal.aborted)
                 return;
             const map = res?.drawings ?? {};
-            this.serverNotesInk = sanitizeNotesInk(res?.notesInk ?? null);
+            const inspected = inspectNotesInk(res?.notesInk ?? null);
+            if (inspected.status === "supported") {
+                this.serverNotesInk = inspected.document;
+            }
+            else if (inspected.status === "unsupported") {
+                this.unsupportedInkVersion = inspected.version;
+                this.failed = true;
+            }
             for (const [id, raw] of Object.entries(map)) {
                 this.serverIds.add(id);
                 const doc = sanitizeDrawingDocument(raw);
@@ -107,6 +121,7 @@ export class DrawingSession {
         this.hydrated.clear();
         this.serverIds.clear();
         this.serverNotesInk = null;
+        this.unsupportedInkVersion = null;
         this.drafts.clear();
         this.rev = 0;
         this.failed = false;

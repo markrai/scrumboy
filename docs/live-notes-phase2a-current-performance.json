@@ -1,0 +1,64 @@
+{
+  "label": "Phase 2A working tree",
+  "commit": "cb7d0d5d+unstaged-phase2a",
+  "workload": {
+    "browser": "Playwright Chromium, headless, 1280x900",
+    "shortCharacters": 134,
+    "longCharacters": 18900,
+    "warmModalSamples": 8,
+    "typingSamples": 5,
+    "charactersPerTypingSample": 200,
+    "transitionSamples": 10,
+    "transition": "Draw to Live"
+  },
+  "vendor": {
+    "rawBytes": 304622,
+    "gzipBytes": 95769,
+    "brotliBytes": 83085
+  },
+  "goBuildMs": 6604.02,
+  "coldEditorInitializationMs": 222.89,
+  "warmTodoModal": {
+    "medianMs": 78.35,
+    "p95Ms": 95.19,
+    "samples": [
+      92.33,
+      78.46,
+      78.24,
+      94.81,
+      76.49,
+      77.33,
+      95.19,
+      78.15
+    ]
+  },
+  "typing200Characters": {
+    "medianMs": 215.87,
+    "p95Ms": 241.02,
+    "samples": [
+      241.02,
+      217.53,
+      215.87,
+      200.49,
+      200.28
+    ]
+  },
+  "formattedModeTransition": {
+    "medianMs": 61.37,
+    "p95Ms": 62.63,
+    "samples": [
+      61.02,
+      61.52,
+      62.63,
+      60.24,
+      61.91,
+      60.18,
+      60.22,
+      62.18,
+      62.11,
+      61.22
+    ]
+  },
+  "longNoteRenderMs": 104.72,
+  "jsHeapUsedBytesAfterLongNote": 9490108
+}

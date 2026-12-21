@@ -5,6 +5,7 @@ import { installAppRuntime, resetAppRuntimeForTests, type AppRuntime } from "../
 import type { AcquiredServerResource, ServerTransport } from "../platform/server-transport.js";
 import { mountNotesInk, type NotesInkController } from "./notes-ink.js";
 import type { DrawingDocument } from "./drawing-types.js";
+import type { NotesInkDocumentV2 } from "./notes-ink-document.js";
 
 const flush = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
@@ -52,11 +53,18 @@ describe("notes ink surface", () => {
     const { createNotesEditor } = await import("../dialogs/todo-notes-editor.js");
     editor = createNotesEditor({ parent, maxLength: 20000 });
     editor.setValue("Line one\nLine two");
+	  editor.setMode("live", true, true);
     await flush();
     Object.defineProperty(editor.scroller, "clientWidth", { configurable: true, value: 400 });
     Object.defineProperty(editor.scroller, "clientHeight", { configurable: true, value: 300 });
     changes = 0;
-    ink = mountNotesInk({ scroller: editor.scroller, content: editor.content, toolsHost, onChange: () => (changes += 1) });
+	ink = mountNotesInk({
+	  scroller: editor.scroller,
+	  content: editor.content,
+	  toolsHost,
+	  onChange: () => (changes += 1),
+	  getLayoutContext: () => editor.layoutContext("live-markdown"),
+	});
     ink.setEditable(true);
     ink.layout();
   });
@@ -100,10 +108,13 @@ describe("notes ink surface", () => {
     scrollTo(200);
     draw(60, 30, 160, 30);
     const doc = ink.getDocument()!;
+	expect(doc.version).toBe(2);
     expect(doc.strokes).toHaveLength(1);
     expect(doc.strokes[0].points[0]).toEqual([50, 210, 0.5]);
-    expect(doc.width).toBe(400);
-    expect(doc.height).toBe(211);
+	if (doc.version !== 2) throw new Error("expected Notes Ink v2");
+	expect(doc.layout.kind).toBe("live-markdown");
+	expect(doc.layout.reference.width).toBe(400);
+	expect(doc.layout.reference.height).toBeGreaterThanOrEqual(300);
     expect(changes).toBe(1);
   });
 
@@ -213,6 +224,33 @@ describe("notes ink surface", () => {
     expect(svg().parentElement).toBe(editor.scroller);
     expect(paths()).toHaveLength(1);
   });
+
+	it("persists formatted-layout identity and hides v2 ink after a content mismatch until restored", async () => {
+	  ink.setDrawing(true);
+	  scrollTo(0);
+	  draw(60, 60, 160, 60);
+	  const document = ink.getDocument() as NotesInkDocumentV2;
+	  expect(document.version).toBe(2);
+	  expect(document.layout.contentFingerprint).toMatch(/^fnv1a64:[0-9a-f]{16}$/);
+	  ink.setDocument(document);
+	  expect(ink.layoutState()).toBe("compatible");
+
+	  editor.setValue("Changed content");
+	  editor.setMode("live", true, true);
+	  await flush();
+	  ink.layout();
+	  expect(ink.layoutState()).toBe("incompatible");
+	  expect(ink.canDraw()).toBe(false);
+	  expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("none");
+	  expect(toolsHost.querySelector(".notes-ink-notice")?.textContent).toContain("retained but hidden");
+
+	  editor.setValue("Line one\nLine two");
+	  editor.setMode("live", true, true);
+	  await flush();
+	  ink.layout();
+	  expect(ink.layoutState()).toBe("compatible");
+	  expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("");
+	});
 
   it("swallows editor pointer handling while drawing so text is not selected", () => {
     const seen = vi.fn();

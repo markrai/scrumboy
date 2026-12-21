@@ -1,5 +1,6 @@
 import { cloneDrawing, MAX_SUBMITTED_DRAWING_BYTES, type DrawingDocument } from "./drawing-types.js";
-import { drawingByteSize, sanitizeDrawingDocument, sanitizeNotesInk } from "./drawing-validate.js";
+import { drawingByteSize, inspectNotesInk, sanitizeDrawingDocument } from "./drawing-validate.js";
+import { cloneNotesInkDocument, type NotesInkDocument } from "./notes-ink-document.js";
 
 export type DrawingFetcher = (url: string, signal: AbortSignal) => Promise<unknown>;
 
@@ -19,10 +20,15 @@ export class DrawingSession {
   private loading: Promise<void> | null = null;
   private rev = 0;
   private failed = false;
-  private serverNotesInk: DrawingDocument | null = null;
+  private serverNotesInk: NotesInkDocument | null = null;
+  private unsupportedInkVersion: number | null = null;
 
-  get notesInk(): DrawingDocument | null {
-    return this.serverNotesInk ? cloneDrawing(this.serverNotesInk) : null;
+  get notesInk(): NotesInkDocument | null {
+    return this.serverNotesInk ? cloneNotesInkDocument(this.serverNotesInk) : null;
+  }
+
+  get unsupportedNotesInkVersion(): number | null {
+    return this.unsupportedInkVersion;
   }
 
   get hydrationFailed(): boolean {
@@ -69,11 +75,19 @@ export class DrawingSession {
     const controller = new AbortController();
     this.controller = controller;
     this.failed = false;
+	this.serverNotesInk = null;
+	this.unsupportedInkVersion = null;
     const task = fetcher(url, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
         const map = (res as { drawings?: Record<string, unknown> } | null)?.drawings ?? {};
-        this.serverNotesInk = sanitizeNotesInk((res as { notesInk?: unknown } | null)?.notesInk ?? null);
+        const inspected = inspectNotesInk((res as { notesInk?: unknown } | null)?.notesInk ?? null);
+        if (inspected.status === "supported") {
+          this.serverNotesInk = inspected.document;
+        } else if (inspected.status === "unsupported") {
+          this.unsupportedInkVersion = inspected.version;
+          this.failed = true;
+        }
         for (const [id, raw] of Object.entries(map)) {
           this.serverIds.add(id);
           const doc = sanitizeDrawingDocument(raw);
@@ -118,6 +132,7 @@ export class DrawingSession {
     this.hydrated.clear();
     this.serverIds.clear();
     this.serverNotesInk = null;
+    this.unsupportedInkVersion = null;
     this.drafts.clear();
     this.rev = 0;
     this.failed = false;

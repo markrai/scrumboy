@@ -486,7 +486,7 @@ test("p. several images, a broken image and references in code", async ({ page }
   await expect(page.locator("#todoBodyEditor .todo-notes-image--unavailable")).toContainText("gone");
   await expect(page.locator("#todoBodyEditor .cm-live-inline-code")).toContainText("![c](" + a.body.url + ")");
   await expect(page.locator("#todoBodyEditor .cm-content")).toContainText(`![d](${b.body.url})`);
-  await page.locator("#todoBodyWriteTab").click();
+	await page.locator("#todoBodyEditor .cm-live-inline-code").click();
   await expect(page.locator("#todoBodyEditor .cm-content")).toContainText("`![c](" + a.body.url + ")`");
   expect(Math.round((await imageBox(page, 1)).width)).toBe(100);
   // Unchanged notes save byte for byte.
@@ -786,7 +786,7 @@ test("v. the selection outline and handles follow the image itself on the first 
 
   // Switching to Preview and back, then selecting again: still the image's bounds.
   await page.locator("#todoBodyPreviewButton").click();
-  await page.locator("#todoBodyWriteTab").click();
+	await page.locator("#todoBodyLiveTab").click();
   await expectSelectionMatchesImage(page, 1);
 
   // Drag the portrait image's end corner: proportional, and the box follows the new size.
@@ -1151,7 +1151,7 @@ test("q. with no notes variables set, all three capabilities are on", async ({ p
   await expect(page.locator("#todoBodyInsertImage")).toHaveCount(0);
 });
 
-test("r. Markdown opt-out disables Mermaid and images despite explicit 1", async ({ page }) => {
+test("r. Markdown opt-out disables Mermaid and images but leaves independent plain-text drawing available", async ({ page }) => {
   const client = apiClient(markdownOff.url);
   await client.json("POST", "/api/auth/bootstrap", OWNER);
   const project = await client.json<{ slug: string }>("POST", "/api/projects", { name: "Text Board" });
@@ -1163,8 +1163,13 @@ test("r. Markdown opt-out disables Mermaid and images despite explicit 1", async
   await signedInContext(page, client);
   await openStory(page, markdownOff, project.slug, "Text story");
   await expect(page.locator("#todoBodyPreviewButton")).toBeHidden();
-  await expect(page.locator("#todoBodyEditor")).toBeHidden();
-  await expect(page.locator("#todoBody")).toHaveValue(body);
+	await expect(page.locator("#todoBodyEditor")).toBeVisible();
+	await expect(page.locator("#todoBody")).toBeHidden();
+	await expect(page.locator("#todoBodyLiveTab")).toBeVisible();
+	await expect(page.locator("#todoBodyDrawTab")).toBeVisible();
+	await expect(page.locator("#todoBodyEditor .cm-live-codeblock-line")).toHaveCount(0);
+	await expect(page.locator("#todoBodyEditor .todo-notes-image")).toHaveCount(0);
+	expect(await editorText(page)).toBe(body);
 });
 
 test("y. custom fields and inline images edit together without disturbing each other", async ({ page }) => {

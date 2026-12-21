@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"regexp"
 
@@ -35,6 +36,8 @@ const (
 	ReasonDrawingTooLarge            = "drawing_too_large"
 	ReasonDrawingLimit               = "drawing_limit_reached"
 	ReasonDrawingsDisabled           = "drawings_disabled"
+	ReasonNotesInkLayoutMismatch     = "notes_ink_layout_mismatch"
+	ReasonNotesInkVersionConflict    = "notes_ink_version_conflict"
 	ReasonWallDrawingVersionConflict = "wall_drawing_version_conflict"
 )
 
@@ -149,8 +152,12 @@ func decodeStrict(raw []byte, v any) error {
 	if err := dec.Decode(v); err != nil {
 		return err
 	}
-	if dec.More() {
-		return errors.New("trailing data")
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return errors.New("trailing data")
+		}
+		return err
 	}
 	return nil
 }

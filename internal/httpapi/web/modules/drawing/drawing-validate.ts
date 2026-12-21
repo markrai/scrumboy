@@ -13,6 +13,13 @@ import {
   type DrawingPoint,
   type DrawingStroke,
 } from "./drawing-types.js";
+import {
+  isNotesInkFingerprint,
+  NOTES_INK_LAYOUT_REVISION,
+  type NotesInkDocument,
+  type NotesInkDocumentV2,
+  type NotesInkInspection,
+} from "./notes-ink-document.js";
 
 function finite(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
@@ -60,8 +67,78 @@ export type DocumentLimits = { maxStrokes: number; maxDimension: number };
 const REFERENCE_LIMITS: DocumentLimits = { maxStrokes: MAX_TODO_DRAWING_STROKES, maxDimension: MAX_DRAWING_DIMENSION };
 export const NOTES_INK_LIMITS: DocumentLimits = { maxStrokes: MAX_NOTES_INK_STROKES, maxDimension: MAX_NOTES_INK_DIMENSION };
 
-export function sanitizeNotesInk(raw: unknown): DrawingDocument | null {
-  return sanitizeDrawingDocument(raw, NOTES_INK_LIMITS);
+function exactKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
+  const keys = Object.keys(value).sort();
+  const expected = [...allowed].sort();
+  return keys.length === expected.length && keys.every((key, index) => key === expected[index]);
+}
+
+function sanitizeNotesInkV2(raw: Record<string, unknown>): NotesInkDocumentV2 | null {
+  if (!exactKeys(raw, ["layout", "strokes", "version"])) return null;
+  const layout = raw.layout;
+  if (!layout || typeof layout !== "object" || Array.isArray(layout)) return null;
+  const l = layout as Record<string, unknown>;
+  if (!exactKeys(l, ["contentFingerprint", "kind", "reference", "revision"])) return null;
+  if (l.kind !== "live-markdown" && l.kind !== "plain-text") return null;
+  if (l.revision !== NOTES_INK_LAYOUT_REVISION || !isNotesInkFingerprint(l.contentFingerprint)) return null;
+  const reference = l.reference;
+  if (!reference || typeof reference !== "object" || Array.isArray(reference)) return null;
+  const r = reference as Record<string, unknown>;
+  if (!exactKeys(r, ["geometryFingerprint", "height", "lineCount", "width"])) return null;
+  if (!finite(r.width) || !finite(r.height) || r.width <= 0 || r.height <= 0) return null;
+  if (r.width > NOTES_INK_LIMITS.maxDimension || r.height > NOTES_INK_LIMITS.maxDimension) return null;
+  if (typeof r.lineCount !== "number" || !Number.isSafeInteger(r.lineCount) || r.lineCount < 1 || r.lineCount > 20001) return null;
+  if (!isNotesInkFingerprint(r.geometryFingerprint)) return null;
+  if (!Array.isArray(raw.strokes) || raw.strokes.length > NOTES_INK_LIMITS.maxStrokes) return null;
+  const strokes: DrawingStroke[] = [];
+  const seen = new Set<string>();
+  for (const candidate of raw.strokes) {
+    const stroke = sanitizeStroke(candidate, { kind: "document", width: r.width, height: r.height });
+    if (!stroke || seen.has(stroke.id)) return null;
+    seen.add(stroke.id);
+    strokes.push(stroke);
+  }
+  return {
+    version: 2,
+    layout: {
+      kind: l.kind,
+      revision: NOTES_INK_LAYOUT_REVISION,
+      contentFingerprint: l.contentFingerprint,
+      reference: {
+        width: r.width,
+        height: r.height,
+        lineCount: r.lineCount as number,
+        geometryFingerprint: r.geometryFingerprint,
+      },
+    },
+    strokes,
+  };
+}
+
+export function inspectNotesInk(raw: unknown): NotesInkInspection {
+  if (raw == null) return { status: "none", document: null };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { status: "unsupported", document: null, version: null };
+  }
+  const version = (raw as Record<string, unknown>).version;
+  if (version === 1) {
+    const document = sanitizeDrawingDocument(raw, NOTES_INK_LIMITS);
+    return document
+      ? { status: "supported", document }
+      : { status: "unsupported", document: null, version: 1 };
+  }
+  if (version === 2) {
+    const document = sanitizeNotesInkV2(raw as Record<string, unknown>);
+    return document
+      ? { status: "supported", document }
+      : { status: "unsupported", document: null, version: 2 };
+  }
+  return { status: "unsupported", document: null, version: typeof version === "number" ? version : null };
+}
+
+export function sanitizeNotesInk(raw: unknown): NotesInkDocument | null {
+  const inspected = inspectNotesInk(raw);
+  return inspected.status === "supported" ? inspected.document : null;
 }
 
 export function sanitizeDrawingDocument(raw: unknown, limits: DocumentLimits = REFERENCE_LIMITS): DrawingDocument | null {

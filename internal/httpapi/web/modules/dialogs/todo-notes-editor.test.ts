@@ -547,6 +547,22 @@ describe("visual notes editor", () => {
       expect(ed.getValue()).toBe(body);
     });
 
+	it("keeps annotated Live syntax hidden while the selection moves", async () => {
+	  const body = "# Heading\n\n**bold** and _italic_";
+	  const ed = await editor(body);
+	  const v = view();
+	  const { EditorSelection } = (window as any).ScrumboyCodeMirror;
+	  ed.setMode("live", true, true);
+	  v.dispatch({ selection: EditorSelection.cursor(body.indexOf("bold") + 2) });
+	  await flush();
+	  expect(parent.querySelector(".cm-content")?.textContent).not.toContain("**bold**");
+	  expect(ed.dom.dataset.stableSyntax).toBe("true");
+	  v.dispatch({ selection: EditorSelection.cursor(body.indexOf("italic") + 2) });
+	  await flush();
+	  expect(parent.querySelector(".cm-content")?.textContent).not.toContain("_italic_");
+	  expect(ed.getValue()).toBe(body);
+	});
+
     it("keeps one editor and text history across every mode while Draw rejects ordinary input", async () => {
       const ed = await editor("start");
       const dom = ed.dom;

@@ -244,8 +244,7 @@ async function enableNotesInk(page: Page): Promise<void> {
 
 async function disableNotesInk(page: Page): Promise<void> {
   const live = page.locator("#todoBodyLiveTab");
-  const target = await live.isEnabled() ? live : page.locator("#todoBodyWriteTab");
-  if ((await target.getAttribute("aria-pressed")) !== "true") await target.click();
+	if ((await live.getAttribute("aria-pressed")) !== "true") await live.click();
   await expect(page.locator(NOTES_INK)).not.toHaveClass(/notes-ink-layer--drawing/);
 }
 
@@ -269,7 +268,17 @@ function inkStroke(points: number[][], id = "s1", color = "#2563eb", size = 6) {
   return { id, tool: "pen", color, size, opacity: 1, points: points.map((p) => [p[0], p[1], 0.5]), createdAt: 1 };
 }
 
-test("0. Markdown, Live, and Draw share one persistent editor and preserve text history", async ({ page }) => {
+function fnvFingerprint(text: string): string {
+  const bytes = new TextEncoder().encode(text.replace(/\r\n?/g, "\n"));
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of bytes) {
+    hash ^= BigInt(byte);
+    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  }
+  return `fnv1a64:${hash.toString(16).padStart(16, "0")}`;
+}
+
+test("0. Live and Draw share one persistent formatted editor and preserve text history", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await signIn(page);
   const body = "# Heading\n\n**bold** _italic_ ~~strike~~ `code` [link](https://example.test)\n\n- [x] task\n> quote";
@@ -285,18 +294,13 @@ test("0. Markdown, Live, and Draw share one persistent editor and preserve text 
     (window as any).__liveNotesView = (window as any).ScrumboyCodeMirror.EditorView.findFromDOM(document.querySelector("#todoBodyEditor .cm-editor"));
   });
 
-  await page.locator("#todoBodyWriteTab").click();
-  await expect(page.locator("#todoBodyWriteTab")).toHaveAttribute("aria-pressed", "true");
-  await expect(editor.locator(".cm-live-heading")).toHaveCount(0);
-  await expect(editor.locator(".cm-content")).toContainText("# Heading");
-  await page.locator("#todoBodyLiveTab").click();
   await page.locator("#todoBodyPreviewButton").click();
   await expect(page.locator("#todoBodyPreview")).toBeVisible();
   await page.locator("#todoBodyDrawTab").click();
   await expect(page.locator(NOTES_INK)).toHaveClass(/notes-ink-layer--drawing/);
   await expect(page.locator("#todoBodyDrawTab")).toHaveAttribute("aria-pressed", "true");
-  await expect(editor.locator(".cm-live-heading")).toHaveCount(0);
-  await expect(editor.locator(".cm-content")).toContainText("# Heading");
+	await expect(editor.locator(".cm-live-heading-1")).toBeVisible();
+	await expect(editor.locator(".cm-content")).not.toContainText("# Heading");
   await expect(editor.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
   await expect(page.locator(".notes-ink-tools")).toBeVisible();
   // The SVG must own pointer input in Draw mode, so focus the underlying read-only
@@ -314,8 +318,6 @@ test("0. Markdown, Live, and Draw share one persistent editor and preserve text 
   await page.keyboard.press("End");
   await page.keyboard.type(" changed");
   expect(await editorText(page)).toBe(`${body} changed`);
-  await page.locator("#todoBodyWriteTab").click();
-  await page.locator("#todoBodyLiveTab").click();
   await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
   expect(await editorText(page)).toBe(body);
   expect(await page.evaluate(() =>
@@ -326,8 +328,8 @@ test("0. Markdown, Live, and Draw share one persistent editor and preserve text 
     document.documentElement.dataset.theme = "light";
     document.documentElement.dir = "rtl";
   });
-  await page.locator("#todoBodyWriteTab").click();
-  await page.locator("#todoBodyLiveTab").click();
+	await page.locator("#todoBodyDrawTab").click();
+	await page.locator("#todoBodyLiveTab").click();
   await expect(editor.locator(".cm-live-heading-1")).toBeVisible();
   await page.evaluate(() => {
     document.documentElement.dataset.theme = "dark";
@@ -349,22 +351,25 @@ test("1. empty Story Notes accept handwriting directly, with no drawing block, i
   expect(scroller.height).toBeGreaterThan(250);
   await drawStroke(page, NOTES_SCROLLER, [0.2, 0.3], [0.7, 0.7]);
   await expect(inkPaths(page)).toHaveCount(1);
-  await expect(page.locator("#todoBodyLiveTab")).toBeDisabled();
+	await expect(page.locator("#todoBodyLiveTab")).toBeEnabled();
   expect(await editorText(page)).toBe("");
   await expect(page.locator(".drawing-modal")).toHaveCount(0);
   await expect(page.locator("#todoBodyEditor .todo-notes-drawing")).toHaveCount(0);
   await saveStory(page);
   expect(await storyBody("Blank sheet")).toBe("");
   const stored = JSON.parse(inkFor("Blank sheet")!.data);
+	expect(stored.version).toBe(2);
+	expect(stored.layout.kind).toBe("live-markdown");
   const first = stored.strokes[0].points[0];
   expect(Math.abs(first[0] - scroller.width * 0.2)).toBeLessThan(4);
   expect(Math.abs(first[1] - scroller.height * 0.3)).toBeLessThan(4);
 
   await page.reload();
   await openStory(page, main, "Blank sheet");
-  await expect(page.locator("#todoBodyLiveTab")).toBeDisabled();
+	await expect(page.locator("#todoBodyLiveTab")).toBeEnabled();
+	await expect(page.locator("#todoBodyLiveTab")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
-  await expect(page.locator("#todoBodyWriteTab")).toHaveAttribute("aria-pressed", "true");
+	await expect(page.locator("#todoBodyWriteTab")).toHaveCount(0);
   await expect(inkPaths(page)).toHaveCount(1);
   const reopened = (await page.locator(NOTES_SCROLLER).boundingBox())!;
   const pathBox = (await inkPaths(page).first().boundingBox())!;
@@ -400,8 +405,8 @@ test("2. text stays visible under ink, modes switch without losing ink, and typi
   expect(isColor(await pixelAt(page, scroller.x + 120, strokeY), BLUE)).toBe(true);
 
   await disableNotesInk(page);
-  await expect(page.locator("#todoBodyWriteTab")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#todoBodyLiveTab")).toBeDisabled();
+	await expect(page.locator("#todoBodyLiveTab")).toHaveAttribute("aria-pressed", "true");
+	await expect(page.locator("#todoBodyLiveTab")).toBeEnabled();
   await expect(inkPaths(page)).toHaveCount(1);
   await enableNotesInk(page);
   await line(page, scroller.x + 40, scroller.y + scroller.height - 60, scroller.x + 300, scroller.y + scroller.height - 50);
@@ -412,8 +417,13 @@ test("2. text stays visible under ink, modes switch without losing ink, and typi
   await page.keyboard.type(" typed");
   expect(await editorText(page)).toBe("Alpha line typed\nBeta line\nGamma line");
   await expect(inkPaths(page)).toHaveCount(2);
+	await expect(page.locator(".notes-ink-notice")).toContainText("retained but hidden");
+	await expect(page.locator("#todoBodyDrawTab")).toBeDisabled();
+	await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+	expect(await editorText(page)).toBe("Alpha line\nBeta line\nGamma line");
+	await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
   await saveStory(page);
-  expect(await storyBody("Text and ink")).toBe("Alpha line typed\nBeta line\nGamma line");
+	expect(await storyBody("Text and ink")).toBe("Alpha line\nBeta line\nGamma line");
   expect(JSON.parse(inkFor("Text and ink")!.data).strokes).toHaveLength(2);
 });
 
@@ -440,7 +450,8 @@ test("3. long Notes scroll with ink attached to document coordinates", async ({ 
   expect(stored.strokes).toHaveLength(2);
   expect(stored.strokes[1].points[0][1]).toBeGreaterThan(380);
   expect(stored.strokes[0].points[0][1]).toBeLessThan(80);
-  expect(stored.height).toBeGreaterThan(400);
+	expect(stored.version).toBe(2);
+	expect(stored.layout.reference.height).toBeGreaterThan(400);
 });
 
 test("4. handwriting draws over embedded images", async ({ page }) => {
@@ -460,7 +471,10 @@ test("4. handwriting draws over embedded images", async ({ page }) => {
   await expect(inkPaths(page)).toHaveCount(1);
   expect(isColor(await pixelAt(page, imgBox.x + imgBox.width / 2, y), BLUE)).toBe(true);
   await saveStory(page);
-  expect(JSON.parse(inkFor("Image sketch")!.data).strokes).toHaveLength(1);
+	const storedImageInk = JSON.parse(inkFor("Image sketch")!.data);
+	expect(storedImageInk.version).toBe(2);
+	expect(storedImageInk.layout.kind).toBe("live-markdown");
+	expect(storedImageInk.strokes).toHaveLength(1);
   expect(await storyBody("Image sketch")).toBe(`Before\n\n![shot](${asset})\n\nAfter`);
 });
 
@@ -584,6 +598,59 @@ test("8. archive export and import restore Notes ink on the imported stories", a
   await page.goto(`${main.url}/${copy.slug}`);
   await page.locator(".card[data-todo-local-id]", { hasText: "Text and ink" }).first().click();
   await expect(page.locator(`${NOTES_INK} g.drawing-strokes path`)).toHaveCount(2);
+	await page.goto(`${main.url}/${copy.slug}`);
+	await page.locator(".card[data-todo-local-id]", { hasText: "Image sketch" }).first().click();
+	const importedImage = page.locator("#todoBodyEditor .todo-notes-image img").first();
+	await expect.poll(() => importedImage.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+	const importedImageRow = query<{ body: string; data: string }>(main,
+	  "SELECT t.body, i.data FROM todo_notes_ink i JOIN todos t ON t.id = i.todo_id JOIN projects p ON p.id = t.project_id WHERE p.slug = ? AND t.title = 'Image sketch'",
+	  copy.slug,
+	)[0];
+	const importedImageDoc = JSON.parse(importedImageRow.data);
+	expect(importedImageDoc.layout.contentFingerprint).toBe(fnvFingerprint(importedImageRow.body));
+	const renderedIdentity = await page.evaluate(() => {
+	  const scroller = document.querySelector<HTMLElement>("#todoBodyEditor .cm-scroller")!;
+	  const content = document.querySelector<HTMLElement>("#todoBodyEditor .cm-content")!;
+	  const view = (window as any).ScrumboyCodeMirror.EditorView.findFromDOM(document.querySelector("#todoBodyEditor .cm-editor"));
+	  const style = getComputedStyle(content);
+	  const signature = [Math.ceil(scroller.clientWidth), view.state.doc.lines, style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.letterSpacing, style.direction].join(";");
+	  const bytes = new TextEncoder().encode(signature);
+	  let hash = 0xcbf29ce484222325n;
+	  for (const byte of bytes) {
+		hash ^= BigInt(byte);
+		hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+	  }
+	  return { width: Math.ceil(scroller.clientWidth), lineCount: view.state.doc.lines, geometryFingerprint: `fnv1a64:${hash.toString(16).padStart(16, "0")}` };
+	});
+	expect(renderedIdentity).toEqual({
+	  width: importedImageDoc.layout.reference.width,
+	  lineCount: importedImageDoc.layout.reference.lineCount,
+	  geometryFingerprint: importedImageDoc.layout.reference.geometryFingerprint,
+	});
+	const importedInkGeometry = await page.evaluate(() => {
+	  const svg = document.querySelector<SVGSVGElement>("#todoBodyEditor svg.notes-ink-layer")!;
+	  const group = svg.querySelector<SVGGElement>("g.drawing-strokes")!;
+	  const path = group.querySelector<SVGPathElement>("path")!;
+	  const pathRect = path.getBoundingClientRect();
+	  const svgRect = svg.getBoundingClientRect();
+	  return {
+		groupDisplay: group.style.display,
+		svgHeight: Number(svg.getAttribute("height")),
+		svgRect: { top: svgRect.top, bottom: svgRect.bottom, height: svgRect.height },
+		pathRect: { left: pathRect.left, right: pathRect.right, top: pathRect.top, bottom: pathRect.bottom, width: pathRect.width, height: pathRect.height },
+		notice: document.querySelector<HTMLElement>(".notes-ink-notice")?.textContent ?? "",
+	  };
+	});
+	expect(importedInkGeometry.groupDisplay).not.toBe("none");
+	expect(importedInkGeometry.notice).toBe("");
+	expect(importedInkGeometry.pathRect.width).toBeGreaterThan(300);
+	expect(importedInkGeometry.pathRect.top).toBeGreaterThanOrEqual(importedInkGeometry.svgRect.top);
+	expect(importedInkGeometry.pathRect.bottom).toBeLessThanOrEqual(importedInkGeometry.svgRect.bottom);
+	const importedStrokePixel = await pixelAt(page,
+	  (importedInkGeometry.pathRect.left + importedInkGeometry.pathRect.right) / 2,
+	  (importedInkGeometry.pathRect.top + importedInkGeometry.pathRect.bottom) / 2,
+	);
+	expect(isColor(importedStrokePixel, BLUE)).toBe(true);
 });
 
 test("9. stored image annotations and standalone drawings still render, with no editing entry points", async ({ page }) => {
@@ -892,17 +959,21 @@ test("16. drawing remains available with Markdown and inline images disabled", a
   await owner.json("POST", `/api/board/${slug}/todos`, { title: "Plain text and ink", body: "**literal**" });
   await signIn(page);
   await openStory(page, main, "Plain text and ink");
-  await expect(page.locator("#todoBodyLiveTab")).toBeHidden();
-  await expect(page.locator("#todoBodyWriteTab")).toBeHidden();
+	await expect(page.locator("#todoBodyLiveTab")).toBeVisible();
+	await expect(page.locator("#todoBodyLiveTab")).toHaveAttribute("aria-pressed", "true");
+	await expect(page.locator("#todoBodyWriteTab")).toHaveCount(0);
   await expect(page.locator("#todoBodyPreviewButton")).toBeHidden();
   await expect(page.locator("#todoBodyEditor .cm-content")).toContainText("**literal**");
   await enableNotesInk(page);
   await drawStroke(page, NOTES_SCROLLER, [0.2, 0.3], [0.7, 0.7]);
   await expect(inkPaths(page)).toHaveCount(1);
-  await page.locator("#todoBodyDrawTab").click();
+	await page.locator("#todoBodyLiveTab").click();
   await expect(page.locator(NOTES_INK)).not.toHaveClass(/notes-ink-layer--drawing/);
   await expect(page.locator("#todoBodyEditor .cm-content")).toHaveAttribute("contenteditable", "true");
   await saveStory(page);
+	const plainInk = JSON.parse(inkFor("Plain text and ink")!.data);
+	expect(plainInk.version).toBe(2);
+	expect(plainInk.layout.kind).toBe("plain-text");
   await openStory(page, main, "Plain text and ink");
   await expect(inkPaths(page)).toHaveCount(1);
   expect(await editorText(page)).toBe("**literal**");
