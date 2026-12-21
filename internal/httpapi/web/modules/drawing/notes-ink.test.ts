@@ -9,6 +9,7 @@ import type { NotesInkDocument, NotesInkDocumentV2, NotesInkSaveValue } from "./
 
 const flush = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 };
 
 function pe(type: string, x: number, y: number, pointerType = "mouse"): PointerEvent {
@@ -67,9 +68,9 @@ describe("notes ink surface", () => {
     editor = createNotesEditor({ parent, maxLength: 20000 });
     editor.setValue("Line one\nLine two");
 	  editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
-    await flush();
     Object.defineProperty(editor.scroller, "clientWidth", { configurable: true, value: 400 });
     Object.defineProperty(editor.scroller, "clientHeight", { configurable: true, value: 300 });
+    await flush();
     changes = 0;
 	ink = mountNotesInk({
 	  scroller: editor.scroller,

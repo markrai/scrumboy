@@ -38,6 +38,11 @@ const flush = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
 };
 
+const settleLayout = async () => {
+  await flush();
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+};
+
 beforeAll(async () => {
   // jsdom has no layout; CodeMirror only needs these to exist.
   const rects = () => Object.assign([], { item: () => null }) as unknown as DOMRectList;
@@ -126,6 +131,7 @@ describe("visual notes editor", () => {
       configurable: true,
       value: (position: number) => ({ from: position, length: 1, top: position + 10, height: blockHeight, type: 0 }),
     });
+    await settleLayout();
     const originalDpr = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
     try {
       Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
@@ -170,7 +176,7 @@ describe("visual notes editor", () => {
       Object.defineProperty(image, "naturalWidth", { configurable: true, value: 640 });
       Object.defineProperty(image, "naturalHeight", { configurable: true, value: 480 });
       image.dispatchEvent(new Event("load"));
-      await flush();
+      await settleLayout();
       const loaded = ed.layoutContext("live-markdown");
       expect(loaded.stable).toBe(true);
       const loadedGeometry = loaded.geometryFingerprint;

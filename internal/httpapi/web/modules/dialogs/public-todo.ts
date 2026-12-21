@@ -163,7 +163,13 @@ function sanitizedDrawings(payload: PublicTodoDrawingPayload | null): Map<string
 function renderPublicNotesSurface(container: HTMLElement, body: string, ink: NotesInkDocument, drawings: Map<string, DrawingDocument>, inlineImagesEnabled: boolean, markdownEnabled: boolean): void {
   container.className = 'public-todo__notes public-todo__notes--surface';
   container.replaceChildren();
-  const editor = createNotesEditor({ parent: container, maxLength: Math.max(20000, body.length), inlineImagesEnabled });
+  let inkController: NotesInkController | undefined;
+  const editor = createNotesEditor({
+    parent: container,
+    maxLength: Math.max(20000, body.length),
+    inlineImagesEnabled,
+    onLayoutChange: () => inkController?.layout(),
+  });
   editor.setDrawingHost({
     canEdit: () => false,
     slug: () => null,
@@ -186,7 +192,7 @@ function renderPublicNotesSurface(container: HTMLElement, body: string, ink: Not
   const noticeHost = document.createElement('div');
   noticeHost.className = 'notes-ink-tools-host notes-ink-tools-host--readonly';
   container.append(noticeHost);
-	const inkController = mountNotesInk({
+	inkController = mountNotesInk({
 	  scroller: editor.scroller,
 	  content: editor.content,
 	  noticeHost,

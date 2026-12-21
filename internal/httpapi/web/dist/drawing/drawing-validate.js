@@ -1,4 +1,4 @@
-import { MAX_DRAWING_DIMENSION, MAX_NOTES_INK_DIMENSION, MAX_NOTES_INK_STROKES, MAX_STROKE_POINTS, MAX_STROKE_SIZE, MAX_TODO_DRAWING_BYTES, MAX_TODO_DRAWING_STROKES, MAX_WORLD_COORDINATE, STROKE_COLOR_RE, STROKE_ID_RE, } from "./drawing-types.js";
+import { MAX_DRAWING_DIMENSION, MAX_NOTES_INK_BYTES, MAX_NOTES_INK_DIMENSION, MAX_NOTES_INK_STROKES, MAX_STROKE_POINTS, MAX_STROKE_SIZE, MAX_TODO_DRAWING_BYTES, MAX_TODO_DRAWING_STROKES, MAX_WORLD_COORDINATE, STROKE_COLOR_RE, STROKE_ID_RE, } from "./drawing-types.js";
 import { isNotesInkFingerprint, NOTES_INK_LAYOUT_REVISION, } from "./notes-ink-document.js";
 function finite(v) {
     return typeof v === "number" && Number.isFinite(v);
@@ -67,7 +67,7 @@ function sanitizeNotesInkV2(raw) {
         return null;
     if (l.kind !== "live-markdown" && l.kind !== "plain-text")
         return null;
-    if (l.revision !== NOTES_INK_LAYOUT_REVISION || !isNotesInkFingerprint(l.contentFingerprint))
+    if ((l.revision !== 1 && l.revision !== NOTES_INK_LAYOUT_REVISION) || !isNotesInkFingerprint(l.contentFingerprint))
         return null;
     const reference = l.reference;
     if (!reference || typeof reference !== "object" || Array.isArray(reference))
@@ -88,17 +88,28 @@ function sanitizeNotesInkV2(raw) {
     const strokes = [];
     const seen = new Set();
     for (const candidate of raw.strokes) {
-        const stroke = sanitizeStroke(candidate, { kind: "document", width: r.width, height: r.height });
+        if (!candidate || typeof candidate !== "object" || Array.isArray(candidate))
+            return null;
+        const fields = candidate;
+        const hasBy = Object.prototype.hasOwnProperty.call(fields, "by");
+        const strokeKeys = ["color", "createdAt", "id", "opacity", "points", "size", "tool", ...(hasBy ? ["by"] : [])];
+        if (!exactKeys(fields, strokeKeys))
+            return null;
+        if (!Number.isSafeInteger(fields.createdAt) || fields.createdAt < 0)
+            return null;
+        if (hasBy && !Number.isSafeInteger(fields.by))
+            return null;
+        const stroke = sanitizeStroke(fields, { kind: "document", width: r.width, height: r.height });
         if (!stroke || seen.has(stroke.id))
             return null;
         seen.add(stroke.id);
         strokes.push(stroke);
     }
-    return {
+    const document = {
         version: 2,
         layout: {
             kind: l.kind,
-            revision: NOTES_INK_LAYOUT_REVISION,
+            revision: l.revision,
             contentFingerprint: l.contentFingerprint,
             reference: {
                 width: r.width,
@@ -109,6 +120,7 @@ function sanitizeNotesInkV2(raw) {
         },
         strokes,
     };
+    return new TextEncoder().encode(JSON.stringify(document)).length <= MAX_NOTES_INK_BYTES ? document : null;
 }
 export function inspectNotesInk(raw) {
     if (raw == null)

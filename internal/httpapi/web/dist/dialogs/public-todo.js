@@ -122,7 +122,13 @@ function sanitizedDrawings(payload) {
 function renderPublicNotesSurface(container, body, ink, drawings, inlineImagesEnabled, markdownEnabled) {
     container.className = 'public-todo__notes public-todo__notes--surface';
     container.replaceChildren();
-    const editor = createNotesEditor({ parent: container, maxLength: Math.max(20000, body.length), inlineImagesEnabled });
+    let inkController;
+    const editor = createNotesEditor({
+        parent: container,
+        maxLength: Math.max(20000, body.length),
+        inlineImagesEnabled,
+        onLayoutChange: () => inkController?.layout(),
+    });
     editor.setDrawingHost({
         canEdit: () => false,
         slug: () => null,
@@ -138,15 +144,15 @@ function renderPublicNotesSurface(container, body, ink, drawings, inlineImagesEn
     let presentationKind = "plain-text";
     if (ink.version === 2 && ink.layout.kind === "live-markdown" && markdownEnabled && notesLiveMarkdownAvailable()) {
         presentationKind = "live-markdown";
-        editor.setMode("live", true, true);
+        editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
     }
     else {
-        editor.setMode("markdown", false, true);
+        editor.configure({ interaction: "edit", presentation: "source", syntax: "stable" });
     }
     const noticeHost = document.createElement('div');
     noticeHost.className = 'notes-ink-tools-host notes-ink-tools-host--readonly';
     container.append(noticeHost);
-    const inkController = mountNotesInk({
+    inkController = mountNotesInk({
         scroller: editor.scroller,
         content: editor.content,
         noticeHost,

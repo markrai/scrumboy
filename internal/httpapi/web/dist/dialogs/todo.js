@@ -147,12 +147,6 @@ function configureTodoDrawings(opts) {
                 return;
             if (!todoDrawingSession.hydrationFailed) {
                 const loadedInk = todoDrawingSession.notesInk;
-                if (loadedInk?.version === 1 || loadedInk?.version === 2 && loadedInk.layout.kind === "plain-text") {
-                    todoNotesEditor?.setMode("markdown", false, true);
-                }
-                else if (loadedInk?.version === 2 && loadedInk.layout.kind === "live-markdown" && getMarkdownNotesEnabled() && notesLiveMarkdownAvailable()) {
-                    todoNotesEditor?.setMode("live", true, true);
-                }
                 ink.setDocument(loadedInk);
                 todoDrawModeAvailable = todoDrawingsEditable;
             }
@@ -319,6 +313,10 @@ function ensureTodoNotesEditor() {
             if (ink && (ink.hasInk() || ink.isDrawing() || ink.layoutState() === "unstable"))
                 ink.layout();
         },
+        onPendingUploadChange: () => {
+            const pending = todoEditorImageUploader?.pending() ?? 0;
+            updateTodoSaveLock(pending, pending);
+        },
     });
     if (getDrawingEnabled())
         todoNotesEditor.setDrawingHost(todoDrawingHost);
@@ -424,6 +422,11 @@ function syncTodoNotesModeUI() {
     }
     if (todoBodyWriteTab)
         todoBodyWriteTab.hidden = true;
+    if (todoBodyLiveTab) {
+        const key = getMarkdownNotesEnabled() ? "todo.notes.live" : "todo.notes.text";
+        todoBodyLiveTab.setAttribute("data-i18n-text", key);
+        todoBodyLiveTab.textContent = t(key);
+    }
     if (todoBodyPreviewButton) {
         todoBodyPreviewButton.hidden = !previewEnabled;
     }
@@ -449,8 +452,11 @@ function syncTodoNotesModeUI() {
     }
     if (editorMode && todoNotesEditor) {
         const presentation = todoNotesPresentation();
-        const internalMode = presentation.liveFormatting ? editorMode : "markdown";
-        todoNotesEditor.setMode(internalMode, presentation.liveFormatting, presentation.stableSyntax);
+        todoNotesEditor.configure({
+            interaction: editorMode === "draw" ? "draw" : "edit",
+            presentation: presentation.liveFormatting ? "formatted" : "source",
+            syntax: presentation.stableSyntax ? "stable" : "contextual",
+        });
         todoNotesInk?.layout();
     }
     if (editorMode === "draw" && drawAvailable) {
@@ -497,7 +503,7 @@ function setTodoNotesMode(mode) {
 }
 /** True while note images are uploading; the dialog must not be submitted until they finish. */
 export function isTodoImageUploadPending() {
-    return (todoImageUploader?.pending() ?? 0) + (todoEditorImageUploader?.pending() ?? 0) > 0;
+    return (todoImageUploader?.pending() ?? 0) + (todoEditorImageUploader?.pending() ?? 0) > 0 || !!todoNotesEditor?.hasPendingUploads();
 }
 function updateTodoSaveLock(pending, total) {
     syncTodoNotesModeUI();
@@ -513,7 +519,7 @@ function updateTodoSaveLock(pending, total) {
             : `Uploading images (${values.done}/${values.total})…`;
         return;
     }
-    saveTodoBtn.disabled = todoSaveBlockedByPermissions;
+    saveTodoBtn.disabled = todoSaveBlockedByPermissions || !!todoNotesEditor?.hasPendingUploads();
     saveTodoBtn.textContent = hasI18nKey("common.save") ? t("common.save") : "Save";
 }
 // ensureTodoImageUploader binds paste and drop image uploads to the notes textarea and, when it
@@ -1138,6 +1144,7 @@ export async function openTodoDialog(opts) {
             return;
         refreshTodoCreatorSelectorLocale();
         refreshTodoAttachmentsLocale();
+        syncTodoNotesModeUI();
     }, { signal: todoCreatorLocaleAbort.signal });
     const overdueIndicator = document.getElementById("todoDialogOverdue");
     const syncOverdueIndicator = () => {

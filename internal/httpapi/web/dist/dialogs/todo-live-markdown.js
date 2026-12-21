@@ -17,8 +17,10 @@ function rangeExcluded(from, to, excluded) {
 export function createLiveMarkdownController(CM, excludedRanges) {
     const { Decoration, EditorView, StateEffect, StateField, WidgetType } = CM;
     const setPresentation = StateEffect.define();
-    const revealKey = (state, stableSyntax) => {
-        if (stableSyntax)
+    const revealKey = (state, configuration) => {
+        if (configuration.presentation === "source")
+            return "source";
+        if (configuration.syntax === "stable")
             return "stable";
         const tree = CM.syntaxTree(state);
         return state.selection.ranges.map((range) => {
@@ -69,8 +71,8 @@ export function createLiveMarkdownController(CM, excludedRanges) {
     const line = (ranges, state, pos, className) => {
         ranges.push(Decoration.line({ class: className }).range(state.doc.lineAt(pos).from));
     };
-    const build = (state, mode, liveFormatting, stableSyntax) => {
-        if (mode === "markdown" || !liveFormatting)
+    const build = (state, configuration) => {
+        if (configuration.presentation === "source")
             return Decoration.none;
         const ranges = [];
         const excluded = excludedRanges(state);
@@ -94,7 +96,7 @@ export function createLiveMarkdownController(CM, excludedRanges) {
                 const parentTo = parent?.to ?? node.to;
                 // Draw mode deliberately ignores the parked text selection so marker revelation cannot
                 // reflow the drawing surface. Live mode reveals the complete corresponding syntax node.
-                const active = mode === "live" && !stableSyntax && selectionTouches(state, parentFrom, parentTo);
+                const active = configuration.interaction === "edit" && configuration.syntax === "contextual" && selectionTouches(state, parentFrom, parentTo);
                 const level = headingLevel(name);
                 if (level > 0) {
                     mark(ranges, node.from, node.to, `cm-live-heading cm-live-heading-${level}`);
@@ -117,7 +119,7 @@ export function createLiveMarkdownController(CM, excludedRanges) {
                     const marks = node.node.getChildren("LinkMark");
                     if (marks.length >= 2) {
                         mark(ranges, marks[0].to, marks[1].from, "cm-live-link");
-                        if (!(mode === "live" && !stableSyntax && selectionTouches(state, node.from, node.to))) {
+                        if (!(configuration.interaction === "edit" && configuration.syntax === "contextual" && selectionTouches(state, node.from, node.to))) {
                             replace(ranges, marks[0].from, marks[0].to);
                             replace(ranges, marks[1].from, node.to);
                         }
@@ -134,7 +136,7 @@ export function createLiveMarkdownController(CM, excludedRanges) {
                     const codeText = node.node.getChild("CodeText");
                     if (codeText)
                         mark(ranges, codeText.from, codeText.to, "cm-live-codeblock");
-                    if (!(mode === "live" && !stableSyntax && selectionTouches(state, node.from, node.to))) {
+                    if (!(configuration.interaction === "edit" && configuration.syntax === "contextual" && selectionTouches(state, node.from, node.to))) {
                         const codeMarks = node.node.getChildren("CodeMark");
                         const info = node.node.getChild("CodeInfo");
                         if (codeMarks[0])
@@ -176,7 +178,7 @@ export function createLiveMarkdownController(CM, excludedRanges) {
                 }
                 else if (name === "ListMark") {
                     const item = parentName === "ListItem" ? parent : parent?.parent;
-                    const itemActive = mode === "live" && !stableSyntax && !!item && selectionTouches(state, item.from, item.to);
+                    const itemActive = configuration.interaction === "edit" && configuration.syntax === "contextual" && !!item && selectionTouches(state, item.from, item.to);
                     const task = item?.getChild("Task") ?? null;
                     if (!itemActive && task) {
                         const end = node.to < state.doc.length && state.doc.sliceString(node.to, node.to + 1) === " " ? node.to + 1 : node.to;
@@ -199,26 +201,29 @@ export function createLiveMarkdownController(CM, excludedRanges) {
         return Decoration.set(ranges, true);
     };
     const field = StateField.define({
-        create: () => ({ mode: "markdown", liveFormatting: false, stableSyntax: false, revealKey: "", decorations: Decoration.none }),
+        create: () => ({
+            configuration: { interaction: "edit", presentation: "source", syntax: "contextual" },
+            revealKey: "source",
+            decorations: Decoration.none,
+        }),
         update(value, transaction) {
-            let mode = value.mode;
-            let liveFormatting = value.liveFormatting;
-            let stableSyntax = value.stableSyntax;
+            let configuration = value.configuration;
             for (const effect of transaction.effects) {
                 if (!effect.is(setPresentation))
                     continue;
-                mode = effect.value.mode;
-                liveFormatting = effect.value.liveFormatting;
-                stableSyntax = effect.value.stableSyntax;
+                configuration = effect.value;
             }
-            const nextRevealKey = revealKey(transaction.state, stableSyntax);
-            if (mode !== value.mode ||
-                liveFormatting !== value.liveFormatting ||
-                stableSyntax !== value.stableSyntax ||
+            const nextRevealKey = revealKey(transaction.state, configuration);
+            const configurationChanged = configuration.interaction !== value.configuration.interaction ||
+                configuration.presentation !== value.configuration.presentation ||
+                configuration.syntax !== value.configuration.syntax;
+            const treeChanged = configuration.presentation === "formatted" &&
+                CM.syntaxTree(transaction.state) !== CM.syntaxTree(transaction.startState);
+            if (configurationChanged ||
                 transaction.docChanged ||
                 nextRevealKey !== value.revealKey ||
-                CM.syntaxTree(transaction.state) !== CM.syntaxTree(transaction.startState)) {
-                return { mode, liveFormatting, stableSyntax, revealKey: nextRevealKey, decorations: build(transaction.state, mode, liveFormatting, stableSyntax) };
+                treeChanged) {
+                return { configuration, revealKey: nextRevealKey, decorations: build(transaction.state, configuration) };
             }
             return value;
         },
@@ -226,8 +231,8 @@ export function createLiveMarkdownController(CM, excludedRanges) {
     });
     return {
         extension: [CM.notesMarkdownLanguage.extension, field],
-        setMode(_view, mode, liveFormatting = mode !== "markdown", stableSyntax = mode === "draw") {
-            return setPresentation.of({ mode, liveFormatting, stableSyntax });
+        configure(_view, configuration) {
+            return setPresentation.of(configuration);
         },
     };
 }
