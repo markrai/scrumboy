@@ -159,7 +159,7 @@ func TestNotesInkClearRequiresKnowledgeOfStoredFormat(t *testing.T) {
 	}
 	concurrentDoc := notesInkV2Doc(body, NotesInkLayoutLiveMarkdown, 2)
 	concurrent := keepUpdate("V2", body)
-	concurrent.NotesInk = setInk(concurrentDoc)
+	concurrent.NotesInk = setInk(notesInkReplace(t, v2, concurrentDoc))
 	if _, err := st.UpdateTodo(ctx, todo.ID, concurrent, ModeFull); err != nil {
 		t.Fatal(err)
 	}
@@ -601,5 +601,67 @@ func TestNotesInkV2StaleBodyRoundTripsWithoutBlindRebind(t *testing.T) {
 	}
 	if restored.Layout.ContentFingerprint == NotesInkContentFingerprint(restoredBody) {
 		t.Fatal("full restore blindly rebound stale ink")
+	}
+}
+
+func TestNotesInkV2ConditionalIdentityPreventsLostUpdates(t *testing.T) {
+	st, db, ctx, p := setupDrawingStore(t)
+	body := "stable"
+	original := notesInkV2Doc(body, NotesInkLayoutLiveMarkdown, 1)
+	todo, err := st.CreateTodo(ctx, p.ID, CreateTodoInput{Title: "Original", Body: body, ColumnKey: DefaultColumnBacklog, NotesInk: setInk(original)}, ModeFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, _, _ := inkRow(t, st, todo.ID)
+	identity := NotesInkIdentity([]byte(stored))
+	changedBody := "new body"
+	replacement := notesInkV2Doc(changedBody, NotesInkLayoutLiveMarkdown, 2)
+	raw := keepUpdate("Unauthorized overwrite", changedBody)
+	raw.NotesInk = setInk(replacement)
+	_, err = st.UpdateTodo(ctx, todo.ID, raw, ModeFull)
+	requireReason(t, err, ReasonNotesInkVersionConflict)
+
+	conditional := func(expected string, document json.RawMessage) NotesInkChange {
+		t.Helper()
+		payload, err := json.Marshal(map[string]any{"replace": map[string]any{"expected": expected, "document": document}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return setInk(payload)
+	}
+	update := keepUpdate("Updated", changedBody)
+	update.NotesInk = conditional(identity, replacement)
+	if _, err := st.UpdateTodo(ctx, todo.ID, update, ModeFull); err != nil {
+		t.Fatal(err)
+	}
+	after, revision, ok := inkRow(t, st, todo.ID)
+	if !ok || revision != 2 || NotesInkIdentity([]byte(after)) == identity {
+		t.Fatalf("replacement did not change identity exactly once: version=%d", revision)
+	}
+	_, err = st.UpdateTodo(ctx, todo.ID, update, ModeFull)
+	requireReason(t, err, ReasonNotesInkVersionConflict)
+	stale := keepUpdate("Stale", body)
+	stale.NotesInk = conditional(identity, original)
+	_, err = st.UpdateTodo(ctx, todo.ID, stale, ModeFull)
+	requireReason(t, err, ReasonNotesInkVersionConflict)
+	if data, v, _ := inkRow(t, st, todo.ID); data != after || v != revision {
+		t.Fatal("stale or repeated replacement changed ink")
+	}
+	var storedBody, title string
+	if err := db.QueryRow("SELECT body, title FROM todos WHERE id = ?", todo.ID).Scan(&storedBody, &title); err != nil || storedBody != changedBody || title != "Updated" {
+		t.Fatalf("conflict changed todo: body=%q title=%q err=%v", storedBody, title, err)
+	}
+	clear := keepUpdate("Updated", changedBody)
+	clear.NotesInk = setInk(json.RawMessage(fmt.Sprintf(`{"clear":%q}`, identity)))
+	_, err = st.UpdateTodo(ctx, todo.ID, clear, ModeFull)
+	requireReason(t, err, ReasonNotesInkVersionConflict)
+	clear.NotesInk = setInk(json.RawMessage(fmt.Sprintf(`{"clear":%q}`, NotesInkIdentity([]byte(after)))))
+	if _, err := st.UpdateTodo(ctx, todo.ID, clear, ModeFull); err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.UpdateTodo(ctx, todo.ID, clear, ModeFull)
+	requireReason(t, err, ReasonNotesInkVersionConflict)
+	if _, _, ok := inkRow(t, st, todo.ID); ok {
+		t.Fatal("clear retry restored ink")
 	}
 }

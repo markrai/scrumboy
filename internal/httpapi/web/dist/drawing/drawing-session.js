@@ -1,6 +1,6 @@
 import { cloneDrawing, MAX_SUBMITTED_DRAWING_BYTES } from "./drawing-types.js";
 import { drawingByteSize, inspectNotesInk, sanitizeDrawingDocument } from "./drawing-validate.js";
-import { cloneNotesInkDocument } from "./notes-ink-document.js";
+import { cloneNotesInkDocument, isNotesInkIdentity } from "./notes-ink-document.js";
 export class DrawingBudgetError extends Error {
     constructor(message) {
         super(message);
@@ -18,10 +18,14 @@ export class DrawingSession {
         this.rev = 0;
         this.failed = false;
         this.serverNotesInk = null;
+        this.serverNotesInkIdentity = null;
         this.unsupportedInkVersion = null;
     }
     get notesInk() {
         return this.serverNotesInk ? cloneNotesInkDocument(this.serverNotesInk) : null;
+    }
+    get notesInkIdentity() {
+        return this.serverNotesInkIdentity;
     }
     get unsupportedNotesInkVersion() {
         return this.unsupportedInkVersion;
@@ -62,6 +66,7 @@ export class DrawingSession {
         this.controller = controller;
         this.failed = false;
         this.serverNotesInk = null;
+        this.serverNotesInkIdentity = null;
         this.unsupportedInkVersion = null;
         const task = fetcher(url, controller.signal)
             .then((res) => {
@@ -71,6 +76,8 @@ export class DrawingSession {
             const inspected = inspectNotesInk(res?.notesInk ?? null);
             if (inspected.status === "supported") {
                 this.serverNotesInk = inspected.document;
+                const identity = res?.notesInkIdentity;
+                this.serverNotesInkIdentity = isNotesInkIdentity(identity) ? identity : null;
             }
             else if (inspected.status === "unsupported") {
                 this.unsupportedInkVersion = inspected.version;
@@ -121,6 +128,7 @@ export class DrawingSession {
         this.hydrated.clear();
         this.serverIds.clear();
         this.serverNotesInk = null;
+        this.serverNotesInkIdentity = null;
         this.unsupportedInkVersion = null;
         this.drafts.clear();
         this.rev = 0;

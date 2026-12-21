@@ -14,6 +14,9 @@ export function notesInkContentFingerprint(text) {
 export function isNotesInkFingerprint(value) {
     return typeof value === "string" && /^fnv1a64:[0-9a-f]{16}$/.test(value);
 }
+export function isNotesInkIdentity(value) {
+    return typeof value === "string" && /^sha256:[0-9a-f]{64}$/.test(value);
+}
 function cloneStrokes(strokes) {
     return strokes.map((stroke) => ({
         ...stroke,

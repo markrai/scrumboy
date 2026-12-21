@@ -94,12 +94,25 @@ describe("dialog drawing session", () => {
     expect(supported.hydrationFailed).toBe(false);
     expect(supported.notesInk).toEqual(inkV2());
     expect(supported.notesInk).not.toBe(supported.notesInk);
+    expect(supported.notesInkIdentity).toBeNull();
 
     const future = new DrawingSession();
     await future.hydrate("/x", async () => ({ drawings: {}, notesInk: { version: 99, future: true } }));
     expect(future.hydrationFailed).toBe(true);
     expect(future.unsupportedNotesInkVersion).toBe(99);
     expect(future.notesInk).toBeNull();
+  });
+
+  it("retains only the identity paired with the hydrated document", async () => {
+    const session = new DrawingSession();
+    const identity = "sha256:" + "b".repeat(64);
+    await session.hydrate("/x", async () => ({ notesInk: inkV2(), notesInkIdentity: identity }));
+    expect(session.notesInkIdentity).toBe(identity);
+    await session.hydrate("/x", async () => ({ notesInk: inkV2(), notesInkIdentity: "invalid" }));
+    expect(session.notesInkIdentity).toBeNull();
+    await session.hydrate("/x", async () => ({ notesInk: inkV2(), notesInkIdentity: identity }));
+    session.clear();
+    expect(session.notesInkIdentity).toBeNull();
   });
 
   it("strictly validates v2 layout metadata without changing shared drawing validation", () => {

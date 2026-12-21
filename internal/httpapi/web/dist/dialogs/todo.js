@@ -147,7 +147,7 @@ function configureTodoDrawings(opts) {
                 return;
             if (!todoDrawingSession.hydrationFailed) {
                 const loadedInk = todoDrawingSession.notesInk;
-                ink.setDocument(loadedInk);
+                ink.setDocument(loadedInk, todoDrawingSession.notesInkIdentity);
                 todoDrawModeAvailable = todoDrawingsEditable;
             }
             else {

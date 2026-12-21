@@ -33,10 +33,11 @@ export type NotesInkDocumentV2 = {
 export type NotesInkDocument = NotesInkDocumentV1 | NotesInkDocumentV2;
 
 /** Mutation-only envelope. The server clears only when this complete identity still matches. */
-export type NotesInkClearRequest = { clear: NotesInkDocument };
+export type NotesInkExpected = NotesInkDocument | string;
+export type NotesInkClearRequest = { clear: NotesInkExpected };
 /** Mutation-only envelope. The server replaces only when the loaded document still matches. */
 export type NotesInkReplaceRequest = {
-  replace: { expected: NotesInkDocument; document: NotesInkDocument };
+  replace: { expected: NotesInkExpected; document: NotesInkDocument };
 };
 export type NotesInkSaveValue = NotesInkDocument | NotesInkClearRequest | NotesInkReplaceRequest;
 
@@ -72,6 +73,10 @@ export function notesInkContentFingerprint(text: string): string {
 
 export function isNotesInkFingerprint(value: unknown): value is string {
   return typeof value === "string" && /^fnv1a64:[0-9a-f]{16}$/.test(value);
+}
+
+export function isNotesInkIdentity(value: unknown): value is string {
+  return typeof value === "string" && /^sha256:[0-9a-f]{64}$/.test(value);
 }
 
 function cloneStrokes(strokes: readonly DrawingStroke[]): DrawingStroke[] {

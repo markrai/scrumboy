@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -37,7 +38,116 @@ const (
 	NotesInkLayoutPlainText    = "plain-text"
 )
 
-var notesInkFingerprintRe = regexp.MustCompile(`^fnv1a64:[0-9a-f]{16}$`)
+var notesInkFingerprintRe = regexp.MustCompile(`^fnv1a64:[0-9a-f]{16}package store
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"regexp"
+	"strings"
+)
+
+const (
+	MaxNotesInkStrokes     = 1000
+	MaxNotesInkBytes       = 512 * 1024
+	maxNotesInkDimension   = 200000
+	notesInkLayoutRevision = 2
+	maxNotesInkLineCount   = 20001
+)
+
+var notesInkLimits = drawingLimits{maxBytes: MaxNotesInkBytes, maxStrokes: MaxNotesInkStrokes, maxDimension: maxNotesInkDimension}
+
+type NotesInkChange struct {
+	Present bool
+	Data    json.RawMessage
+}
+
+func (c NotesInkChange) clears() bool {
+	trimmed := bytes.TrimSpace(c.Data)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
+}
+
+const (
+	NotesInkLayoutLiveMarkdown = "live-markdown"
+	NotesInkLayoutPlainText    = "plain-text"
+)
+
+)
+var notesInkIdentityRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}package store
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"regexp"
+	"strings"
+)
+
+const (
+	MaxNotesInkStrokes     = 1000
+	MaxNotesInkBytes       = 512 * 1024
+	maxNotesInkDimension   = 200000
+	notesInkLayoutRevision = 2
+	maxNotesInkLineCount   = 20001
+)
+
+var notesInkLimits = drawingLimits{maxBytes: MaxNotesInkBytes, maxStrokes: MaxNotesInkStrokes, maxDimension: maxNotesInkDimension}
+
+type NotesInkChange struct {
+	Present bool
+	Data    json.RawMessage
+}
+
+func (c NotesInkChange) clears() bool {
+	trimmed := bytes.TrimSpace(c.Data)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
+}
+
+const (
+	NotesInkLayoutLiveMarkdown = "live-markdown"
+	NotesInkLayoutPlainText    = "plain-text"
+)
+
+)
+
+func NotesInkIdentity(raw []byte) string {
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
+}
+
+type notesInkExpected struct {
+	identity  string
+	canonical []byte
+}
+
+func (e notesInkExpected) matches(raw, canonical []byte) bool {
+	if e.identity != "" {
+		return e.identity == NotesInkIdentity(raw)
+	}
+	return bytes.Equal(e.canonical, canonical)
+}
+
+func parseNotesInkExpected(raw []byte) (notesInkExpected, error) {
+	var identity string
+	if err := json.Unmarshal(raw, &identity); err == nil && notesInkIdentityRe.MatchString(identity) {
+		return notesInkExpected{identity: identity}, nil
+	}
+	_, canonical, err := ParseNotesInkDocument(raw)
+	if err != nil {
+		return notesInkExpected{}, err
+	}
+	return notesInkExpected{canonical: canonical}, nil
+}
 
 type NotesInkReferenceGeometry struct {
 	Width               float64 `json:"width"`
@@ -166,61 +276,58 @@ func validateNotesInkBody(doc NotesInkDocument, body string) error {
 	return nil
 }
 
-func parseNotesInkClearRequest(raw []byte) ([]byte, bool, error) {
+func parseNotesInkClearRequest(raw []byte) (notesInkExpected, bool, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, false, nil
+		return notesInkExpected{}, false, nil
 	}
 	expected, ok := fields["clear"]
 	if !ok {
-		return nil, false, nil
+		return notesInkExpected{}, false, nil
 	}
 	if len(fields) != 1 {
-		return nil, true, drawingError(ReasonInvalidDrawing, "invalid notes ink clear request")
+		return notesInkExpected{}, true, drawingError(ReasonInvalidDrawing, "invalid notes ink clear request")
 	}
-	_, canonical, err := ParseNotesInkDocument(expected)
+	identity, err := parseNotesInkExpected(expected)
 	if err != nil {
-		return nil, true, drawingError(ReasonInvalidDrawing, "invalid notes ink clear identity")
+		return notesInkExpected{}, true, drawingError(ReasonInvalidDrawing, "invalid notes ink clear identity")
 	}
-	return canonical, true, nil
+	return identity, true, nil
 }
 
-func parseNotesInkReplaceRequest(raw []byte) (expectedCanonical, documentCanonical []byte, requested bool, err error) {
+func parseNotesInkReplaceRequest(raw []byte) (expected notesInkExpected, documentCanonical []byte, requested bool, err error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, nil, false, nil
+		return notesInkExpected{}, nil, false, nil
 	}
 	replaceRaw, ok := fields["replace"]
 	if !ok {
-		return nil, nil, false, nil
+		return notesInkExpected{}, nil, false, nil
 	}
 	if len(fields) != 1 {
-		return nil, nil, true, drawingError(ReasonInvalidDrawing, "invalid notes ink replace request")
+		return notesInkExpected{}, nil, true, drawingError(ReasonInvalidDrawing, "invalid notes ink replace request")
 	}
 	var replaceFields map[string]json.RawMessage
 	if err := json.Unmarshal(replaceRaw, &replaceFields); err != nil || len(replaceFields) != 2 {
-		return nil, nil, true, drawingError(ReasonInvalidDrawing, "invalid notes ink replace request")
+		return notesInkExpected{}, nil, true, drawingError(ReasonInvalidDrawing, "invalid notes ink replace request")
 	}
 	expectedRaw, expectedOK := replaceFields["expected"]
 	documentRaw, documentOK := replaceFields["document"]
 	if !expectedOK || !documentOK {
-		return nil, nil, true, drawingError(ReasonInvalidDrawing, "invalid notes ink replace request")
+		return notesInkExpected{}, nil, true, drawingError(ReasonInvalidDrawing, "invalid notes ink replace request")
 	}
-	expectedDoc, expectedCanonical, err := ParseNotesInkDocument(expectedRaw)
+	expected, err = parseNotesInkExpected(expectedRaw)
 	if err != nil {
-		return nil, nil, true, drawingError(ReasonInvalidDrawing, "invalid notes ink replace identity")
+		return notesInkExpected{}, nil, true, drawingError(ReasonInvalidDrawing, "invalid notes ink replace identity")
 	}
 	documentDoc, documentCanonical, err := ParseNotesInkDocument(documentRaw)
 	if err != nil {
-		return nil, nil, true, err
+		return notesInkExpected{}, nil, true, err
 	}
 	if len(documentDoc.Strokes) == 0 {
-		return nil, nil, true, drawingError(ReasonInvalidDrawing, "notes ink replacement cannot be empty")
+		return notesInkExpected{}, nil, true, drawingError(ReasonInvalidDrawing, "notes ink replacement cannot be empty")
 	}
-	if expectedDoc.Version != documentDoc.Version {
-		return nil, nil, true, drawingConflict(ReasonNotesInkVersionConflict, "notes ink format cannot be changed by replacement")
-	}
-	return expectedCanonical, documentCanonical, true, nil
+	return expected, documentCanonical, true, nil
 }
 
 func (s *Store) syncTodoNotesInkTx(ctx context.Context, tx *sql.Tx, projectID, todoID int64, body string, change NotesInkChange, nowMs int64) error {
@@ -260,7 +367,7 @@ func (s *Store) syncTodoNotesInkTx(ctx context.Context, tx *sql.Tx, projectID, t
 			return drawingConflict(ReasonNotesInkVersionConflict, "notes ink changed before it could be cleared")
 		}
 		_, existingCanonical, parseErr := ParseNotesInkDocument([]byte(existing))
-		if parseErr != nil || !bytes.Equal(existingCanonical, expectedClear) {
+		if parseErr != nil || !expectedClear.matches([]byte(existing), existingCanonical) {
 			return drawingConflict(ReasonNotesInkVersionConflict, "notes ink changed before it could be cleared")
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM todo_notes_ink WHERE todo_id = ? AND project_id = ?`, todoID, projectID); err != nil {
@@ -276,13 +383,16 @@ func (s *Store) syncTodoNotesInkTx(ctx context.Context, tx *sql.Tx, projectID, t
 		if !exists {
 			return drawingConflict(ReasonNotesInkVersionConflict, "notes ink changed before it could be replaced")
 		}
-		_, existingCanonical, parseErr := ParseNotesInkDocument([]byte(existing))
-		if parseErr != nil || !bytes.Equal(existingCanonical, expectedReplace) {
+		existingDoc, existingCanonical, parseErr := ParseNotesInkDocument([]byte(existing))
+		if parseErr != nil || !expectedReplace.matches([]byte(existing), existingCanonical) {
 			return drawingConflict(ReasonNotesInkVersionConflict, "notes ink changed before it could be replaced")
 		}
 		doc, _, parseErr := ParseNotesInkDocument(replacement)
 		if parseErr != nil {
 			return parseErr
+		}
+		if existingDoc.Version != doc.Version {
+			return drawingConflict(ReasonNotesInkVersionConflict, "notes ink format cannot be changed by replacement")
 		}
 		if err := validateNotesInkBody(doc, body); err != nil {
 			return err
@@ -315,7 +425,7 @@ func (s *Store) syncTodoNotesInkTx(ctx context.Context, tx *sql.Tx, projectID, t
 		}
 		return nil
 	}
-	existingDoc, _, parseErr := ParseNotesInkDocument([]byte(existing))
+	existingDoc, existingCanonical, parseErr := ParseNotesInkDocument([]byte(existing))
 	if parseErr != nil {
 		return drawingConflict(ReasonNotesInkVersionConflict, "notes ink format changed; reload before editing handwriting")
 	}
@@ -325,10 +435,10 @@ func (s *Store) syncTodoNotesInkTx(ctx context.Context, tx *sql.Tx, projectID, t
 	if err := validateNotesInkBody(doc, body); err != nil {
 		return err
 	}
-	if existing == string(canonical) {
+	if bytes.Equal(existingCanonical, canonical) {
 		return nil
 	}
-	if existingDoc.Version != doc.Version {
+	if existingDoc.Version != doc.Version || existingDoc.Version == 2 {
 		return drawingConflict(ReasonNotesInkVersionConflict, "notes ink format changed; reload before editing handwriting")
 	}
 	if _, err := tx.ExecContext(ctx,

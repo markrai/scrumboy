@@ -1,6 +1,6 @@
 import { cloneDrawing, MAX_SUBMITTED_DRAWING_BYTES, type DrawingDocument } from "./drawing-types.js";
 import { drawingByteSize, inspectNotesInk, sanitizeDrawingDocument } from "./drawing-validate.js";
-import { cloneNotesInkDocument, type NotesInkDocument } from "./notes-ink-document.js";
+import { cloneNotesInkDocument, isNotesInkIdentity, type NotesInkDocument } from "./notes-ink-document.js";
 
 export type DrawingFetcher = (url: string, signal: AbortSignal) => Promise<unknown>;
 
@@ -21,10 +21,15 @@ export class DrawingSession {
   private rev = 0;
   private failed = false;
   private serverNotesInk: NotesInkDocument | null = null;
+  private serverNotesInkIdentity: string | null = null;
   private unsupportedInkVersion: number | null = null;
 
   get notesInk(): NotesInkDocument | null {
     return this.serverNotesInk ? cloneNotesInkDocument(this.serverNotesInk) : null;
+  }
+
+  get notesInkIdentity(): string | null {
+    return this.serverNotesInkIdentity;
   }
 
   get unsupportedNotesInkVersion(): number | null {
@@ -76,6 +81,7 @@ export class DrawingSession {
     this.controller = controller;
     this.failed = false;
 	this.serverNotesInk = null;
+    this.serverNotesInkIdentity = null;
 	this.unsupportedInkVersion = null;
     const task = fetcher(url, controller.signal)
       .then((res) => {
@@ -84,6 +90,8 @@ export class DrawingSession {
         const inspected = inspectNotesInk((res as { notesInk?: unknown } | null)?.notesInk ?? null);
         if (inspected.status === "supported") {
           this.serverNotesInk = inspected.document;
+          const identity = (res as { notesInkIdentity?: unknown } | null)?.notesInkIdentity;
+          this.serverNotesInkIdentity = isNotesInkIdentity(identity) ? identity : null;
         } else if (inspected.status === "unsupported") {
           this.unsupportedInkVersion = inspected.version;
           this.failed = true;
@@ -132,6 +140,7 @@ export class DrawingSession {
     this.hydrated.clear();
     this.serverIds.clear();
     this.serverNotesInk = null;
+    this.serverNotesInkIdentity = null;
     this.unsupportedInkVersion = null;
     this.drafts.clear();
     this.rev = 0;

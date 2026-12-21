@@ -226,7 +226,7 @@ function configureTodoDrawings(opts: { editable: boolean; slug: string | null; l
       if (generation !== todoDialogOpenGeneration || !ink) return;
       if (!todoDrawingSession.hydrationFailed) {
 		const loadedInk = todoDrawingSession.notesInk;
-		ink.setDocument(loadedInk);
+		ink.setDocument(loadedInk, todoDrawingSession.notesInkIdentity);
         todoDrawModeAvailable = todoDrawingsEditable;
       } else {
         todoDrawModeAvailable = false;

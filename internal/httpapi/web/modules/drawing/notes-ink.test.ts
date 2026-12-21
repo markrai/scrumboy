@@ -323,6 +323,32 @@ describe("notes ink surface", () => {
     expect(replacement?.version).toBe(2);
     if (replacement?.version !== 2) throw new Error("expected Notes Ink v2 replacement");
     expect(replacement.layout.contentFingerprint).not.toBe(original.layout.contentFingerprint);
+
+    toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__clear")!.click();
+    expect(ink.saveValue()).toEqual({ clear: original });
+    toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__undo")!.click();
+    expect(ink.saveValue()).toEqual(value);
+  });
+
+  it("uses the loaded server identity through repeated edits and clearing", () => {
+    const identity = "sha256:" + "a".repeat(64);
+    ink.setDocument(inkDoc(), identity);
+    ink.setDrawing(true);
+    scrollTo(0);
+    draw(60, 60, 160, 60);
+    const first = ink.saveValue();
+    expect(first && "replace" in first ? first.replace.expected : null).toBe(identity);
+    toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__clear")!.click();
+    expect(ink.saveValue()).toEqual({ clear: identity });
+    draw(70, 80, 170, 80);
+    const second = ink.saveValue();
+    expect(second && "replace" in second ? second.replace.expected : null).toBe(identity);
+    toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__clear")!.click();
+    expect(ink.saveValue()).toEqual({ clear: identity });
+    ink.setDocument(null);
+    draw(60, 60, 160, 60);
+    const fresh = ink.saveValue();
+    expect(fresh && "version" in fresh).toBe(true);
   });
 
   it("swallows editor pointer handling while drawing so text is not selected", () => {

@@ -20,6 +20,7 @@ import {
 } from "./drawing-types.js";
 import {
   cloneNotesInkDocument,
+  isNotesInkIdentity,
   type NotesInkDocument,
   type NotesInkSaveValue,
   type NotesInkDocumentV2,
@@ -45,7 +46,7 @@ export type NotesInkHost = {
 export type NotesInkLayoutState = "empty" | "legacy" | "compatible" | "unstable" | "incompatible";
 
 export type NotesInkController = {
-  setDocument(doc: NotesInkDocument | null): void;
+  setDocument(doc: NotesInkDocument | null, identity?: string | null): void;
   getDocument(): NotesInkDocument | null;
   saveValue(): NotesInkSaveValue | undefined;
   isDirty(): boolean;
@@ -114,12 +115,11 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
   let baseline = "[]";
 	let sourceDocument: NotesInkDocument | null = null;
 	let baselineDocument: NotesInkDocument | null = null;
-	let pendingClearDocument: NotesInkDocument | null = null;
+  let baselineIdentity: string | null = null;
   let referenceWidth = 0;
   type InkHistoryState = {
     strokes: DrawingStroke[];
     sourceDocument: NotesInkDocument | null;
-    pendingClearDocument: NotesInkDocument | null;
   };
   let past: InkHistoryState[] = [];
   let future: InkHistoryState[] = [];
@@ -142,13 +142,11 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
   const snapshot = (): InkHistoryState => ({
     strokes: cloneStrokes(strokes),
     sourceDocument: sourceDocument ? cloneNotesInkDocument(sourceDocument) : null,
-    pendingClearDocument: pendingClearDocument ? cloneNotesInkDocument(pendingClearDocument) : null,
   });
 
   const restoreSnapshot = (state: InkHistoryState) => {
     strokes = cloneStrokes(state.strokes);
     sourceDocument = state.sourceDocument ? cloneNotesInkDocument(state.sourceDocument) : null;
-    pendingClearDocument = state.pendingClearDocument ? cloneNotesInkDocument(state.pendingClearDocument) : null;
   };
 
 	const measuredGeometry = (providedContext?: NotesInkLayoutContext): { reference: NotesInkReferenceGeometry; context: NotesInkLayoutContext } | null => {
@@ -475,7 +473,6 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
       if (past.length > 100) past.shift();
       future = [];
       eraseSnapshot = null;
-	  if (strokes.length === 0 && sourceDocument) pendingClearDocument = cloneNotesInkDocument(sourceDocument);
       changed();
     },
     onEraseCancel: () => {
@@ -542,7 +539,8 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
 
   clearRetainedBtn.addEventListener("click", () => {
     if (computeLayoutState() !== "incompatible" || sourceDocument?.version !== 2 || !editable || locked) return;
-    const expected = JSON.stringify(sourceDocument);
+    const expected = sourceDocument;
+    const expectedRevision = rev;
     clearRetainedBtn.disabled = true;
     void showConfirmDialog(
       label("drawing.notesClearRetainedConfirm", "Clear the retained handwriting? This removes the strokes only when you save this story."),
@@ -550,9 +548,8 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
       clearLabel,
       "danger",
     ).then((confirmed) => {
-      if (!confirmed || destroyed || !sourceDocument || JSON.stringify(sourceDocument) !== expected) return;
+      if (!confirmed || destroyed || !editable || locked || sourceDocument !== expected || rev !== expectedRevision) return;
       pushHistory();
-      pendingClearDocument = cloneNotesInkDocument(sourceDocument);
       sourceDocument = null;
       strokes = [];
       inspectRetained = false;
@@ -579,7 +576,6 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
   clearBtn.addEventListener("click", () => {
     if (strokes.length === 0) return;
     pushHistory();
-	if (sourceDocument) pendingClearDocument = cloneNotesInkDocument(sourceDocument);
     strokes = [];
     changed();
   });
@@ -588,12 +584,12 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
   layout();
 
   return {
-    setDocument(doc: NotesInkDocument | null) {
+    setDocument(doc: NotesInkDocument | null, identity?: string | null) {
       if (pointer.isActive()) pointer.abortActive("user-cancel");
       strokes = doc ? cloneStrokes(doc.strokes) : [];
 	  sourceDocument = doc ? cloneNotesInkDocument(doc) : null;
 	  baselineDocument = doc ? cloneNotesInkDocument(doc) : null;
-	  pendingClearDocument = null;
+      baselineIdentity = doc && isNotesInkIdentity(identity) ? identity : null;
 	  inspectRetained = false;
 	  referenceWidth = doc?.version === 1 ? doc.width : 0;
       baseline = JSON.stringify(strokes);
@@ -612,13 +608,11 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
     },
     saveValue() {
       if (JSON.stringify(strokes) === baseline) return undefined;
-	  if (strokes.length === 0 && pendingClearDocument) return { clear: cloneNotesInkDocument(pendingClearDocument) };
-	  const document = makeDocument(strokes);
-	  if (!document) return undefined;
-	  const expected = pendingClearDocument ?? baselineDocument;
-	  return expected
-		? { replace: { expected: cloneNotesInkDocument(expected), document } }
-		: document;
+      const expected = baselineIdentity ?? (baselineDocument ? cloneNotesInkDocument(baselineDocument) : null);
+      if (strokes.length === 0) return expected ? { clear: expected } : undefined;
+      const document = makeDocument(strokes);
+      if (!document) return undefined;
+      return expected ? { replace: { expected, document } } : document;
     },
     isDirty: () => JSON.stringify(strokes) !== baseline,
     hasInk: () => strokes.length > 0,
