@@ -185,6 +185,7 @@ export async function prepareTodoNotesInkForSave() {
     await todoDrawingSession.whenReady();
     if (todoDrawingSession.hydrationFailed)
         throw drawingsLoadFailedError();
+    todoNotesInk.layout();
     if (todoNotesInk.isDirty() && todoNotesInk.hasInk() && todoNotesInk.layoutState() !== "legacy" && todoNotesInk.layoutState() !== "compatible") {
         throw new Error(drawingText("drawing.notesLayoutMismatchSave", "Handwriting cannot be saved against the changed notes layout. Revert the notes or clear the handwriting before saving."));
     }

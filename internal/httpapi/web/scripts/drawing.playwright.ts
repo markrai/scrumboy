@@ -427,6 +427,60 @@ test("2. text stays visible under ink, modes switch without losing ink, and typi
   expect(JSON.parse(inkFor("Text and ink")!.data).strokes).toHaveLength(2);
 });
 
+test("2a. safe appended prose preserves saved strokes and rebinds the content identity", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signIn(page);
+  const title = "Append compatible ink";
+  const body = "Alpha line\nBeta line\nGamma line\nDelta line\nLast line";
+  await owner.json("POST", `/api/board/${slug}/todos`, { title, body });
+  await openStory(page, main, title);
+  await enableNotesInk(page);
+  const first = (await page.locator("#todoBodyEditor .cm-line").first().boundingBox())!;
+  const scroller = (await page.locator(NOTES_SCROLLER).boundingBox())!;
+  const y = first.y + first.height / 2;
+  await line(page, scroller.x + 30, y, scroller.x + 180, y);
+  await expect(inkPaths(page)).toHaveCount(1);
+  await saveStory(page);
+  const original = JSON.parse(inkFor(title)!.data);
+
+  await openStory(page, main, title);
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
+  await expect(inkPaths(page).first()).toBeVisible();
+  const originalPath = await inkPaths(page).first().getAttribute("d");
+  await page.locator("#todoBodyEditor .cm-line").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("More text");
+  const appended = body + "\nMore text";
+  expect(await editorText(page)).toBe(appended);
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
+  await expect(inkPaths(page).first()).toBeVisible();
+  expect(await inkPaths(page).first().getAttribute("d")).toBe(originalPath);
+
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+  if (await editorText(page) !== body) {
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+  }
+  expect(await editorText(page)).toBe(body);
+  await expect(inkPaths(page).first()).toBeVisible();
+  await page.locator("#todoBodyEditor .cm-line").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("More text");
+  expect(await editorText(page)).toBe(appended);
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
+  await saveStory(page);
+  const saved = JSON.parse(inkFor(title)!.data);
+  expect(await storyBody(title)).toBe(appended);
+  expect(saved.strokes).toEqual(original.strokes);
+  expect(saved.layout.contentFingerprint).toBe(fnvFingerprint(appended));
+  expect(saved.layout.revision).toBe(original.layout.revision);
+  await openStory(page, main, title);
+  await expect(inkPaths(page).first()).toBeVisible();
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
+  expect(await inkPaths(page).first().getAttribute("d")).toBe(originalPath);
+});
+
 test("2b. incompatible handwriting can be inspected, deliberately cleared, cancelled, and safely redrawn", async ({ page }) => {
   await signIn(page);
   await owner.json("POST", `/api/board/${slug}/todos`, { title: "Recover retained ink", body: "Original geometry" });

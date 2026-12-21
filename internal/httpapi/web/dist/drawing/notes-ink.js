@@ -6,7 +6,7 @@ import { DRAWING_COLORS, DRAWING_SIZES } from "./drawing-palette.js";
 import { bindDrawingPointer } from "./drawing-pointer.js";
 import { createLucideIcon, renderStrokesInto, SVG_NS, updatePreviewPath } from "./drawing-svg.js";
 import { HIGHLIGHTER_OPACITY, MAX_NOTES_INK_BYTES, MAX_NOTES_INK_STROKES, newStrokeId, PEN_OPACITY, stripScreenKept, } from "./drawing-types.js";
-import { cloneNotesInkDocument, isNotesInkIdentity, } from "./notes-ink-document.js";
+import { cloneNotesInkDocument, canPreserveNotesInkAppend, isNotesInkIdentity, } from "./notes-ink-document.js";
 export const NOTES_INK_EXTEND_PX = 48;
 export const NOTES_INK_REFLOW_TOLERANCE_PX = 24;
 function label(key, fallback) {
@@ -58,6 +58,7 @@ export function mountNotesInk(host) {
     let sourceDocument = null;
     let baselineDocument = null;
     let baselineIdentity = null;
+    let appendProof = null;
     let referenceWidth = 0;
     let past = [];
     let future = [];
@@ -79,10 +80,12 @@ export function mountNotesInk(host) {
     const snapshot = () => ({
         strokes: cloneStrokes(strokes),
         sourceDocument: sourceDocument ? cloneNotesInkDocument(sourceDocument) : null,
+        appendProof,
     });
     const restoreSnapshot = (state) => {
         strokes = cloneStrokes(state.strokes);
         sourceDocument = state.sourceDocument ? cloneNotesInkDocument(state.sourceDocument) : null;
+        appendProof = state.appendProof;
     };
     const measuredGeometry = (providedContext) => {
         const context = providedContext ?? host.getLayoutContext?.();
@@ -104,6 +107,35 @@ export function mountNotesInk(host) {
             },
         };
     };
+    const compatibleV2Layout = (context) => {
+        if (sourceDocument?.version !== 2)
+            return null;
+        const layout = sourceDocument.layout;
+        if (layout.kind !== context.kind)
+            return null;
+        const measured = measuredGeometry(context);
+        if (!measured || layout.reference.width !== measured.reference.width)
+            return null;
+        if (layout.contentFingerprint === context.contentFingerprint && layout.reference.lineCount === context.lineCount &&
+            (layout.revision === 1 || layout.revision === 2 || layout.revision === context.revision) &&
+            layout.reference.geometryFingerprint === measured.reference.geometryFingerprint) {
+            if (!appendProof && editable && layout.revision === context.revision) {
+                appendProof = context.appendSnapshot?.() ?? null;
+            }
+            return layout;
+        }
+        if (!editable || layout.revision !== context.revision || !appendProof)
+            return null;
+        const current = context.appendSnapshot?.();
+        if (!current || !canPreserveNotesInkAppend(appendProof, current, strokes))
+            return null;
+        return {
+            kind: layout.kind,
+            revision: layout.revision,
+            contentFingerprint: context.contentFingerprint,
+            reference: measured.reference,
+        };
+    };
     const computeLayoutState = () => {
         if (strokes.length === 0 && !sourceDocument)
             return measuredGeometry() ? "empty" : "unstable";
@@ -114,23 +146,16 @@ export function mountNotesInk(host) {
             if (!context)
                 return "unstable";
             const layout = sourceDocument.layout;
-            if (layout.kind !== context.kind || layout.contentFingerprint !== context.contentFingerprint || layout.reference.lineCount !== context.lineCount) {
+            if (layout.kind !== context.kind)
                 return "incompatible";
-            }
-            const measured = measuredGeometry(context);
-            if (!measured)
+            const matchesContent = layout.contentFingerprint === context.contentFingerprint && layout.reference.lineCount === context.lineCount;
+            if (!matchesContent && !appendProof)
+                return "incompatible";
+            if (!measuredGeometry(context))
                 return "unstable";
-            const reference = measured.reference;
-            return (layout.revision === 1 || layout.revision === 2 || layout.revision === measured.context.revision) &&
-                layout.reference.width === reference.width &&
-                layout.reference.geometryFingerprint === reference.geometryFingerprint
-                ? "compatible"
-                : "incompatible";
+            return compatibleV2Layout(context) ? "compatible" : "incompatible";
         }
-        const measured = measuredGeometry();
-        if (!measured)
-            return "unstable";
-        return "compatible";
+        return measuredGeometry() ? "compatible" : "unstable";
     };
     const notifyLayoutState = () => {
         if (currentLayoutState === notifiedLayoutState)
@@ -147,8 +172,11 @@ export function mountNotesInk(host) {
         if (sourceDocument?.version === 1) {
             return buildNotesInkDocument(candidate, referenceWidth > 0 ? referenceWidth : surfaceWidth);
         }
-        if (sourceDocument?.version === 2)
-            return buildNotesInkV2Document(candidate, sourceDocument.layout);
+        if (sourceDocument?.version === 2) {
+            const context = host.getLayoutContext?.();
+            const layout = context ? compatibleV2Layout(context) : null;
+            return buildNotesInkV2Document(candidate, layout ?? sourceDocument.layout);
+        }
         const measured = measuredGeometry();
         if (!measured)
             return null;
@@ -390,8 +418,11 @@ export function mountNotesInk(host) {
             referenceWidth = surfaceWidth;
         if (!sourceDocument)
             sourceDocument = cloneNotesInkDocument(document);
-        else if (sourceDocument.version === 2 && document.version === 2)
+        else if (sourceDocument.version === 2 && document.version === 2) {
+            if (sourceDocument.layout.contentFingerprint !== document.layout.contentFingerprint)
+                appendProof = null;
             sourceDocument.layout = document.layout;
+        }
         strokes = candidate;
         changed();
     };
@@ -510,6 +541,7 @@ export function mountNotesInk(host) {
                 return;
             pushHistory();
             sourceDocument = null;
+            appendProof = null;
             strokes = [];
             inspectRetained = false;
             changed();
@@ -541,6 +573,15 @@ export function mountNotesInk(host) {
         strokes = [];
         changed();
     });
+    const isDirty = () => {
+        if (JSON.stringify(strokes) !== baseline)
+            return true;
+        if (baselineDocument?.version !== 2 || sourceDocument?.version !== 2 || strokes.length === 0)
+            return false;
+        const context = host.getLayoutContext?.();
+        const layout = context ? compatibleV2Layout(context) : null;
+        return !!layout && layout.contentFingerprint !== baselineDocument.layout.contentFingerprint;
+    };
     syncTools();
     layout();
     return {
@@ -551,6 +592,7 @@ export function mountNotesInk(host) {
             sourceDocument = doc ? cloneNotesInkDocument(doc) : null;
             baselineDocument = doc ? cloneNotesInkDocument(doc) : null;
             baselineIdentity = doc && isNotesInkIdentity(identity) ? identity : null;
+            appendProof = null;
             inspectRetained = false;
             referenceWidth = doc?.version === 1 ? doc.width : 0;
             baseline = JSON.stringify(strokes);
@@ -568,7 +610,7 @@ export function mountNotesInk(host) {
             return makeDocument(strokes);
         },
         saveValue() {
-            if (JSON.stringify(strokes) === baseline)
+            if (!isDirty())
                 return undefined;
             const expected = baselineIdentity ?? (baselineDocument ? cloneNotesInkDocument(baselineDocument) : null);
             if (strokes.length === 0)
@@ -578,7 +620,7 @@ export function mountNotesInk(host) {
                 return undefined;
             return expected ? { replace: { expected, document } } : document;
         },
-        isDirty: () => JSON.stringify(strokes) !== baseline,
+        isDirty,
         hasInk: () => strokes.length > 0,
         revision: () => rev,
         setEditable(next) {

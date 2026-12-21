@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { findNoteImageRefs, formatImageAlt, formatMediaMarkdown, parseImageAlt } from "../note-images.js";
 import { DrawingBudgetError, DrawingSession } from "./drawing-session.js";
 import type { DrawingDocument } from "./drawing-types.js";
-import { notesInkContentFingerprint, type NotesInkDocumentV2 } from "./notes-ink-document.js";
+import { canPreserveNotesInkAppend, notesInkContentFingerprint, type NotesInkAppendSnapshot, type NotesInkDocumentV2 } from "./notes-ink-document.js";
 import { inspectNotesInk } from "./drawing-validate.js";
 import { renderMarkdownPreviewInto } from "../markdown-preview.js";
 import { installAppRuntime, resetAppRuntimeForTests, type AppRuntime } from "../platform/runtime.js";
@@ -32,6 +32,31 @@ const inkV2 = (body = "# notes"): NotesInkDocumentV2 => ({
     reference: { width: 400, height: 300, lineCount: 1, geometryFingerprint: "fnv1a64:0123456789abcdef" },
   },
   strokes: doc().strokes,
+});
+
+describe("notes ink append proof", () => {
+  const previous: NotesInkAppendSnapshot = {
+    body: "First line\nSecond line",
+    styleKey: "same",
+    blocks: [{ top: 0, height: 20 }, { top: 20, height: 20 }],
+  };
+  const current: NotesInkAppendSnapshot = {
+    ...previous,
+    body: previous.body + "\nMore text",
+    blocks: [...previous.blocks, { top: 40, height: 20 }],
+  };
+  const strokes = doc().strokes;
+
+  it("allows only measured append operations below all strokes", () => {
+    expect(canPreserveNotesInkAppend(previous, current, strokes)).toBe(true);
+    expect(canPreserveNotesInkAppend(previous, { ...current, body: previous.body + " same line" }, strokes)).toBe(false);
+    expect(canPreserveNotesInkAppend(previous, { ...current, body: "Changed\nSecond line\nMore text" }, strokes)).toBe(false);
+    expect(canPreserveNotesInkAppend(previous, { ...current, body: previous.body + "\n---" }, strokes)).toBe(false);
+    expect(canPreserveNotesInkAppend(previous, { ...current, styleKey: "changed" }, strokes)).toBe(false);
+    expect(canPreserveNotesInkAppend(previous, { ...current, blocks: [{ top: 0, height: 21 }, ...current.blocks.slice(1)] }, strokes)).toBe(false);
+    expect(canPreserveNotesInkAppend(previous, { ...current, blocks: [...previous.blocks, { top: 39, height: 20 }] }, strokes)).toBe(false);
+    expect(canPreserveNotesInkAppend(previous, current, [{ ...strokes[0], points: [[10, 39, 0.5]] }])).toBe(false);
+  });
 });
 
 describe("image alt metadata grammar", () => {

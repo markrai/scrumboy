@@ -273,6 +273,52 @@ describe("notes ink surface", () => {
 	  expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("");
 	});
 
+  it("saves a proven append as a conditional layout-only replacement and reverses it on undo", async () => {
+    const originalBody = "Line one\nLine two";
+    const originalContext = editor.layoutContext.bind(editor);
+    vi.spyOn(editor, "layoutContext").mockImplementation(() => ({
+      ...originalContext("live-markdown"),
+      appendSnapshot: () => {
+        const body = editor.getValue();
+        return {
+          body,
+          styleKey: "fixed test geometry",
+          blocks: body.split("\n").map((_line: string, index: number) => ({ top: index * 100, height: 100 })),
+        };
+      },
+    }));
+    ink.setDrawing(true);
+    scrollTo(0);
+    draw(60, 60, 160, 60);
+    const original = ink.getDocument() as NotesInkDocumentV2;
+    const identity = "sha256:" + "a".repeat(64);
+    ink.setDocument(original, identity);
+    expect(ink.isDirty()).toBe(false);
+    ink.setDrawing(false);
+
+    const append = async (body: string) => {
+      editor.setValue(body);
+      editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
+      await flush();
+      ink.layout();
+    };
+    await append(originalBody + "\nMore text");
+    expect(ink.layoutState()).toBe("compatible");
+    expect(ink.isDirty()).toBe(true);
+    const value = ink.saveValue();
+    expect(value && "replace" in value ? value.replace.expected : null).toBe(identity);
+    const replacement = savedDocument(value) as NotesInkDocumentV2;
+    expect(replacement.strokes).toEqual(original.strokes);
+    expect(replacement.layout.contentFingerprint).not.toBe(original.layout.contentFingerprint);
+    await append(originalBody + "\n---");
+    expect(ink.layoutState()).toBe("incompatible");
+    expect(ink.saveValue()).toBeUndefined();
+    await append(originalBody);
+    expect(ink.layoutState()).toBe("compatible");
+    expect(ink.isDirty()).toBe(false);
+    expect(ink.saveValue()).toBeUndefined();
+  });
+
   it("retains compatibility with revision 2 documents without rewriting them", () => {
     ink.setDrawing(true);
     scrollTo(0);

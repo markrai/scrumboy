@@ -6,7 +6,7 @@ import { attachImageOverlay, createStandaloneSvg, detachImageOverlay, renderDocu
 import { STANDALONE_DEFAULT_HEIGHT, STANDALONE_DEFAULT_WIDTH } from "../drawing/drawing-types.js";
 import { getAppRuntime } from "../platform/runtime.js";
 import { createLiveMarkdownController } from "./todo-live-markdown.js";
-import { NOTES_INK_LAYOUT_REVISION, notesInkContentFingerprint } from "../drawing/notes-ink-document.js";
+import { NOTES_INK_LAYOUT_REVISION, isNotesInkAppendProse, notesInkContentFingerprint } from "../drawing/notes-ink-document.js";
 const PASTED_IMAGE_RE = /!\[([^[\]\\`\r\n]*)\]\(([^()\s]+)\)/g;
 const SELECTED_DRAWING_ID_RE = /(?:\|draw:|\/drawings\/)(drw_[A-Za-z0-9_-]{6,64})/g;
 function mediaOf(wrapper) {
@@ -1081,6 +1081,31 @@ export function createNotesEditor(opts) {
                 get geometryFingerprint() { return computeGeometry().geometryFingerprint; },
                 get revision2GeometryFingerprint() { return computeGeometry().revision2GeometryFingerprint; },
                 get legacyGeometryFingerprint() { return computeGeometry().legacyGeometryFingerprint; },
+                appendSnapshot() {
+                    if (!computeGeometry().stable || configuration.syntax !== "stable" ||
+                        view.viewport.from !== 0 || view.viewport.to !== view.state.doc.length ||
+                        view.state.field(imageField).refs.length !== 0)
+                        return null;
+                    const body = view.state.doc.toString();
+                    if (!isNotesInkAppendProse(body))
+                        return null;
+                    const style = getComputedStyle(view.contentDOM);
+                    const origin = view.documentTop - view.scrollDOM.getBoundingClientRect().top + view.scrollDOM.scrollTop;
+                    const left = view.contentDOM.getBoundingClientRect().left - view.scrollDOM.getBoundingClientRect().left + view.scrollDOM.scrollLeft;
+                    const styleKey = JSON.stringify([
+                        kind, configuration.presentation, view.scrollDOM.clientWidth, origin, left, view.contentDOM.clientWidth,
+                        style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.lineHeight,
+                        style.letterSpacing, style.direction, style.whiteSpace, style.textAlign, style.wordSpacing,
+                        style.paddingLeft, style.paddingRight, window.devicePixelRatio || 1, window.visualViewport?.scale ?? 1,
+                    ]);
+                    if (!Number.isFinite(origin) || !Number.isFinite(left))
+                        return null;
+                    const blocks = Array.from({ length: view.state.doc.lines }, (_, index) => {
+                        const block = view.lineBlockAt(view.state.doc.line(index + 1).from);
+                        return { top: origin + block.top, height: block.height };
+                    });
+                    return { body, styleKey, blocks };
+                },
                 get stable() { return computeGeometry().stable; },
                 get legacyStable() { return computeGeometry().legacyStable; },
             };
