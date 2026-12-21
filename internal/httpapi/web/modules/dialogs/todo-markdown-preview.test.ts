@@ -148,6 +148,7 @@ describe("todo markdown preview", () => {
     await openTodoDialog({ mode: "create", role: "maintainer" });
 
     expect((document.getElementById("todoBodyToggle") as HTMLElement).hidden).toBe(true);
+    expect(document.getElementById("todoBodyLiveTab")?.hasAttribute("data-i18n-text")).toBe(false);
     expect((document.getElementById("todoBody") as HTMLTextAreaElement).hidden).toBe(false);
     expect((document.getElementById("todoBodyPreview") as HTMLElement).hidden).toBe(true);
   });
@@ -164,6 +165,7 @@ describe("todo markdown preview", () => {
     const preview = document.getElementById("todoBodyPreview") as HTMLElement;
 
     expect(toggle.hidden).toBe(true);
+    expect(document.getElementById("todoBodyLiveTab")?.hasAttribute("data-i18n-text")).toBe(false);
     expect(previewTab.hidden).toBe(false);
     previewTab.click();
 

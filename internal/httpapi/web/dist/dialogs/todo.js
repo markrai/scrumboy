@@ -422,7 +422,7 @@ function syncTodoNotesModeUI() {
     }
     if (todoBodyWriteTab)
         todoBodyWriteTab.hidden = true;
-    if (todoBodyLiveTab) {
+    if (todoBodyLiveTab && selectorVisible) {
         const key = getMarkdownNotesEnabled() ? "todo.notes.live" : "todo.notes.text";
         todoBodyLiveTab.setAttribute("data-i18n-text", key);
         todoBodyLiveTab.textContent = t(key);

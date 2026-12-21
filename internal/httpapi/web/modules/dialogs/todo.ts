@@ -516,7 +516,7 @@ function syncTodoNotesModeUI(): void {
 	(todoBodyToggle as HTMLElement).hidden = !selectorVisible;
   }
 	if (todoBodyWriteTab) (todoBodyWriteTab as HTMLElement).hidden = true;
-	if (todoBodyLiveTab) {
+	if (todoBodyLiveTab && selectorVisible) {
 	  const key = getMarkdownNotesEnabled() ? "todo.notes.live" : "todo.notes.text";
 	  (todoBodyLiveTab as HTMLElement).setAttribute("data-i18n-text", key);
 	  (todoBodyLiveTab as HTMLElement).textContent = t(key);
