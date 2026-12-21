@@ -3,7 +3,7 @@ import { apiFetch } from '../api.js';
 import { loadCustomFieldDefs, readCustomFieldInputs, renderCustomFieldInputs } from './todo-custom-fields.js';
 import { isoToLocalInputValue, resolveDueAtForOverdueCheck, setTodoOverdueIndicatorVisibility } from './todo-due.js';
 import { DIALOG_CLOSE_REQUEST_EVENT } from '../core/modal-outside-click.js';
-import { releaseMarkdownPreviewResources, renderMarkdownPreviewInto } from '../markdown-preview.js';
+import { releaseMarkdownPreviewResources } from '../markdown-preview.js';
 import { createTodoImageUploader } from './todo-image-upload.js';
 import { createNotesEditor, notesEditorAvailable, notesLiveMarkdownAvailable } from './todo-notes-editor.js';
 import { DrawingSession, clipboardDrawing, rememberClipboardDrawing } from '../drawing/drawing-session.js';
@@ -11,7 +11,7 @@ import { isStoryDrawingEnabled as getDrawingEnabled } from '../drawing/drawing-f
 import { mountNotesInk } from '../drawing/notes-ink.js';
 import { newDrawingId } from '../drawing/drawing-types.js';
 import { THEME_CHANGE_EVENT } from '../theme.js';
-import { getAttachmentsEnabled, getBoard, getBoardMembers, getInlineImagesEnabled, getMarkdownNotesEnabled, getMermaidNotesEnabled, getSlug, getTagColors, getUser } from '../state/selectors.js';
+import { getAttachmentsEnabled, getBoard, getBoardMembers, getInlineImagesEnabled, getMarkdownNotesEnabled, getSlug, getTagColors, getUser } from '../state/selectors.js';
 import { setAvailableTags, setAvailableTagsMap, setEditingTodo, setTagColors } from '../state/mutations.js';
 import { escapeHTML, isAnonymousBoard, showConfirmDialog, showToast } from '../utils.js';
 import { applyFieldTooltips, TODO_DIALOG_TOOLTIPS } from '../field-tooltips.js';
@@ -30,7 +30,7 @@ export { getTodoFormPermissions, } from './todo-permissions.js';
 export { getPendingTodoCreatorId } from './todo-creator-selector.js';
 export { getTagsFromChips, normalizeTagName, removeTag, renderTagAutocomplete, renderTagsChips, setupTagAutocomplete, } from './todo-tags.js';
 let todoNotesMode = "live";
-let todoNotesPreviewBound = false;
+let todoNotesControlsBound = false;
 let todoImageUploader = null;
 let todoImageContext = null;
 // Visual notes editor (persistent CodeMirror with optional Live formatting and inline widgets),
@@ -158,11 +158,6 @@ function configureTodoDrawings(opts) {
     }
     syncTodoNotesModeUI();
 }
-function resolveTodoPreviewDrawing(id) {
-    if (todoDrawingSession.isLoading)
-        return todoDrawingSession.whenReady().then(() => todoDrawingSession.get(id));
-    return todoDrawingSession.get(id);
-}
 function drawingsLoadFailedError() {
     return new Error(drawingText("drawing.loadFailedSave", "This story's drawings could not be loaded. Reload the story before saving so no handwriting or annotation is lost."));
 }
@@ -277,13 +272,6 @@ function normalizeSeedTitle(raw) {
     return collapsed;
 }
 export { normalizeSeedTitle as __normalizeSeedTitleForTest };
-function markdownNotesPreviewEnabled() {
-    return !!(getMarkdownNotesEnabled() &&
-        todoBody &&
-        todoBodyPreview &&
-        todoBodyToggle &&
-        todoBodyPreviewButton);
-}
 function todoNotesEditorHost() {
     return document.getElementById("todoBodyEditor");
 }
@@ -379,91 +367,40 @@ function syncTodoCodePointLimits() {
     getCodePointLimitHandle(todoTitle)?.sync();
     getCodePointLimitHandle(todoBody)?.sync();
 }
-async function renderTodoNotesPreview() {
-    if (!todoBodyPreview || !todoBody) {
-        return;
-    }
-    try {
-        const preview = todoBodyPreview;
-        await renderMarkdownPreviewInto(preview, getTodoNotesValue(), {
-            mermaidEnabled: getMermaidNotesEnabled(),
-            inlineImagesEnabled: getInlineImagesEnabled(),
-            resolveDrawing: getDrawingEnabled() && todoNotesVisual ? resolveTodoPreviewDrawing : undefined,
-        });
-        if (getDrawingEnabled() && todoNotesVisual && todoNotesInk?.hasInk()) {
-            const hint = document.createElement("p");
-            hint.className = "notes-ink-preview-hint";
-            hint.textContent = drawingText("drawing.notesPreviewHint", "This story has handwriting. Return to Live to view it on its supported notes layout.");
-            preview.prepend(hint);
-        }
-    }
-    catch (err) {
-        showToast(apiErrorMessage(err, { fallbackKey: "todo.notes.previewUnavailable" }));
-        todoNotesMode = "live";
-        syncTodoNotesModeUI();
-    }
-}
 function syncTodoNotesModeUI() {
-    const previewEnabled = markdownNotesPreviewEnabled();
     const editorModesEnabled = todoNotesVisual && !!todoNotesEditor;
-    // A direct Preview -> Draw transition must reveal and measure the persistent editor before
-    // asking the ink controller whether pointer input is safe.
-    const requestedPreview = previewEnabled && todoNotesMode === "preview";
-    const requestedEditorHost = todoNotesEditorHost();
-    if (!requestedPreview && requestedEditorHost) {
-        requestedEditorHost.hidden = !todoNotesVisual;
-        todoNotesInk?.layout();
-    }
+    const editorHost = todoNotesEditorHost();
+    if (todoBody)
+        todoBody.hidden = todoNotesVisual;
+    if (editorHost)
+        editorHost.hidden = !todoNotesVisual;
+    todoNotesInk?.layout();
     const liveAvailable = editorModesEnabled;
     const drawAvailable = editorModesEnabled && todoDrawModeAvailable && !isTodoImageUploadPending() && !!todoNotesInk && todoNotesInk.layoutState() !== "incompatible";
     const selectorVisible = editorModesEnabled && getDrawingEnabled() && todoDrawingsEditable;
-    if (todoBodyToggle) {
+    if (todoBodyToggle)
         todoBodyToggle.hidden = !selectorVisible;
-    }
-    if (todoBodyWriteTab)
-        todoBodyWriteTab.hidden = true;
     if (todoBodyLiveTab && selectorVisible) {
         const key = getMarkdownNotesEnabled() ? "todo.notes.live" : "todo.notes.text";
         todoBodyLiveTab.setAttribute("data-i18n-text", key);
         todoBodyLiveTab.textContent = t(key);
     }
-    if (todoBodyPreviewButton) {
-        todoBodyPreviewButton.hidden = !previewEnabled;
-    }
-    if (todoNotesMode === "preview" && !previewEnabled) {
+    if (todoNotesMode === "draw" && !drawAvailable)
         todoNotesMode = "live";
-    }
-    else if (todoNotesMode === "draw" && !drawAvailable) {
-        todoNotesMode = "live";
-    }
-    const isPreview = previewEnabled && todoNotesMode === "preview";
-    const editorMode = todoNotesMode === "preview" ? null : todoNotesMode;
-    if (editorMode !== "draw" || !drawAvailable)
+    if (todoNotesMode !== "draw")
         todoNotesInk?.setDrawing(false);
-    if (todoBody) {
-        todoBody.hidden = isPreview || todoNotesVisual;
-    }
-    const editorHost = todoNotesEditorHost();
-    if (editorHost) {
-        editorHost.hidden = isPreview || !todoNotesVisual;
-        editorHost.classList.toggle("todo-notes-visual--inking", editorMode === "draw" && drawAvailable);
-    }
-    if (todoBodyPreview) {
-        todoBodyPreview.hidden = !isPreview;
-    }
-    if (editorMode && todoNotesEditor) {
+    editorHost?.classList.toggle("todo-notes-visual--inking", todoNotesMode === "draw");
+    if (editorModesEnabled && todoNotesEditor) {
         const presentation = todoNotesPresentation();
         todoNotesEditor.configure({
-            interaction: editorMode === "draw" ? "draw" : "edit",
+            interaction: todoNotesMode === "draw" ? "draw" : "edit",
             presentation: presentation.liveFormatting ? "formatted" : "source",
             syntax: presentation.stableSyntax ? "stable" : "contextual",
         });
         todoNotesInk?.layout();
     }
-    if (editorMode === "draw" && drawAvailable) {
-        todoNotesInk?.layout();
+    if (todoNotesMode === "draw")
         todoNotesInk?.setDrawing(true);
-    }
     for (const [mode, element, available] of [
         ["live", todoBodyLiveTab, liveAvailable],
         ["draw", todoBodyDrawTab, drawAvailable],
@@ -471,7 +408,7 @@ function syncTodoNotesModeUI() {
         if (!element)
             continue;
         const button = element;
-        const selected = !isPreview && todoNotesMode === mode;
+        const selected = todoNotesMode === mode;
         button.classList.toggle("is-active", selected);
         button.setAttribute("aria-pressed", selected.toString());
         button.disabled = !available;
@@ -490,21 +427,10 @@ function syncTodoNotesModeUI() {
             button.title = "";
         }
     }
-    if (todoBodyPreviewButton) {
-        const button = todoBodyPreviewButton;
-        button.classList.toggle("is-active", isPreview);
-        button.setAttribute("aria-pressed", isPreview.toString());
-    }
 }
 function setTodoNotesMode(mode) {
     todoNotesMode = mode;
     syncTodoNotesModeUI();
-    if (todoNotesMode === "preview") {
-        void renderTodoNotesPreview();
-    }
-    else {
-        releaseTodoNotesPreview();
-    }
 }
 /** True while note images are uploading; the dialog must not be submitted until they finish. */
 export function isTodoImageUploadPending() {
@@ -557,26 +483,16 @@ function configureTodoImageUploads(context) {
     abortTodoImageUploads();
     todoImageContext = context;
 }
-// releaseTodoNotesPreview drops the hidden preview DOM and releases any server resources (for
-// example native image files) it holds.
-function releaseTodoNotesPreview() {
-    if (!todoBodyPreview) {
+function bindTodoNotesControls() {
+    if (todoNotesControlsBound) {
         return;
     }
-    releaseMarkdownPreviewResources(todoBodyPreview);
-    todoBodyPreview.replaceChildren();
-}
-function bindTodoNotesPreviewControls() {
-    if (todoNotesPreviewBound) {
-        return;
-    }
-    todoNotesPreviewBound = true;
-    if (todoBodyWriteTab) {
-        todoBodyWriteTab.addEventListener("click", () => {
-            // Cached Phase 1 HTML can still contain this control; keep it safe but do not expose a
-            // third permanent mode.
-            setTodoNotesMode("live");
-        });
+    todoNotesControlsBound = true;
+    todoBodyWriteTab?.remove();
+    todoBodyPreviewButton?.remove();
+    if (todoBodyPreview) {
+        releaseMarkdownPreviewResources(todoBodyPreview);
+        todoBodyPreview.remove();
     }
     if (todoBodyLiveTab) {
         todoBodyLiveTab.addEventListener("click", () => {
@@ -592,26 +508,8 @@ function bindTodoNotesPreviewControls() {
             setTodoNotesMode("draw");
         });
     }
-    if (todoBodyPreviewButton) {
-        todoBodyPreviewButton.addEventListener("click", () => {
-            if (!markdownNotesPreviewEnabled()) {
-                return;
-            }
-            setTodoNotesMode(todoNotesMode === "preview" ? "live" : "preview");
-        });
-    }
-    if (todoBody) {
-        todoBody.addEventListener("input", () => {
-            if (todoNotesMode === "preview") {
-                void renderTodoNotesPreview();
-            }
-        });
-    }
     document.addEventListener(THEME_CHANGE_EVENT, () => {
         todoNotesInk?.layout();
-        if (todoNotesMode === "preview" && markdownNotesPreviewEnabled()) {
-            void renderTodoNotesPreview();
-        }
     });
 }
 function selectTodoDialogTab(tab) {
@@ -805,7 +703,6 @@ function bindTodoDialogCloseGuards() {
         todoNotesInk?.setDocument(null);
         todoDrawingSession.clear();
         todoDrawingsEditable = false;
-        releaseTodoNotesPreview();
         // Releases the editor's image files (native handles on Android) right away.
         todoNotesEditor?.clear();
         resetTodoAttachments();
@@ -855,7 +752,6 @@ export async function notifyTodoCreated(todo, generation = todoDialogOpenGenerat
 export async function openTodoDialog(opts) {
     const { mode, todo, status, onNavigateToLinkedTodo } = opts;
     const openGeneration = ++todoDialogOpenGeneration;
-    releaseTodoNotesPreview();
     todoCreatedCallback = mode === "create" && opts.onCreated
         ? { generation: openGeneration, callback: opts.onCreated }
         : null;
@@ -869,7 +765,7 @@ export async function openTodoDialog(opts) {
     resetTodoExternalLinks();
     referenceLoaded = false;
     referenceLoader = null;
-    bindTodoNotesPreviewControls();
+    bindTodoNotesControls();
     const board = getBoard();
     const permissions = computeTodoDialogPermissions({
         board,

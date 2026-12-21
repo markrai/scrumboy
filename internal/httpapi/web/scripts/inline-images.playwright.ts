@@ -291,9 +291,15 @@ test("a. a pasted image appears in the editor at the caret, locks save while upl
   await openStory(page, main, slug, "Paste story");
   await expect(page.locator(widgetSel)).toHaveCount(1);
   expect((await imageBox(page)).cw).toBe(32);
-  await page.locator("#todoBodyPreviewButton").click();
-  const img = page.locator("#todoBodyPreview img");
+  await expect(page.locator("#todoBodyPreviewButton")).toHaveCount(0);
+  const img = page.locator(`${widgetSel} img`);
   await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBe(32);
+  await page.locator("#todoBodyDrawTab").click();
+  await expect(page.locator(".notes-ink-tools")).toBeVisible();
+  await expect(page.locator("#todoBodyEditor svg.notes-ink-layer")).toHaveClass(/notes-ink-layer--drawing/);
+  await page.locator("#todoBodyLiveTab").click();
+  await expect(img).toBeVisible();
+  expect(await editorText(page)).toBe(text);
 });
 
 test("b. a dropped image is inserted where it is dropped, several in their order", async ({ page }) => {
@@ -329,7 +335,7 @@ test("k. large images start at most 320x240, small ones are not enlarged, narrow
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-test("l. click selects, drag resizes proportionally, and the width survives save, reopen, preview and public view", async ({ page, browser }) => {
+test("l. click selects, drag resizes proportionally, and the width survives save, reopen and public view", async ({ page, browser }) => {
   const up = await uploadViaApi(main, owner, slug, "resize.png", makePng(400, 200, 23));
   const body = `Before\n![resize](${up.body.url})\nAfter`;
   await storyWithBody("Resize story", body);
@@ -371,11 +377,11 @@ test("l. click selects, drag resizes proportionally, and the width survives save
   expect(await savedBody("Resize story")).toBe(body.replace("![resize]", `![resize|${width}]`));
   await openStory(page, main, slug, "Resize story");
   expect(Math.round((await imageBox(page)).width)).toBe(width);
-  await page.locator("#todoBodyPreviewButton").click();
-  const preview = page.locator("#todoBodyPreview img");
-  await expect.poll(() => preview.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBe(400);
-  expect(Math.round((await preview.boundingBox())!.width)).toBe(width);
-  expect(await preview.getAttribute("alt")).toBe("resize");
+  await expect(page.locator("#todoBodyPreviewButton")).toHaveCount(0);
+  const liveImage = page.locator(`${widgetSel} img`);
+  await expect.poll(() => liveImage.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBe(400);
+  expect(Math.round((await liveImage.boundingBox())!.width)).toBe(width);
+  expect(await liveImage.getAttribute("alt")).toBe("resize");
 
   setPublication(main, slug, true);
   const anon = await browser.newContext();
@@ -784,9 +790,8 @@ test("v. the selection outline and handles follow the image itself on the first 
     expect(g.contentWidth).toBeGreaterThan(g.wrapper.width + 100); // the editor is much wider than the box
   }
 
-  // Switching to Preview and back, then selecting again: still the image's bounds.
-  await page.locator("#todoBodyPreviewButton").click();
-	await page.locator("#todoBodyLiveTab").click();
+  await expect(page.locator("#todoBodyPreviewButton")).toHaveCount(0);
+  await page.locator("#todoBodyEditor .cm-content").focus();
   await expectSelectionMatchesImage(page, 1);
 
   // Drag the portrait image's end corner: proportional, and the box follows the new size.
@@ -1134,9 +1139,8 @@ test("h. with inline images off, Live editing remains available and image syntax
   await expect(page.locator("#todoBodyEditor .cm-content")).toContainText("![x](/api/assets/");
   await expect(page.locator("#todoDialog input[type=file]:not(#todoAttachmentUpload)")).toHaveCount(0);
   await expect(page.locator("#todoBodyInsertImage")).toHaveCount(0);
-  await page.locator("#todoBodyPreviewButton").click();
-  await expect(page.locator("#todoBodyPreview img")).toHaveCount(0);
-  await expect(page.locator("#todoBodyPreview")).toContainText("![x](/api/assets/");
+  await expect(page.locator("#todoBodyPreviewButton")).toHaveCount(0);
+  await expect(page.locator("#todoBodyPreview")).toHaveCount(0);
 });
 
 test("q. with no notes variables set, all three capabilities are on", async ({ page }) => {
@@ -1146,7 +1150,7 @@ test("q. with no notes variables set, all three capabilities are on", async ({ p
   await owner.json("POST", `/api/board/${project.slug}/todos`, { title: "Default story" });
   await signedInContext(page, owner);
   await openStory(page, main, project.slug, "Default story");
-  await expect(page.locator("#todoBodyPreviewButton")).toBeVisible();
+  await expect(page.locator("#todoBodyPreviewButton")).toHaveCount(0);
   await expect(page.locator(editorSel)).toBeVisible();
   await expect(page.locator("#todoBodyInsertImage")).toHaveCount(0);
 });
@@ -1162,7 +1166,7 @@ test("r. Markdown opt-out disables Mermaid and images but leaves independent pla
   expect((await fetch(`${markdownOff.url}/api/assets/11111111-1111-4111-8111-111111111111`)).status).toBe(404);
   await signedInContext(page, client);
   await openStory(page, markdownOff, project.slug, "Text story");
-  await expect(page.locator("#todoBodyPreviewButton")).toBeHidden();
+  await expect(page.locator("#todoBodyPreviewButton")).toHaveCount(0);
 	await expect(page.locator("#todoBodyEditor")).toBeVisible();
 	await expect(page.locator("#todoBody")).toBeHidden();
 	await expect(page.locator("#todoBodyLiveTab")).toBeVisible();

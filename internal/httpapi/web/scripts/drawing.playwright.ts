@@ -294,8 +294,11 @@ test("0. Live and Draw share one persistent formatted editor and preserve text h
     (window as any).__liveNotesView = (window as any).ScrumboyCodeMirror.EditorView.findFromDOM(document.querySelector("#todoBodyEditor .cm-editor"));
   });
 
-  await page.locator("#todoBodyPreviewButton").click();
-  await expect(page.locator("#todoBodyPreview")).toBeVisible();
+  await expect(page.locator("#todoBodyPreviewButton")).toHaveCount(0);
+  await expect(page.locator("#todoBodyPreview")).toHaveCount(0);
+  await editor.locator(".cm-line").first().click();
+  await page.keyboard.press("Home");
+  await expect(editor.locator(".cm-content")).toContainText("# Heading");
   await page.locator("#todoBodyDrawTab").click();
   await expect(page.locator(NOTES_INK)).toHaveClass(/notes-ink-layer--drawing/);
   await expect(page.locator("#todoBodyDrawTab")).toHaveAttribute("aria-pressed", "true");
@@ -312,6 +315,8 @@ test("0. Live and Draw share one persistent formatted editor and preserve text h
   for (let i = 0; i < 3; i += 1) {
     await page.locator("#todoBodyLiveTab").click();
     await page.locator("#todoBodyDrawTab").click();
+    await expect(page.locator(NOTES_INK)).toHaveClass(/notes-ink-layer--drawing/);
+    await expect(page.locator(".notes-ink-tools")).toBeVisible();
   }
   await page.locator("#todoBodyLiveTab").click();
   await editor.locator(".cm-line").last().click();
@@ -1082,7 +1087,7 @@ test("16. drawing remains available with Markdown and inline images disabled", a
 	await expect(page.locator("#todoBodyLiveTab")).toHaveText("text");
 	await expect(page.locator("#todoBodyLiveTab")).toHaveAttribute("aria-pressed", "true");
 	await expect(page.locator("#todoBodyWriteTab")).toHaveCount(0);
-  await expect(page.locator("#todoBodyPreviewButton")).toBeHidden();
+  await expect(page.locator("#todoBodyPreviewButton")).toHaveCount(0);
   await expect(page.locator("#todoBodyEditor .cm-content")).toContainText("**literal**");
   await enableNotesInk(page);
   await expect(page.locator("#todoBodyEditor .cm-content")).toHaveAttribute("contenteditable", "false");
