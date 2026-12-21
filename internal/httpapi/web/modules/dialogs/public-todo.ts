@@ -179,9 +179,9 @@ function renderPublicNotesSurface(container: HTMLElement, body: string, ink: Not
 	let presentationKind: NotesInkLayoutKind = "plain-text";
 	if (ink.version === 2 && ink.layout.kind === "live-markdown" && markdownEnabled && notesLiveMarkdownAvailable()) {
 	  presentationKind = "live-markdown";
-	  editor.setMode("live", true, true);
+	  editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
 	} else {
-	  editor.setMode("markdown", false, true);
+	  editor.configure({ interaction: "edit", presentation: "source", syntax: "stable" });
 	}
   const noticeHost = document.createElement('div');
   noticeHost.className = 'notes-ink-tools-host notes-ink-tools-host--readonly';

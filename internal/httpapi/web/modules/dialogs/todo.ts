@@ -33,7 +33,7 @@ import { DrawingSession, clipboardDrawing, rememberClipboardDrawing } from '../d
 import { isStoryDrawingEnabled as getDrawingEnabled } from '../drawing/drawing-flags.js';
 import { mountNotesInk, type NotesInkController } from '../drawing/notes-ink.js';
 import { newDrawingId, type DrawingDocument } from '../drawing/drawing-types.js';
-import type { NotesInkDocument, NotesInkLayoutKind } from '../drawing/notes-ink-document.js';
+import type { NotesInkDocument, NotesInkLayoutKind, NotesInkSaveValue } from '../drawing/notes-ink-document.js';
 import { THEME_CHANGE_EVENT } from '../theme.js';
 import { getAttachmentsEnabled, getBoard, getBoardMembers, getInlineImagesEnabled, getMarkdownNotesEnabled, getMermaidNotesEnabled, getSlug, getTagColors, getUser } from '../state/selectors.js';
 import { setAvailableTags, setAvailableTagsMap, setEditingTodo, setTagColors } from '../state/mutations.js';
@@ -226,11 +226,6 @@ function configureTodoDrawings(opts: { editable: boolean; slug: string | null; l
       if (generation !== todoDialogOpenGeneration || !ink) return;
       if (!todoDrawingSession.hydrationFailed) {
 		const loadedInk = todoDrawingSession.notesInk;
-		if (loadedInk?.version === 1 || loadedInk?.version === 2 && loadedInk.layout.kind === "plain-text") {
-		  todoNotesEditor?.setMode("markdown", false, true);
-		} else if (loadedInk?.version === 2 && loadedInk.layout.kind === "live-markdown" && getMarkdownNotesEnabled() && notesLiveMarkdownAvailable()) {
-		  todoNotesEditor?.setMode("live", true, true);
-		}
 		ink.setDocument(loadedInk);
         todoDrawModeAvailable = todoDrawingsEditable;
       } else {
@@ -263,7 +258,7 @@ export async function prepareTodoDrawingsForSave(): Promise<Record<string, Drawi
   return todoDrawingSession.savePayload(todoNotesEditor.drawingIds());
 }
 
-export async function prepareTodoNotesInkForSave(): Promise<NotesInkDocument | null | undefined> {
+export async function prepareTodoNotesInkForSave(): Promise<NotesInkSaveValue | undefined> {
   if (!todoNotesVisual || !todoNotesInk || !getDrawingEnabled() || !todoDrawingsEditable) return undefined;
   await todoDrawingSession.whenReady();
   if (todoDrawingSession.hydrationFailed) throw drawingsLoadFailedError();
@@ -409,6 +404,10 @@ function ensureTodoNotesEditor(): NotesEditor | null {
 	  const ink = todoNotesInk;
 	  if (ink && (ink.hasInk() || ink.isDrawing() || ink.layoutState() === "unstable")) ink.layout();
 	},
+	onPendingUploadChange: () => {
+	  const pending = todoEditorImageUploader?.pending() ?? 0;
+	  updateTodoSaveLock(pending, pending);
+	},
   });
   if (getDrawingEnabled()) todoNotesEditor.setDrawingHost(todoDrawingHost);
   document.getElementById("todoBodyLabel")?.addEventListener("click", (event) => {
@@ -517,6 +516,11 @@ function syncTodoNotesModeUI(): void {
 	(todoBodyToggle as HTMLElement).hidden = !selectorVisible;
   }
 	if (todoBodyWriteTab) (todoBodyWriteTab as HTMLElement).hidden = true;
+	if (todoBodyLiveTab) {
+	  const key = getMarkdownNotesEnabled() ? "todo.notes.live" : "todo.notes.text";
+	  (todoBodyLiveTab as HTMLElement).setAttribute("data-i18n-text", key);
+	  (todoBodyLiveTab as HTMLElement).textContent = t(key);
+	}
   if (todoBodyPreviewButton) {
     (todoBodyPreviewButton as HTMLElement).hidden = !previewEnabled;
   }
@@ -541,8 +545,11 @@ function syncTodoNotesModeUI(): void {
   }
   if (editorMode && todoNotesEditor) {
 	const presentation = todoNotesPresentation();
-	const internalMode = presentation.liveFormatting ? editorMode : "markdown";
-	todoNotesEditor.setMode(internalMode, presentation.liveFormatting, presentation.stableSyntax);
+	todoNotesEditor.configure({
+	  interaction: editorMode === "draw" ? "draw" : "edit",
+	  presentation: presentation.liveFormatting ? "formatted" : "source",
+	  syntax: presentation.stableSyntax ? "stable" : "contextual",
+	});
 	todoNotesInk?.layout();
   }
   if (editorMode === "draw" && drawAvailable) {
@@ -587,7 +594,7 @@ function setTodoNotesMode(mode: TodoNotesMode): void {
 
 /** True while note images are uploading; the dialog must not be submitted until they finish. */
 export function isTodoImageUploadPending(): boolean {
-  return (todoImageUploader?.pending() ?? 0) + (todoEditorImageUploader?.pending() ?? 0) > 0;
+  return (todoImageUploader?.pending() ?? 0) + (todoEditorImageUploader?.pending() ?? 0) > 0 || !!todoNotesEditor?.hasPendingUploads();
 }
 
 function updateTodoSaveLock(pending: number, total: number): void {
@@ -604,7 +611,7 @@ function updateTodoSaveLock(pending: number, total: number): void {
       : `Uploading images (${values.done}/${values.total})…`;
     return;
   }
-  saveTodoBtn.disabled = todoSaveBlockedByPermissions;
+  saveTodoBtn.disabled = todoSaveBlockedByPermissions || !!todoNotesEditor?.hasPendingUploads();
   saveTodoBtn.textContent = hasI18nKey("common.save") ? t("common.save") : "Save";
 }
 
@@ -1246,6 +1253,7 @@ export async function openTodoDialog(opts: {
       if (openGeneration !== todoDialogOpenGeneration || !todoDialogBaseline || !(todoDialog as HTMLElement | null)?.isConnected) return;
       refreshTodoCreatorSelectorLocale();
       refreshTodoAttachmentsLocale();
+	  syncTodoNotesModeUI();
     },
     { signal: todoCreatorLocaleAbort.signal },
   );

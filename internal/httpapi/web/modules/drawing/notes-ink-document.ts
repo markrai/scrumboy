@@ -1,9 +1,10 @@
 import type { DrawingDocument, DrawingStroke } from "./drawing-types.js";
 
-export const NOTES_INK_LAYOUT_REVISION = 1 as const;
+export const NOTES_INK_LAYOUT_REVISION = 2 as const;
 export const NOTES_INK_FINGERPRINT_PREFIX = "fnv1a64:";
 
 export type NotesInkLayoutKind = "live-markdown" | "plain-text";
+export type NotesInkLayoutRevision = 1 | typeof NOTES_INK_LAYOUT_REVISION;
 
 export type NotesInkReferenceGeometry = {
   width: number;
@@ -14,7 +15,7 @@ export type NotesInkReferenceGeometry = {
 
 export type NotesInkLayoutV2 = {
   kind: NotesInkLayoutKind;
-  revision: typeof NOTES_INK_LAYOUT_REVISION;
+  revision: NotesInkLayoutRevision;
   contentFingerprint: string;
   reference: NotesInkReferenceGeometry;
 };
@@ -31,12 +32,25 @@ export type NotesInkDocumentV2 = {
 
 export type NotesInkDocument = NotesInkDocumentV1 | NotesInkDocumentV2;
 
+/** Mutation-only envelope. The server clears only when this complete identity still matches. */
+export type NotesInkClearRequest = { clear: NotesInkDocument };
+/** Mutation-only envelope. The server replaces only when the loaded document still matches. */
+export type NotesInkReplaceRequest = {
+  replace: { expected: NotesInkDocument; document: NotesInkDocument };
+};
+export type NotesInkSaveValue = NotesInkDocument | NotesInkClearRequest | NotesInkReplaceRequest;
+
 export type NotesInkLayoutContext = {
   kind: NotesInkLayoutKind;
   revision: typeof NOTES_INK_LAYOUT_REVISION;
   contentFingerprint: string;
 	lineCount: number;
+  /** Revision 2: actual CodeMirror blocks, typography, display scale, and measured media. */
+  geometryFingerprint: string;
+  /** Revision 1 retained for documents created by the Phase 2A geometry contract. */
+  legacyGeometryFingerprint: string;
   stable: boolean;
+  legacyStable: boolean;
 };
 
 export type NotesInkInspection =

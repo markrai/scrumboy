@@ -4,7 +4,15 @@ import type * as CMLanguage from "@codemirror/language";
 import type * as CMState from "@codemirror/state";
 import type * as CMView from "@codemirror/view";
 
-export type NotesEditorMode = "markdown" | "live" | "draw";
+export type NotesEditorInteraction = "edit" | "draw";
+export type NotesEditorPresentation = "source" | "formatted";
+export type NotesEditorSyntaxBehavior = "contextual" | "stable";
+
+export type NotesEditorConfiguration = {
+  interaction: NotesEditorInteraction;
+  presentation: NotesEditorPresentation;
+  syntax: NotesEditorSyntaxBehavior;
+};
 
 type LiveMarkdownCodeMirror = {
   Decoration: typeof CMView.Decoration;
@@ -20,13 +28,11 @@ type ExcludedRange = { from: number; to: number };
 
 export type LiveMarkdownController = {
   extension: CMState.Extension;
-  setMode(view: CMView.EditorView, mode: NotesEditorMode, liveFormatting?: boolean, stableSyntax?: boolean): CMState.StateEffect<unknown>;
+  configure(view: CMView.EditorView, configuration: NotesEditorConfiguration): CMState.StateEffect<unknown>;
 };
 
 type LiveFieldValue = {
-  mode: NotesEditorMode;
-  liveFormatting: boolean;
-  stableSyntax: boolean;
+  configuration: NotesEditorConfiguration;
   revealKey: string;
   decorations: CMView.DecorationSet;
 };
@@ -57,10 +63,11 @@ export function createLiveMarkdownController(
   excludedRanges: (state: CMState.EditorState) => readonly ExcludedRange[],
 ): LiveMarkdownController {
   const { Decoration, EditorView, StateEffect, StateField, WidgetType } = CM;
-  const setPresentation = StateEffect.define<{ mode: NotesEditorMode; liveFormatting: boolean; stableSyntax: boolean }>();
+  const setPresentation = StateEffect.define<NotesEditorConfiguration>();
 
-  const revealKey = (state: CMState.EditorState, stableSyntax: boolean): string => {
-    if (stableSyntax) return "stable";
+  const revealKey = (state: CMState.EditorState, configuration: NotesEditorConfiguration): string => {
+    if (configuration.presentation === "source") return "source";
+    if (configuration.syntax === "stable") return "stable";
     const tree = CM.syntaxTree(state);
     return state.selection.ranges.map((range) => {
       const positions = range.empty ? [range.head] : [range.from, range.to];
@@ -111,8 +118,8 @@ export function createLiveMarkdownController(
     ranges.push(Decoration.line({ class: className }).range(state.doc.lineAt(pos).from));
   };
 
-  const build = (state: CMState.EditorState, mode: NotesEditorMode, liveFormatting: boolean, stableSyntax: boolean): CMView.DecorationSet => {
-    if (mode === "markdown" || !liveFormatting) return Decoration.none;
+  const build = (state: CMState.EditorState, configuration: NotesEditorConfiguration): CMView.DecorationSet => {
+    if (configuration.presentation === "source") return Decoration.none;
     const ranges: CMState.Range<CMView.Decoration>[] = [];
     const excluded = excludedRanges(state);
     const decoratedLines = new Set<string>();
@@ -136,7 +143,7 @@ export function createLiveMarkdownController(
         const parentTo = parent?.to ?? node.to;
         // Draw mode deliberately ignores the parked text selection so marker revelation cannot
         // reflow the drawing surface. Live mode reveals the complete corresponding syntax node.
-        const active = mode === "live" && !stableSyntax && selectionTouches(state, parentFrom, parentTo);
+        const active = configuration.interaction === "edit" && configuration.syntax === "contextual" && selectionTouches(state, parentFrom, parentTo);
 
         const level = headingLevel(name);
         if (level > 0) {
@@ -157,7 +164,7 @@ export function createLiveMarkdownController(
           const marks = node.node.getChildren("LinkMark");
           if (marks.length >= 2) {
             mark(ranges, marks[0].to, marks[1].from, "cm-live-link");
-            if (!(mode === "live" && !stableSyntax && selectionTouches(state, node.from, node.to))) {
+            if (!(configuration.interaction === "edit" && configuration.syntax === "contextual" && selectionTouches(state, node.from, node.to))) {
               replace(ranges, marks[0].from, marks[0].to);
               replace(ranges, marks[1].from, node.to);
             }
@@ -171,7 +178,7 @@ export function createLiveMarkdownController(
           }
           const codeText = node.node.getChild("CodeText");
           if (codeText) mark(ranges, codeText.from, codeText.to, "cm-live-codeblock");
-          if (!(mode === "live" && !stableSyntax && selectionTouches(state, node.from, node.to))) {
+          if (!(configuration.interaction === "edit" && configuration.syntax === "contextual" && selectionTouches(state, node.from, node.to))) {
             const codeMarks = node.node.getChildren("CodeMark");
             const info = node.node.getChild("CodeInfo");
             if (codeMarks[0]) replace(ranges, codeMarks[0].from, info?.to ?? codeMarks[0].to);
@@ -204,7 +211,7 @@ export function createLiveMarkdownController(
           replace(ranges, node.from, node.to + trailingSpace);
         } else if (name === "ListMark") {
           const item = parentName === "ListItem" ? parent : parent?.parent;
-          const itemActive = mode === "live" && !stableSyntax && !!item && selectionTouches(state, item.from, item.to);
+          const itemActive = configuration.interaction === "edit" && configuration.syntax === "contextual" && !!item && selectionTouches(state, item.from, item.to);
           const task = item?.getChild("Task") ?? null;
           if (!itemActive && task) {
             const end = node.to < state.doc.length && state.doc.sliceString(node.to, node.to + 1) === " " ? node.to + 1 : node.to;
@@ -230,27 +237,31 @@ export function createLiveMarkdownController(
   };
 
   const field = StateField.define<LiveFieldValue>({
-    create: () => ({ mode: "markdown", liveFormatting: false, stableSyntax: false, revealKey: "", decorations: Decoration.none }),
+    create: () => ({
+      configuration: { interaction: "edit", presentation: "source", syntax: "contextual" },
+      revealKey: "source",
+      decorations: Decoration.none,
+    }),
     update(value, transaction) {
-      let mode = value.mode;
-      let liveFormatting = value.liveFormatting;
-      let stableSyntax = value.stableSyntax;
+      let configuration = value.configuration;
       for (const effect of transaction.effects) {
         if (!effect.is(setPresentation)) continue;
-        mode = effect.value.mode;
-        liveFormatting = effect.value.liveFormatting;
-        stableSyntax = effect.value.stableSyntax;
+        configuration = effect.value;
       }
-      const nextRevealKey = revealKey(transaction.state, stableSyntax);
+      const nextRevealKey = revealKey(transaction.state, configuration);
+      const configurationChanged =
+        configuration.interaction !== value.configuration.interaction ||
+        configuration.presentation !== value.configuration.presentation ||
+        configuration.syntax !== value.configuration.syntax;
+      const treeChanged = configuration.presentation === "formatted" &&
+        CM.syntaxTree(transaction.state) !== CM.syntaxTree(transaction.startState);
       if (
-        mode !== value.mode ||
-        liveFormatting !== value.liveFormatting ||
-		stableSyntax !== value.stableSyntax ||
+        configurationChanged ||
         transaction.docChanged ||
 		nextRevealKey !== value.revealKey ||
-        CM.syntaxTree(transaction.state) !== CM.syntaxTree(transaction.startState)
+        treeChanged
       ) {
-		return { mode, liveFormatting, stableSyntax, revealKey: nextRevealKey, decorations: build(transaction.state, mode, liveFormatting, stableSyntax) };
+        return { configuration, revealKey: nextRevealKey, decorations: build(transaction.state, configuration) };
       }
       return value;
     },
@@ -259,8 +270,8 @@ export function createLiveMarkdownController(
 
   return {
     extension: [CM.notesMarkdownLanguage.extension, field],
-    setMode(_view, mode, liveFormatting = mode !== "markdown", stableSyntax = mode === "draw") {
-	  return setPresentation.of({ mode, liveFormatting, stableSyntax });
+    configure(_view, configuration) {
+	  return setPresentation.of(configuration);
     },
   };
 }

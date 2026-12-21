@@ -1,5 +1,6 @@
 import {
   MAX_DRAWING_DIMENSION,
+  MAX_NOTES_INK_BYTES,
   MAX_NOTES_INK_DIMENSION,
   MAX_NOTES_INK_STROKES,
   MAX_STROKE_POINTS,
@@ -80,7 +81,7 @@ function sanitizeNotesInkV2(raw: Record<string, unknown>): NotesInkDocumentV2 | 
   const l = layout as Record<string, unknown>;
   if (!exactKeys(l, ["contentFingerprint", "kind", "reference", "revision"])) return null;
   if (l.kind !== "live-markdown" && l.kind !== "plain-text") return null;
-  if (l.revision !== NOTES_INK_LAYOUT_REVISION || !isNotesInkFingerprint(l.contentFingerprint)) return null;
+  if ((l.revision !== 1 && l.revision !== NOTES_INK_LAYOUT_REVISION) || !isNotesInkFingerprint(l.contentFingerprint)) return null;
   const reference = l.reference;
   if (!reference || typeof reference !== "object" || Array.isArray(reference)) return null;
   const r = reference as Record<string, unknown>;
@@ -93,16 +94,23 @@ function sanitizeNotesInkV2(raw: Record<string, unknown>): NotesInkDocumentV2 | 
   const strokes: DrawingStroke[] = [];
   const seen = new Set<string>();
   for (const candidate of raw.strokes) {
-    const stroke = sanitizeStroke(candidate, { kind: "document", width: r.width, height: r.height });
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return null;
+    const fields = candidate as Record<string, unknown>;
+    const hasBy = Object.prototype.hasOwnProperty.call(fields, "by");
+    const strokeKeys = ["color", "createdAt", "id", "opacity", "points", "size", "tool", ...(hasBy ? ["by"] : [])];
+    if (!exactKeys(fields, strokeKeys)) return null;
+    if (!Number.isSafeInteger(fields.createdAt) || (fields.createdAt as number) < 0) return null;
+    if (hasBy && !Number.isSafeInteger(fields.by)) return null;
+    const stroke = sanitizeStroke(fields, { kind: "document", width: r.width, height: r.height });
     if (!stroke || seen.has(stroke.id)) return null;
     seen.add(stroke.id);
     strokes.push(stroke);
   }
-  return {
+  const document: NotesInkDocumentV2 = {
     version: 2,
     layout: {
       kind: l.kind,
-      revision: NOTES_INK_LAYOUT_REVISION,
+      revision: l.revision,
       contentFingerprint: l.contentFingerprint,
       reference: {
         width: r.width,
@@ -113,6 +121,7 @@ function sanitizeNotesInkV2(raw: Record<string, unknown>): NotesInkDocumentV2 | 
     },
     strokes,
   };
+  return new TextEncoder().encode(JSON.stringify(document)).length <= MAX_NOTES_INK_BYTES ? document : null;
 }
 
 export function inspectNotesInk(raw: unknown): NotesInkInspection {

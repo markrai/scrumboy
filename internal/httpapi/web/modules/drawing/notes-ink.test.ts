@@ -5,7 +5,7 @@ import { installAppRuntime, resetAppRuntimeForTests, type AppRuntime } from "../
 import type { AcquiredServerResource, ServerTransport } from "../platform/server-transport.js";
 import { mountNotesInk, type NotesInkController } from "./notes-ink.js";
 import type { DrawingDocument } from "./drawing-types.js";
-import type { NotesInkDocumentV2 } from "./notes-ink-document.js";
+import type { NotesInkDocument, NotesInkDocumentV2, NotesInkSaveValue } from "./notes-ink-document.js";
 
 const flush = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
@@ -27,6 +27,19 @@ beforeAll(async () => {
   const rect = () => ({ x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON() {} }) as DOMRect;
   Range.prototype.getClientRects = rects;
   Range.prototype.getBoundingClientRect = rect;
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value(this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", {
+    configurable: true,
+    value(this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
+    },
+  });
   (window as any).markdownit = (preset?: string, options?: Record<string, unknown>) => new MarkdownIt(preset, options);
   await import("../../scripts/codemirror-vendor-entry.mjs");
 });
@@ -53,7 +66,7 @@ describe("notes ink surface", () => {
     const { createNotesEditor } = await import("../dialogs/todo-notes-editor.js");
     editor = createNotesEditor({ parent, maxLength: 20000 });
     editor.setValue("Line one\nLine two");
-	  editor.setMode("live", true, true);
+	  editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
     await flush();
     Object.defineProperty(editor.scroller, "clientWidth", { configurable: true, value: 400 });
     Object.defineProperty(editor.scroller, "clientHeight", { configurable: true, value: 300 });
@@ -77,6 +90,12 @@ describe("notes ink surface", () => {
 
   const svg = () => editor.scroller.querySelector("svg.notes-ink-layer") as SVGSVGElement;
   const paths = () => svg().querySelectorAll("g.drawing-strokes path");
+  const savedDocument = (value: NotesInkSaveValue | undefined): NotesInkDocument | undefined => {
+    if (!value) return undefined;
+    if ("replace" in value) return value.replace.document;
+    if ("clear" in value) return undefined;
+    return value;
+  };
   const scrollTo = (top: number) => {
     svg().getBoundingClientRect = () => ({ left: 10, top: 20 - top, width: 400, height: 600, right: 410, bottom: 620 - top, x: 10, y: 20 - top, toJSON() {} }) as DOMRect;
   };
@@ -136,11 +155,11 @@ describe("notes ink surface", () => {
     ink.setDrawing(true);
     scrollTo(0);
     draw(60, 60, 160, 60);
-    expect(ink.saveValue()?.strokes).toHaveLength(2);
+    expect(savedDocument(ink.saveValue())?.strokes).toHaveLength(2);
     toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__clear")!.click();
-    expect(ink.saveValue()).toBeNull();
+	expect(ink.saveValue()).toEqual({ clear: inkDoc() });
     toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__undo")!.click();
-    expect(ink.saveValue()?.strokes).toHaveLength(2);
+    expect(savedDocument(ink.saveValue())?.strokes).toHaveLength(2);
     ink.setDocument(null);
     expect(ink.saveValue()).toBeUndefined();
     expect(paths()).toHaveLength(0);
@@ -165,7 +184,7 @@ describe("notes ink surface", () => {
     scrollTo(0);
     svg().dispatchEvent(pe("pointerdown", 110, 270));
     svg().dispatchEvent(pe("pointerup", 110, 270));
-    expect(ink.saveValue()).toBeNull();
+	expect(ink.saveValue()).toEqual({ clear: inkDoc() });
     toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__undo")!.click();
     expect(ink.saveValue()).toBeUndefined();
     expect(paths()).toHaveLength(1);
@@ -236,7 +255,7 @@ describe("notes ink surface", () => {
 	  expect(ink.layoutState()).toBe("compatible");
 
 	  editor.setValue("Changed content");
-	  editor.setMode("live", true, true);
+	  editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
 	  await flush();
 	  ink.layout();
 	  expect(ink.layoutState()).toBe("incompatible");
@@ -245,12 +264,65 @@ describe("notes ink surface", () => {
 	  expect(toolsHost.querySelector(".notes-ink-notice")?.textContent).toContain("retained but hidden");
 
 	  editor.setValue("Line one\nLine two");
-	  editor.setMode("live", true, true);
+	  editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
 	  await flush();
 	  ink.layout();
 	  expect(ink.layoutState()).toBe("compatible");
 	  expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("");
 	});
+
+  it("lets users inspect, cancel, clear, undo, and redraw incompatible retained ink", async () => {
+    ink.setDrawing(true);
+    scrollTo(0);
+    draw(60, 60, 160, 60);
+    const original = ink.getDocument() as NotesInkDocumentV2;
+    ink.setDocument(original);
+
+    editor.setValue("Changed content with a new layout");
+    editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
+    await flush();
+    ink.layout();
+    expect(ink.layoutState()).toBe("incompatible");
+    expect(ink.canDraw()).toBe(false);
+
+    const inspect = toolsHost.querySelector<HTMLButtonElement>(".notes-ink-notice__inspect")!;
+    const clearRetained = toolsHost.querySelector<HTMLButtonElement>(".notes-ink-notice__clear")!;
+    inspect.click();
+    expect(svg().dataset.recoveryPreview).toBe("true");
+    expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("");
+
+    clearRetained.click();
+    document.querySelector<HTMLButtonElement>("#confirmDialogCancel")!.click();
+    await flush();
+    expect(ink.hasInk()).toBe(true);
+    expect(ink.saveValue()).toBeUndefined();
+
+    clearRetained.click();
+    document.querySelector<HTMLButtonElement>("#confirmDialogConfirm")!.click();
+    await flush();
+    expect(ink.hasInk()).toBe(false);
+    expect(ink.canDraw()).toBe(true);
+    expect(ink.saveValue()).toEqual({ clear: original });
+
+    toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__undo")!.click();
+    expect(ink.hasInk()).toBe(true);
+    expect(ink.layoutState()).toBe("incompatible");
+    expect(ink.saveValue()).toBeUndefined();
+
+    clearRetained.click();
+    document.querySelector<HTMLButtonElement>("#confirmDialogConfirm")!.click();
+    await flush();
+    ink.setDrawing(true);
+    scrollTo(0);
+    draw(70, 80, 170, 80);
+    const value = ink.saveValue();
+    expect(value && "replace" in value ? value.replace.expected : null).toEqual(original);
+    const replacement = value && "replace" in value ? value.replace.document : null;
+    expect(replacement?.strokes).toHaveLength(1);
+    expect(replacement?.version).toBe(2);
+    if (replacement?.version !== 2) throw new Error("expected Notes Ink v2 replacement");
+    expect(replacement.layout.contentFingerprint).not.toBe(original.layout.contentFingerprint);
+  });
 
   it("swallows editor pointer handling while drawing so text is not selected", () => {
     const seen = vi.fn();

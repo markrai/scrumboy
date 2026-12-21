@@ -177,6 +177,7 @@ async function measure() {
     const longUnit = `${shortBody}\n\n- nested **content** with Unicode Ω 🧪\n`;
     const longBody = longUnit.repeat(Math.floor(19_000 / longUnit.length)).slice(0, 19_000);
     await client.json("POST", `/api/board/${project.slug}/todos`, { title: "Short performance note", body: shortBody });
+    await client.json("POST", `/api/board/${project.slug}/todos`, { title: "Annotated performance note", body: shortBody });
     await client.json("POST", `/api/board/${project.slug}/todos`, { title: "Long performance note", body: longBody });
 
     browser = await chromium.launch({ headless: true });
@@ -232,6 +233,20 @@ async function measure() {
       typingSamples.push(performance.now() - started);
     }
 
+    const cursorMovementSamples = [];
+    for (let sample = 0; sample < 5; sample += 1) {
+      cursorMovementSamples.push(await page.evaluate(async () => {
+        const api = window.ScrumboyCodeMirror;
+        const view = api.EditorView.findFromDOM(document.querySelector("#todoBodyEditor .cm-editor"));
+        const started = performance.now();
+        for (let index = 0; index < 200; index += 1) {
+          view.dispatch({ selection: api.EditorSelection.cursor(index % Math.max(1, view.state.doc.length)) });
+        }
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return performance.now() - started;
+      }));
+    }
+
     const transitionSamples = [];
     if (isFeature) {
 	  const drawButton = page.locator("#todoBodyDrawTab");
@@ -262,11 +277,46 @@ async function measure() {
     await page.locator("#saveTodoBtn").click();
     await page.locator("#todoDialog").waitFor({ state: "hidden" });
 
-    const longNoteRenderMs = await open("Long performance note");
+    await open("Annotated performance note");
+    const annotatedDraw = page.locator("#todoBodyDrawTab");
+    await annotatedDraw.click();
+    const inkSurface = page.locator("#todoBodyEditor svg.notes-ink-layer");
+    await inkSurface.waitFor({ state: "visible" });
+    const inkBox = await inkSurface.boundingBox();
+    if (!inkBox) throw new Error("annotated performance ink surface has no geometry");
+    await page.mouse.move(inkBox.x + 40, inkBox.y + 60);
+    await page.mouse.down();
+    await page.mouse.move(inkBox.x + 240, inkBox.y + 70, { steps: 12 });
+    await page.mouse.up();
+    await page.locator("#saveTodoBtn").click();
+    await page.locator("#todoDialog").waitFor({ state: "hidden" });
+    await open("Annotated performance note");
+    await page.locator("#todoBodyLiveTab").click();
+    await content.click();
+    await page.keyboard.press("End");
+    const annotatedTypingSamples = [];
+    for (let index = 0; index < 5; index += 1) {
+      const text = ` annotated-${index}-` + "y".repeat(87);
+      const started = performance.now();
+      await page.keyboard.type(text);
+      await twoFrames(page);
+      annotatedTypingSamples.push(performance.now() - started);
+    }
+    await page.locator("#closeTodoBtn").click();
+    const discard = page.locator("#confirmDialogConfirm");
+    if (await discard.count()) await discard.click();
+    await page.locator("#todoDialog").waitFor({ state: "hidden" });
+
     const cdp = await context.newCDPSession(page);
     await cdp.send("Performance.enable");
-    const metrics = await cdp.send("Performance.getMetrics");
-    const heap = metrics.metrics.find((metric) => metric.name === "JSHeapUsedSize")?.value ?? null;
+    const longNoteRenderSamples = [];
+    const heapSamples = [];
+    for (let index = 0; index < 5; index += 1) {
+      longNoteRenderSamples.push(await open("Long performance note"));
+      const metrics = await cdp.send("Performance.getMetrics");
+      heapSamples.push(metrics.metrics.find((metric) => metric.name === "JSHeapUsedSize")?.value ?? null);
+      await close();
+    }
     await context.close();
 
     return {
@@ -279,17 +329,28 @@ async function measure() {
         warmModalSamples: warmModal.length,
         typingSamples: typingSamples.length,
         charactersPerTypingSample: 200,
+        cursorMovementSamples: cursorMovementSamples.length,
+        cursorMovesPerSample: 200,
+        annotatedTypingSamples: annotatedTypingSamples.length,
+        charactersPerAnnotatedTypingSample: 100,
         transitionSamples: transitionSamples.length,
 		transition: transitionName,
+		longNoteSamples: longNoteRenderSamples.length,
+		heapSamples: heapSamples.length,
       },
       vendor: vendorSizes(),
       goBuildMs: Number(buildMs.toFixed(2)),
       coldEditorInitializationMs: Number(coldEditorInitializationMs.toFixed(2)),
       warmTodoModal: summary(warmModal),
       typing200Characters: summary(typingSamples),
+      cursorMovement200: summary(cursorMovementSamples),
+      annotatedTyping100Characters: summary(annotatedTypingSamples),
       formattedModeTransition: summary(transitionSamples),
-      longNoteRenderMs: Number(longNoteRenderMs.toFixed(2)),
-      jsHeapUsedBytesAfterLongNote: heap,
+      longNoteRender: summary(longNoteRenderSamples),
+      jsHeapUsedBytesAfterLongNote: {
+        median: median(heapSamples.filter((value) => value != null)),
+        samples: heapSamples,
+      },
     };
   } catch (error) {
     if (stderr) console.error(stderr);

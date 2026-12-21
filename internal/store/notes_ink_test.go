@@ -32,6 +32,17 @@ func notesInkV2Doc(body, kind string, strokes int) json.RawMessage {
 
 func setInk(raw json.RawMessage) NotesInkChange { return NotesInkChange{Present: true, Data: raw} }
 
+func notesInkReplace(t *testing.T, expected, document json.RawMessage) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"replace": map[string]json.RawMessage{"expected": expected, "document": document},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 func inkRow(t *testing.T, st *Store, todoID int64) (string, int64, bool) {
 	t.Helper()
 	var data string
@@ -126,6 +137,81 @@ func TestNotesInkUnknownVersionAndDowngradeArePreserved(t *testing.T) {
 	}
 }
 
+func TestNotesInkClearRequiresKnowledgeOfStoredFormat(t *testing.T) {
+	st, db, ctx, p := setupDrawingStore(t)
+	body := "stable"
+	v2 := notesInkV2Doc(body, NotesInkLayoutLiveMarkdown, 1)
+	todo, err := st.CreateTodo(ctx, p.ID, CreateTodoInput{Title: "V2", Body: body, ColumnKey: DefaultColumnBacklog, NotesInk: setInk(v2)}, ModeFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyNull := keepUpdate("V2", body)
+	legacyNull.NotesInk = NotesInkChange{Present: true, Data: json.RawMessage("null")}
+	_, err = st.UpdateTodo(ctx, todo.ID, legacyNull, ModeFull)
+	requireReason(t, err, ReasonNotesInkVersionConflict)
+	if raw, _, ok := inkRow(t, st, todo.ID); !ok || !strings.Contains(raw, `"version":2`) {
+		t.Fatalf("legacy null removed v2 ink: %s", raw)
+	}
+
+	authorizedRaw, err := json.Marshal(map[string]json.RawMessage{"clear": v2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	concurrentDoc := notesInkV2Doc(body, NotesInkLayoutLiveMarkdown, 2)
+	concurrent := keepUpdate("V2", body)
+	concurrent.NotesInk = setInk(concurrentDoc)
+	if _, err := st.UpdateTodo(ctx, todo.ID, concurrent, ModeFull); err != nil {
+		t.Fatal(err)
+	}
+	authorized := keepUpdate("V2", body)
+	authorized.NotesInk = setInk(authorizedRaw)
+	_, err = st.UpdateTodo(ctx, todo.ID, authorized, ModeFull)
+	requireReason(t, err, ReasonNotesInkVersionConflict)
+	if raw, _, ok := inkRow(t, st, todo.ID); !ok || !strings.Contains(raw, `"id":"v1"`) {
+		t.Fatalf("stale clear removed concurrent ink: %s", raw)
+	}
+
+	replacementDoc := notesInkV2Doc(body, NotesInkLayoutLiveMarkdown, 3)
+	staleReplace := keepUpdate("V2", body)
+	staleReplace.NotesInk = setInk(notesInkReplace(t, v2, replacementDoc))
+	_, err = st.UpdateTodo(ctx, todo.ID, staleReplace, ModeFull)
+	requireReason(t, err, ReasonNotesInkVersionConflict)
+	if raw, _, ok := inkRow(t, st, todo.ID); !ok || !strings.Contains(raw, `"id":"v1"`) || strings.Contains(raw, `"id":"v2"`) {
+		t.Fatalf("stale replacement changed concurrent ink: %s", raw)
+	}
+
+	currentReplace := keepUpdate("V2", body)
+	currentReplace.NotesInk = setInk(notesInkReplace(t, concurrentDoc, replacementDoc))
+	if _, err := st.UpdateTodo(ctx, todo.ID, currentReplace, ModeFull); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _, ok := inkRow(t, st, todo.ID); !ok || !strings.Contains(raw, `"id":"v2"`) {
+		t.Fatalf("format-aware replacement was not stored: %s", raw)
+	}
+
+	currentClear, err := json.Marshal(map[string]json.RawMessage{"clear": replacementDoc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorized.NotesInk = setInk(currentClear)
+	if _, err := st.UpdateTodo(ctx, todo.ID, authorized, ModeFull); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := inkRow(t, st, todo.ID); ok {
+		t.Fatal("format-aware empty v2 document did not clear ink")
+	}
+
+	unknown := `{"version":99,"future":{"anchor":"kept"}}`
+	if _, err := db.Exec(`INSERT INTO todo_notes_ink (todo_id, project_id, data, version, created_at, updated_at) VALUES (?, ?, ?, 1, 1, 1)`, todo.ID, p.ID, unknown); err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.UpdateTodo(ctx, todo.ID, legacyNull, ModeFull)
+	requireReason(t, err, ReasonNotesInkVersionConflict)
+	if raw, _, ok := inkRow(t, st, todo.ID); !ok || raw != unknown {
+		t.Fatalf("legacy null removed unknown ink: %s", raw)
+	}
+}
+
 func TestNotesInkV2RejectsUnknownMetadataAndInvalidGeometry(t *testing.T) {
 	valid := notesInkV2Doc("body", NotesInkLayoutLiveMarkdown, 1)
 	var value map[string]any
@@ -139,10 +225,60 @@ func TestNotesInkV2RejectsUnknownMetadataAndInvalidGeometry(t *testing.T) {
 	}
 	delete(value, "extra")
 	layout := value["layout"].(map[string]any)
+	layout["revision"] = float64(2)
+	raw, _ = json.Marshal(value)
+	if _, _, err := ParseNotesInkDocument(raw); err != nil {
+		t.Fatalf("layout revision 2 rejected: %v", err)
+	}
+	layout["revision"] = float64(1)
 	layout["reference"].(map[string]any)["width"] = 0
 	raw, _ = json.Marshal(value)
 	if _, _, err := ParseNotesInkDocument(raw); err == nil {
 		t.Fatal("invalid reference geometry accepted")
+	}
+	layout["reference"].(map[string]any)["width"] = float64(640)
+	for name, mutate := range map[string]func(map[string]any){
+		"null strokes":       func(v map[string]any) { v["strokes"] = nil },
+		"missing strokes":    func(v map[string]any) { delete(v, "strokes") },
+		"missing opacity":    func(v map[string]any) { delete(v["strokes"].([]any)[0].(map[string]any), "opacity") },
+		"missing createdAt":  func(v map[string]any) { delete(v["strokes"].([]any)[0].(map[string]any), "createdAt") },
+		"unexpected deleted": func(v map[string]any) { v["strokes"].([]any)[0].(map[string]any)["deleted"] = false },
+		"unknown stroke field": func(v map[string]any) {
+			v["strokes"].([]any)[0].(map[string]any)["future"] = true
+		},
+		"duplicate stroke id": func(v map[string]any) {
+			stroke := v["strokes"].([]any)[0]
+			v["strokes"] = []any{stroke, stroke}
+		},
+	} {
+		var candidate map[string]any
+		if err := json.Unmarshal(valid, &candidate); err != nil {
+			t.Fatal(err)
+		}
+		mutate(candidate)
+		raw, _ := json.Marshal(candidate)
+		if _, _, err := ParseNotesInkDocument(raw); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}
+
+func TestNotesInkV2EnforcesCanonicalByteLimit(t *testing.T) {
+	point := `[12345.678,12345.678,0.555]`
+	points := strings.TrimSuffix(strings.Repeat(point+",", MaxDrawingStrokePoints), ",")
+	strokes := make([]string, 40)
+	for i := range strokes {
+		strokes[i] = fmt.Sprintf(`{"id":"large_%d","tool":"pen","color":"#112233","size":3,"opacity":1,"points":[%s],"createdAt":1}`, i, points)
+	}
+	raw := []byte(fmt.Sprintf(
+		`{"version":2,"layout":{"kind":"live-markdown","revision":2,"contentFingerprint":%q,"reference":{"width":200000,"height":200000,"lineCount":1,"geometryFingerprint":"fnv1a64:0123456789abcdef"}},"strokes":[%s]}`,
+		NotesInkContentFingerprint("body"), strings.Join(strokes, ","),
+	))
+	if len(raw) <= MaxNotesInkBytes || len(raw) >= MaxNotesInkBytes*2 {
+		t.Fatalf("test document size %d does not exercise canonical budget", len(raw))
+	}
+	if _, _, err := ParseNotesInkDocument(raw); err == nil {
+		t.Fatal("oversized canonical notes ink accepted")
 	}
 }
 
@@ -401,5 +537,69 @@ func TestNotesInkV2BackupRoundTripRebindsRemappedBodyIdentity(t *testing.T) {
 	doc, _, err := ParseNotesInkDocument([]byte(raw))
 	if err != nil || doc.Layout == nil || doc.Layout.ContentFingerprint != NotesInkContentFingerprint(copyBody) {
 		t.Fatalf("imported layout was not rebound to remapped body: doc=%+v body=%q err=%v", doc, copyBody, err)
+	}
+}
+
+func TestNotesInkV2StaleBodyRoundTripsWithoutBlindRebind(t *testing.T) {
+	st, db, ctx, p := setupDrawingStore(t)
+	ref := drawrefs.NewID()
+	originalBody := annotated(ref)
+	originalFingerprint := NotesInkContentFingerprint(originalBody)
+	todo, err := st.CreateTodo(ctx, p.ID, CreateTodoInput{
+		Title: "Stale v2 archive", Body: originalBody, ColumnKey: DefaultColumnBacklog,
+		Drawings: map[string]json.RawMessage{ref: testDrawingDoc(1, "#112233")},
+		NotesInk: setInk(notesInkV2Doc(originalBody, NotesInkLayoutLiveMarkdown, 1)),
+	}, ModeFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedBody := originalBody + "\n\nText appended after handwriting was saved."
+	if _, err := st.UpdateTodo(ctx, todo.ID, keepUpdate(todo.Title, changedBody), ModeFull); err != nil {
+		t.Fatal(err)
+	}
+	data := exportArchive(t, st, ctx)
+	if _, err := st.ImportProjectsWithAssets(ctx, data, ModeFull, "copy", &ImportAssetPlan{}); err != nil {
+		t.Fatal(err)
+	}
+	var copyID int64
+	var copyBody string
+	if err := db.QueryRow(`SELECT id, body FROM todos WHERE title = ? AND id != ?`, todo.Title, todo.ID).Scan(&copyID, &copyBody); err != nil {
+		t.Fatal(err)
+	}
+	raw, _, ok := inkRow(t, st, copyID)
+	if !ok {
+		t.Fatal("copy import dropped stale ink")
+	}
+	doc, _, err := ParseNotesInkDocument([]byte(raw))
+	if err != nil || doc.Layout == nil {
+		t.Fatalf("copied stale ink is invalid: %v", err)
+	}
+	if doc.Layout.ContentFingerprint != originalFingerprint {
+		t.Fatalf("stale fingerprint was rebound: got %q want %q", doc.Layout.ContentFingerprint, originalFingerprint)
+	}
+	if doc.Layout.ContentFingerprint == NotesInkContentFingerprint(copyBody) {
+		t.Fatal("stale ink was made compatible with changed/remapped content")
+	}
+	if _, err := st.ImportProjectsWithAssets(ctx, data, ModeFull, "merge", &ImportAssetPlan{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ImportProjectsWithAssets(ctx, data, ModeFull, "replace", &ImportAssetPlan{}); err != nil {
+		t.Fatal(err)
+	}
+	var restoredID int64
+	var restoredBody string
+	if err := db.QueryRow(`SELECT id, body FROM todos WHERE title = ?`, todo.Title).Scan(&restoredID, &restoredBody); err != nil {
+		t.Fatal(err)
+	}
+	restoredRaw, _, ok := inkRow(t, st, restoredID)
+	if !ok {
+		t.Fatal("full replacement restore dropped stale ink")
+	}
+	restored, _, err := ParseNotesInkDocument([]byte(restoredRaw))
+	if err != nil || restored.Layout == nil || restored.Layout.ContentFingerprint != originalFingerprint {
+		t.Fatalf("full restore changed stale identity: doc=%+v err=%v", restored, err)
+	}
+	if restored.Layout.ContentFingerprint == NotesInkContentFingerprint(restoredBody) {
+		t.Fatal("full restore blindly rebound stale ink")
 	}
 }

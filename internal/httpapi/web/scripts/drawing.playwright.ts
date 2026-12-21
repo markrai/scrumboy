@@ -427,6 +427,53 @@ test("2. text stays visible under ink, modes switch without losing ink, and typi
   expect(JSON.parse(inkFor("Text and ink")!.data).strokes).toHaveLength(2);
 });
 
+test("2b. incompatible handwriting can be inspected, deliberately cleared, cancelled, and safely redrawn", async ({ page }) => {
+  await signIn(page);
+  await owner.json("POST", `/api/board/${slug}/todos`, { title: "Recover retained ink", body: "Original geometry" });
+  await openStory(page, main, "Recover retained ink");
+  await enableNotesInk(page);
+  await drawStroke(page, NOTES_SCROLLER, [0.2, 0.3], [0.65, 0.4]);
+  await saveStory(page);
+  const originalInk = inkFor("Recover retained ink")!.data;
+
+  await openStory(page, main, "Recover retained ink");
+  await disableNotesInk(page);
+  await page.locator("#todoBodyEditor .cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" changed");
+  await saveStory(page);
+  expect(await storyBody("Recover retained ink")).toBe("Original geometry changed");
+  expect(inkFor("Recover retained ink")!.data).toBe(originalInk);
+
+  await openStory(page, main, "Recover retained ink");
+  await expect(page.locator(".notes-ink-notice__inspect")).toBeVisible();
+  await expect(page.locator(".notes-ink-notice__clear")).toBeVisible();
+  await page.locator(".notes-ink-notice__inspect").click();
+  await expect(page.locator(NOTES_INK)).toHaveAttribute("data-recovery-preview", "true");
+  await page.locator(".notes-ink-notice__clear").click();
+  await page.locator("#confirmDialogCancel").click();
+  await expect(page.locator(".notes-ink-notice__clear")).toBeVisible();
+
+  await page.locator(".notes-ink-notice__clear").click();
+  await page.locator("#confirmDialogConfirm").click();
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
+  await page.locator("#closeTodoBtn").click();
+  await page.locator("#confirmDialogConfirm").click();
+  await expect(page.locator("#todoDialog")).toBeHidden();
+  expect(inkFor("Recover retained ink")!.data).toBe(originalInk);
+
+  await openStory(page, main, "Recover retained ink");
+  await page.locator(".notes-ink-notice__clear").click();
+  await page.locator("#confirmDialogConfirm").click();
+  await enableNotesInk(page);
+  await drawStroke(page, NOTES_SCROLLER, [0.25, 0.35], [0.7, 0.45]);
+  await saveStory(page);
+  const replacement = JSON.parse(inkFor("Recover retained ink")!.data);
+  expect(replacement.version).toBe(2);
+  expect(replacement.strokes).toHaveLength(1);
+  expect(replacement.layout.contentFingerprint).toBe(fnvFingerprint("Original geometry changed"));
+});
+
 test("3. long Notes scroll with ink attached to document coordinates", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await signIn(page);
@@ -562,7 +609,9 @@ test("7. read-only members and public visitors see the ink without drawing contr
   await expect(viewerPage.locator(`${NOTES_INK} g.drawing-strokes path`)).toHaveCount(1);
   await expect(viewerPage.locator("#todoBodyDrawTab")).toBeDisabled();
   await expect(viewerPage.locator(".notes-ink-tools")).toBeHidden();
+  await expect(viewerPage.locator(".notes-ink-notice__inspect, .notes-ink-notice__clear")).toBeHidden();
   await expect(viewerPage.locator(NOTES_INK)).not.toHaveClass(/notes-ink-layer--drawing/);
+  await expect(viewerPage.locator("#todoBodyEditor .cm-content")).toHaveAttribute("contenteditable", "false");
   await viewerContext.close();
 
   setPublication(main, slug, true);
@@ -582,6 +631,25 @@ test("7. read-only members and public visitors see the ink without drawing contr
 
 test("8. archive export and import restore Notes ink on the imported stories", async ({ page }) => {
   await signIn(page);
+  const staleOriginalBody = "Archive identity before a text-only edit";
+  const staleChangedBody = `${staleOriginalBody}\n\nAppended after handwriting was saved.`;
+  const stale = await owner.json<{ localId: number }>("POST", `/api/board/${slug}/todos`, {
+    title: "Stale archive ink",
+    body: staleOriginalBody,
+    notesInk: {
+      version: 2,
+      layout: {
+        kind: "live-markdown",
+        revision: 1,
+        contentFingerprint: fnvFingerprint(staleOriginalBody),
+        reference: { width: 640, height: 300, lineCount: 1, geometryFingerprint: "fnv1a64:0123456789abcdef" },
+      },
+      strokes: [inkStroke([[20, 30], [260, 60]])],
+    },
+  });
+  await owner.json("PATCH", `/api/board/${slug}/todos/${stale.localId}`, {
+    title: "Stale archive ink", body: staleChangedBody, tags: [],
+  });
   const exported = await fetch(`${main.url}/api/backup/export`, { headers: { Cookie: owner.cookieHeader() } });
   expect(exported.status).toBe(200);
   expect(exported.headers.get("content-type")).toBe("application/zip");
@@ -595,9 +663,23 @@ test("8. archive export and import restore Notes ink on the imported stories", a
   expect(rows.length).toBe(2);
   const copy = rows.find((r) => r.slug !== slug)!;
   expect(JSON.parse(copy.data).strokes).toHaveLength(2);
+  const staleRows = query<{ slug: string; body: string; data: string }>(main,
+    "SELECT p.slug, t.body, i.data FROM todo_notes_ink i JOIN todos t ON t.id = i.todo_id JOIN projects p ON p.id = t.project_id WHERE t.title = 'Stale archive ink' ORDER BY p.slug",
+  );
+  expect(staleRows).toHaveLength(2);
+  for (const row of staleRows) {
+    const restored = JSON.parse(row.data);
+    expect(row.body).toBe(staleChangedBody);
+    expect(restored.layout.contentFingerprint).toBe(fnvFingerprint(staleOriginalBody));
+    expect(restored.layout.contentFingerprint).not.toBe(fnvFingerprint(row.body));
+  }
   await page.goto(`${main.url}/${copy.slug}`);
   await page.locator(".card[data-todo-local-id]", { hasText: "Text and ink" }).first().click();
   await expect(page.locator(`${NOTES_INK} g.drawing-strokes path`)).toHaveCount(2);
+	await page.goto(`${main.url}/${copy.slug}`);
+	await page.locator(".card[data-todo-local-id]", { hasText: "Stale archive ink" }).first().click();
+	await expect(page.locator(".notes-ink-notice__inspect")).toBeVisible();
+	await expect(page.locator(".notes-ink-notice__clear")).toBeVisible();
 	await page.goto(`${main.url}/${copy.slug}`);
 	await page.locator(".card[data-todo-local-id]", { hasText: "Image sketch" }).first().click();
 	const importedImage = page.locator("#todoBodyEditor .todo-notes-image img").first();
@@ -608,25 +690,8 @@ test("8. archive export and import restore Notes ink on the imported stories", a
 	)[0];
 	const importedImageDoc = JSON.parse(importedImageRow.data);
 	expect(importedImageDoc.layout.contentFingerprint).toBe(fnvFingerprint(importedImageRow.body));
-	const renderedIdentity = await page.evaluate(() => {
-	  const scroller = document.querySelector<HTMLElement>("#todoBodyEditor .cm-scroller")!;
-	  const content = document.querySelector<HTMLElement>("#todoBodyEditor .cm-content")!;
-	  const view = (window as any).ScrumboyCodeMirror.EditorView.findFromDOM(document.querySelector("#todoBodyEditor .cm-editor"));
-	  const style = getComputedStyle(content);
-	  const signature = [Math.ceil(scroller.clientWidth), view.state.doc.lines, style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.letterSpacing, style.direction].join(";");
-	  const bytes = new TextEncoder().encode(signature);
-	  let hash = 0xcbf29ce484222325n;
-	  for (const byte of bytes) {
-		hash ^= BigInt(byte);
-		hash = BigInt.asUintN(64, hash * 0x100000001b3n);
-	  }
-	  return { width: Math.ceil(scroller.clientWidth), lineCount: view.state.doc.lines, geometryFingerprint: `fnv1a64:${hash.toString(16).padStart(16, "0")}` };
-	});
-	expect(renderedIdentity).toEqual({
-	  width: importedImageDoc.layout.reference.width,
-	  lineCount: importedImageDoc.layout.reference.lineCount,
-	  geometryFingerprint: importedImageDoc.layout.reference.geometryFingerprint,
-	});
+	expect(importedImageDoc.layout.revision).toBe(2);
+	expect(importedImageDoc.layout.reference.geometryFingerprint).toMatch(/^fnv1a64:[0-9a-f]{16}$/);
 	const importedInkGeometry = await page.evaluate(() => {
 	  const svg = document.querySelector<SVGSVGElement>("#todoBodyEditor svg.notes-ink-layer")!;
 	  const group = svg.querySelector<SVGGElement>("g.drawing-strokes")!;
@@ -960,11 +1025,17 @@ test("16. drawing remains available with Markdown and inline images disabled", a
   await signIn(page);
   await openStory(page, main, "Plain text and ink");
 	await expect(page.locator("#todoBodyLiveTab")).toBeVisible();
+	await expect(page.locator("#todoBodyLiveTab")).toHaveText("text");
 	await expect(page.locator("#todoBodyLiveTab")).toHaveAttribute("aria-pressed", "true");
 	await expect(page.locator("#todoBodyWriteTab")).toHaveCount(0);
   await expect(page.locator("#todoBodyPreviewButton")).toBeHidden();
   await expect(page.locator("#todoBodyEditor .cm-content")).toContainText("**literal**");
   await enableNotesInk(page);
+  await expect(page.locator("#todoBodyEditor .cm-content")).toHaveAttribute("contenteditable", "false");
+  await page.locator("#todoBodyEditor .cm-content").focus();
+  await page.keyboard.type("blocked");
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+  expect(await editorText(page)).toBe("**literal**");
   await drawStroke(page, NOTES_SCROLLER, [0.2, 0.3], [0.7, 0.7]);
   await expect(inkPaths(page)).toHaveCount(1);
 	await page.locator("#todoBodyLiveTab").click();

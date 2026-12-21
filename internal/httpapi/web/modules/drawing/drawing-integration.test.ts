@@ -105,8 +105,35 @@ describe("dialog drawing session", () => {
   it("strictly validates v2 layout metadata without changing shared drawing validation", () => {
     expect(inspectNotesInk(inkV2()).status).toBe("supported");
     expect(inspectNotesInk({ ...inkV2(), extra: true }).status).toBe("unsupported");
-    expect(inspectNotesInk({ ...inkV2(), layout: { ...inkV2().layout, revision: 2 } }).status).toBe("unsupported");
+    expect(inspectNotesInk({ ...inkV2(), layout: { ...inkV2().layout, revision: 2 } }).status).toBe("supported");
+    expect(inspectNotesInk({ ...inkV2(), layout: { ...inkV2().layout, revision: 3 } }).status).toBe("unsupported");
     expect(inspectNotesInk({ ...inkV2(), layout: { ...inkV2().layout, reference: { ...inkV2().layout.reference, width: 0 } } }).status).toBe("unsupported");
+  });
+
+  it("keeps TypeScript v2 stroke validation strict and aligned with the server", () => {
+    const base = inkV2();
+    const stroke = base.strokes[0];
+    const withStroke = (candidate: unknown) => ({ ...base, strokes: [candidate] });
+    expect(inspectNotesInk(withStroke({ ...stroke, opacity: undefined })).status).toBe("unsupported");
+    expect(inspectNotesInk(withStroke({ ...stroke, createdAt: undefined })).status).toBe("unsupported");
+    expect(inspectNotesInk(withStroke({ ...stroke, createdAt: -1 })).status).toBe("unsupported");
+    expect(inspectNotesInk(withStroke({ ...stroke, createdAt: 1.5 })).status).toBe("unsupported");
+    expect(inspectNotesInk(withStroke({ ...stroke, by: 1.5 })).status).toBe("unsupported");
+    expect(inspectNotesInk(withStroke({ ...stroke, deleted: false })).status).toBe("unsupported");
+    expect(inspectNotesInk(withStroke({ ...stroke, future: true })).status).toBe("unsupported");
+    expect(inspectNotesInk({ ...base, strokes: null }).status).toBe("unsupported");
+
+    const oversized = {
+      ...base,
+      layout: { ...base.layout, reference: { ...base.layout.reference, width: 200000, height: 200000 } },
+      strokes: Array.from({ length: 120 }, (_, index) => ({
+        ...stroke,
+        id: `large_${index}`,
+        points: Array.from({ length: 512 }, () => [12345.678, 12345.678, 0.555]),
+      })),
+    };
+    expect(new TextEncoder().encode(JSON.stringify(oversized)).length).toBeGreaterThan(512 * 1024);
+    expect(inspectNotesInk(oversized).status).toBe("unsupported");
   });
 
   it("enforces the per-save submitted byte budget", () => {

@@ -29,8 +29,8 @@ import { STANDALONE_DEFAULT_HEIGHT, STANDALONE_DEFAULT_WIDTH, type DrawingDocume
 import { getAppRuntime } from "../platform/runtime.js";
 import type { AcquiredServerResource } from "../platform/server-transport.js";
 import type { ImageUploadHandlers, ImageUploadTarget, UploadReservation } from "./todo-image-upload.js";
-import { createLiveMarkdownController, type NotesEditorMode } from "./todo-live-markdown.js";
-import { notesInkContentFingerprint, type NotesInkLayoutKind } from "../drawing/notes-ink-document.js";
+import { createLiveMarkdownController, type NotesEditorConfiguration } from "./todo-live-markdown.js";
+import { notesInkContentFingerprint, type NotesInkLayoutContext, type NotesInkLayoutKind } from "../drawing/notes-ink-document.js";
 
 type CodeMirrorApi = {
   Compartment: typeof CMState.Compartment;
@@ -60,10 +60,10 @@ export type NotesEditor = {
   getValue(): string;
   /** Loads a note with a fresh undo history; releases images of the previous note. */
   setValue(text: string): void;
-  /** Reconfigures presentation and editability without replacing state or adding an undo step. */
-  setMode(mode: NotesEditorMode, liveFormatting?: boolean, stableSyntax?: boolean): void;
+  /** Reconfigures interaction, presentation, and syntax without replacing state or adding an undo step. */
+  configure(configuration: NotesEditorConfiguration): void;
 	/** Current normalized document/layout identity used by Notes Ink v2. */
-	layoutContext(kind: NotesInkLayoutKind): { kind: NotesInkLayoutKind; revision: 1; contentFingerprint: string; lineCount: number; stable: boolean };
+	layoutContext(kind: NotesInkLayoutKind): NotesInkLayoutContext;
   setReadOnly(readOnly: boolean): void;
   focus(): void;
   /** Inserts text at the current selection as one ordinary undoable edit. */
@@ -79,6 +79,7 @@ export type NotesEditor = {
   drawingIds(): string[];
   stripDrawingRefs(shouldStrip: (id: string) => boolean): number;
   insertStandaloneDrawing(drawingId: string, alt: string): boolean;
+  hasPendingUploads(): boolean;
 };
 
 export type NotesDrawingHost = {
@@ -111,6 +112,8 @@ export type NotesEditorOptions = {
   announce?: (message: string) => void;
 	/** Called after edits or asynchronous widgets can change rendered geometry. */
 	onLayoutChange?: () => void;
+	/** Called when a late upload is queued in Draw or flushed after returning to edit. */
+	onPendingUploadChange?: () => void;
 };
 
 // Unused image files are released after this long without a widget showing them, so scrolling
@@ -221,7 +224,10 @@ class ImageResourcePool {
       wrapper.dataset.naturalWidth = String(img.naturalWidth || "");
 	  this.onLayoutChange();
     }, { once: true });
-    img.addEventListener("error", () => markUnavailable(wrapper, alt), { once: true });
+    img.addEventListener("error", () => {
+      markUnavailable(wrapper, alt);
+      this.onLayoutChange();
+    }, { once: true });
     if (entry.resource) {
       img.src = entry.resource.url;
     } else if (entry.failed) {
@@ -291,7 +297,7 @@ function markUnavailable(wrapper: HTMLElement, alt: string): void {
   if (!note.parentElement) wrapper.prepend(note);
 }
 
-type PendingUpload = { id: string; batch: string; index: number; pos: number };
+type PendingUpload = { id: string; batch: string; index: number; pos: number; completedMarkdown?: string };
 type InsertedUpload = { batch: string; index: number; from: number; to: number };
 // The text selected when a batch was pasted or dropped. It stays in the note until the batch's
 // first image arrives, which replaces it if the text is still unchanged.
@@ -303,7 +309,20 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
   if (!CM) throw new Error("Notes editor is unavailable: missing /vendor/codemirror.min.js");
   const { Decoration, EditorSelection, EditorState, EditorView, StateEffect, StateField, WidgetType } = CM;
 
-  const pool = new ImageResourcePool(() => opts.onLayoutChange?.());
+  let view: CMView.EditorView;
+  let measuredDocument: unknown = null;
+  const requestLayoutMeasurement = () => {
+    measuredDocument = null;
+    if (!view) return;
+    view.requestMeasure({
+      read: () => null,
+      write: () => {
+        measuredDocument = view.state.doc;
+        opts.onLayoutChange?.();
+      },
+    });
+  };
+  const pool = new ImageResourcePool(requestLayoutMeasurement);
   const readOnlyCompartment = new CM.Compartment();
   let uploadHandlers: ImageUploadHandlers | null = null;
   let drawingHost: NotesDrawingHost | null = null;
@@ -311,22 +330,33 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
   let original = "";
   let originalLF = "";
   const announce = (message: string) => opts.announce?.(message);
+  const measuredMedia = new Map<string, string>();
+  const imageLayoutKey = (ref: NoteImageRef): string =>
+    `${ref.from}:${ref.to}:${ref.kind}:${ref.path}:${ref.width ?? "auto"}:${ref.drawingId ?? ""}`;
 
   // ---- image widgets ----
 
   class ImageWidget extends WidgetType {
-    constructor(readonly path: string, readonly alt: string, readonly width: number | null, readonly drawingId: string | null = null) {
+    constructor(
+      readonly path: string,
+      readonly alt: string,
+      readonly width: number | null,
+      readonly drawingId: string | null,
+      readonly layoutKey: string,
+    ) {
       super();
     }
 
     eq(other: ImageWidget): boolean {
-      return other.path === this.path && other.alt === this.alt && other.width === this.width && other.drawingId === this.drawingId;
+      return other.path === this.path && other.alt === this.alt && other.width === this.width &&
+        other.drawingId === this.drawingId && other.layoutKey === this.layoutKey;
     }
 
     toDOM(view: CMView.EditorView): HTMLElement {
       const wrapper = document.createElement("span");
       wrapper.className = "todo-notes-image todo-notes-image--editor todo-notes-image--loading";
       wrapper.dataset.path = this.path;
+      wrapper.dataset.layoutKey = this.layoutKey;
       if (this.drawingId && drawingHost) wrapper.dataset.drawingId = this.drawingId;
       const img = document.createElement("img");
       img.className = "todo-notes-image__img";
@@ -387,18 +417,26 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
   }
 
   class StandaloneDrawingWidget extends WidgetType {
-    constructor(readonly path: string, readonly alt: string, readonly width: number | null, readonly drawingId: string) {
+    constructor(
+      readonly path: string,
+      readonly alt: string,
+      readonly width: number | null,
+      readonly drawingId: string,
+      readonly layoutKey: string,
+    ) {
       super();
     }
 
     eq(other: StandaloneDrawingWidget): boolean {
-      return other.path === this.path && other.alt === this.alt && other.width === this.width && other.drawingId === this.drawingId;
+      return other.path === this.path && other.alt === this.alt && other.width === this.width &&
+        other.drawingId === this.drawingId && other.layoutKey === this.layoutKey;
     }
 
     toDOM(view: CMView.EditorView): HTMLElement {
       const wrapper = document.createElement("span");
       wrapper.className = "todo-notes-image todo-notes-image--editor todo-notes-drawing";
       wrapper.dataset.path = this.path;
+      wrapper.dataset.layoutKey = this.layoutKey;
       wrapper.dataset.drawingId = this.drawingId;
       wrapper.dataset.standalone = "1";
       if (!drawingHost) {
@@ -463,6 +501,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
   type ImageFieldValue = { refs: NoteImageRef[]; deco: CMView.DecorationSet };
 
   const computeImages = (state: CMState.EditorState): ImageFieldValue => {
+    measuredMedia.clear();
     let refs: NoteImageRef[] = [];
     try {
       const doc = state.doc.toString();
@@ -475,8 +514,8 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
     const deco = Decoration.set(
       refs.map((ref) => Decoration.replace({
         widget: ref.kind === "drawing" && ref.drawingId
-          ? new StandaloneDrawingWidget(ref.path, ref.alt, ref.width, ref.drawingId)
-          : new ImageWidget(ref.path, ref.alt, ref.width, ref.drawingId),
+          ? new StandaloneDrawingWidget(ref.path, ref.alt, ref.width, ref.drawingId, imageLayoutKey(ref))
+          : new ImageWidget(ref.path, ref.alt, ref.width, ref.drawingId, imageLayoutKey(ref)),
       }).range(ref.from, ref.to)),
     );
     return { refs, deco };
@@ -500,6 +539,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
 
   const addPending = StateEffect.define<{ pending: PendingUpload; selection?: ReplacedSelection }>();
   const removePending = StateEffect.define<{ id: string; inserted?: InsertedUpload }>();
+  const completePending = StateEffect.define<{ id: string; markdown: string }>();
 
   const uploadField = StateField.define<UploadState>({
     create: () => ({ pending: [], inserted: [], selections: [] }),
@@ -529,6 +569,8 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
             inserted = inserted.filter((r) => r.batch !== done.batch);
             selections = selections.filter((r) => r.batch !== done.batch);
           }
+		} else if (effect.is(completePending)) {
+		  pending = pending.map((entry) => entry.id === effect.value.id ? { ...entry, completedMarkdown: effect.value.markdown } : entry);
         }
       }
       return pending === value.pending && inserted === value.inserted && selections === value.selections
@@ -867,7 +909,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
     domHandlers,
     EditorView.updateListener.of((update) => {
       if (update.selectionSet || update.docChanged || update.viewportChanged || update.focusChanged) syncSelection(update.view);
-	  if (update.docChanged || update.geometryChanged || update.viewportChanged) opts.onLayoutChange?.();
+	  if (update.docChanged || update.geometryChanged || update.viewportChanged) requestLayoutMeasurement();
     }),
   ];
 
@@ -893,12 +935,17 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
   };
 
   let readOnly = false;
-  let mode: NotesEditorMode = "markdown";
-  const view = new EditorView({ parent: opts.parent, state: EditorState.create({ doc: "", extensions: extensions(false) }) });
+  let configuration: NotesEditorConfiguration = { interaction: "edit", presentation: "source", syntax: "contextual" };
+  view = new EditorView({ parent: opts.parent, state: EditorState.create({ doc: "", extensions: extensions(false) }) });
+  let fingerprintDocument: unknown = null;
+  let fingerprintValue = notesInkContentFingerprint("");
   view.dom.classList.add("todo-notes-visual__editor");
-  view.dom.dataset.notesMode = mode;
+  view.dom.dataset.notesMode = "markdown";
+  view.dom.dataset.notesInteraction = configuration.interaction;
+  view.dom.dataset.notesPresentation = configuration.presentation;
+  view.dom.dataset.notesSyntax = configuration.syntax;
 
-  const effectiveReadOnly = () => readOnly || mode === "draw";
+  const effectiveReadOnly = () => readOnly || configuration.interaction === "draw";
   const editorAccessEffect = () =>
     readOnlyCompartment.reconfigure([
       EditorState.readOnly.of(effectiveReadOnly()),
@@ -942,8 +989,17 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
       if (!entry) return true;
       if (markdown === null) {
         view.dispatch({ effects: removePending.of({ id }) });
+		opts.onPendingUploadChange?.();
         return true;
       }
+	  // Draw is a hard interaction boundary. Keep a successfully uploaded resource reserved and
+	  // insert its Markdown only after returning to edit; this prevents both Draw-time mutation
+	  // and a silently orphaned upload.
+	  if (view.state.readOnly) {
+		view.dispatch({ effects: completePending.of({ id, markdown }) });
+		opts.onPendingUploadChange?.();
+		return true;
+	  }
       const doc = view.state.doc;
       // Keep a batch in paste order: insert after the last earlier sibling already inserted.
       let pos = entry.pos;
@@ -967,6 +1023,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
       const nextLen = codePointLength(doc.toString()) - replacedPoints + codePointLength(insert);
       if (nextLen > opts.maxLength) {
         view.dispatch({ effects: removePending.of({ id }) });
+		opts.onPendingUploadChange?.();
         return false;
       }
       const sel = view.state.selection.main;
@@ -981,6 +1038,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
         // Its own undo step, never merged with typing just before or after it.
         annotations: CM.isolateHistory?.of("full"),
       });
+	  opts.onPendingUploadChange?.();
       return true;
     },
     setDropTarget(active: boolean) {
@@ -992,11 +1050,15 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
     original = value;
     originalLF = value.replace(LINE_BREAK_RE, "\n");
     shownSelection = "";
-    mode = "markdown";
+    configuration = { interaction: "edit", presentation: "source", syntax: "contextual" };
     view.setState(EditorState.create({ doc: originalLF, extensions: extensions(readOnly) }));
-    view.dom.dataset.notesMode = mode;
+    view.dom.dataset.notesMode = "markdown";
+    view.dom.dataset.notesInteraction = configuration.interaction;
+    view.dom.dataset.notesPresentation = configuration.presentation;
+    view.dom.dataset.notesSyntax = configuration.syntax;
     view.dom.classList.remove("todo-notes-visual__editor--source-layout");
     view.dom.classList.toggle("is-readonly", readOnly);
+    requestLayoutMeasurement();
   };
 
   return {
@@ -1011,22 +1073,38 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
     setValue(value: string) {
       load(value);
     },
-    setMode(next: NotesEditorMode, liveFormatting = next !== "markdown", stableSyntax = next === "draw") {
-      if (!liveMarkdown) {
-        if (next === "live") next = "markdown";
-        liveFormatting = false;
-      }
-      if (next === mode && (next === "markdown" || liveFormatting === !view.dom.classList.contains("todo-notes-visual__editor--source-layout")) && view.dom.dataset.stableSyntax === String(stableSyntax)) return;
+    configure(next: NotesEditorConfiguration) {
+      const resolved: NotesEditorConfiguration = liveMarkdown || next.presentation === "source"
+        ? next
+        : { ...next, presentation: "source" };
+      if (
+        resolved.interaction === configuration.interaction &&
+        resolved.presentation === configuration.presentation &&
+        resolved.syntax === configuration.syntax
+      ) return;
       const top = view.scrollDOM.scrollTop;
       const left = view.scrollDOM.scrollLeft;
-      mode = next;
+      configuration = resolved;
       view.dispatch({
-        effects: [editorAccessEffect(), ...(liveMarkdown ? [liveMarkdown.setMode(view, next, liveFormatting, stableSyntax)] : [])],
+        effects: [editorAccessEffect(), ...(liveMarkdown ? [liveMarkdown.configure(view, configuration)] : [])],
       });
-      view.dom.dataset.notesMode = next;
-	  view.dom.dataset.stableSyntax = String(stableSyntax);
+      view.dom.dataset.notesMode = configuration.interaction === "draw"
+        ? "draw"
+        : configuration.presentation === "formatted" ? "live" : "markdown";
+      view.dom.dataset.notesInteraction = configuration.interaction;
+      view.dom.dataset.notesPresentation = configuration.presentation;
+      view.dom.dataset.notesSyntax = configuration.syntax;
+	  view.dom.dataset.stableSyntax = String(configuration.syntax === "stable");
       view.dom.classList.toggle("is-readonly", effectiveReadOnly());
-      view.dom.classList.toggle("todo-notes-visual__editor--source-layout", next !== "markdown" && !liveFormatting);
+      view.dom.classList.toggle("todo-notes-visual__editor--source-layout", configuration.presentation === "source");
+	  if (configuration.interaction === "edit") {
+		const completed = view.state.field(uploadField).pending.filter((entry) => entry.completedMarkdown);
+		for (const entry of completed) {
+		  if (!uploadTarget.finish(entry.id, entry.completedMarkdown as string)) {
+			announce(text("todo.images.notesFull", "The notes are too long to add another image."));
+		  }
+		}
+	  }
       // Decorations may change line geometry, but a mode change must not unexpectedly jump the
       // user to another part of a long note.
       view.scrollDOM.scrollTop = top;
@@ -1036,18 +1114,97 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
         write: (scroll) => {
           view.scrollDOM.scrollTop = scroll.top;
           view.scrollDOM.scrollLeft = scroll.left;
+		  measuredDocument = view.state.doc;
+		  opts.onLayoutChange?.();
         },
       });
-	  opts.onLayoutChange?.();
     },
 	layoutContext(kind: NotesInkLayoutKind) {
 	  const uploads = view.state.field(uploadField);
+	  if (fingerprintDocument !== view.state.doc) {
+		fingerprintDocument = view.state.doc;
+		fingerprintValue = notesInkContentFingerprint(view.state.doc.toString());
+	  }
+	  let geometry: { geometryFingerprint: string; legacyGeometryFingerprint: string; stable: boolean; legacyStable: boolean } | null = null;
+	  const computeGeometry = () => {
+		if (geometry) return geometry;
+		for (const wrapper of Array.from(view.contentDOM.querySelectorAll<HTMLElement>(".todo-notes-image[data-layout-key]"))) {
+		  const key = wrapper.dataset.layoutKey;
+		  if (!key) continue;
+		  const dimensions = `${wrapper.offsetWidth}x${wrapper.offsetHeight}`;
+		  if (wrapper.classList.contains("todo-notes-image--unavailable")) {
+			measuredMedia.set(key, `error:${dimensions}`);
+			continue;
+		  }
+		  if (wrapper.dataset.standalone === "1") {
+			const svg = wrapper.querySelector<SVGSVGElement>("svg");
+			measuredMedia.set(key, `drawing:${dimensions}:${svg?.getAttribute("viewBox") ?? ""}`);
+			continue;
+		  }
+		  const img = wrapper.querySelector<HTMLImageElement>("img");
+		  if (img && !wrapper.classList.contains("todo-notes-image--loading")) {
+			measuredMedia.set(key, `loaded:${dimensions}:${img.naturalWidth}x${img.naturalHeight}`);
+		  }
+		}
+		const refs = view.state.field(imageField).refs;
+		const media = refs.map((ref) => [imageLayoutKey(ref), measuredMedia.get(imageLayoutKey(ref))] as const);
+		const legacyStable = uploads.pending.length === 0 && !view.contentDOM.querySelector(".todo-notes-image--loading, .todo-notes-image--uploading");
+		const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+		const stable = legacyStable && measuredDocument === view.state.doc &&
+		  (!fonts || fonts.status === "loaded") && media.every(([, value]) => value !== undefined);
+		const style = getComputedStyle(view.contentDOM);
+		const width = Math.ceil(view.scrollDOM.clientWidth);
+		const legacyGeometryFingerprint = notesInkContentFingerprint([
+		  width,
+		  view.state.doc.lines,
+		  style.fontFamily,
+		  style.fontSize,
+		  style.fontWeight,
+		  style.lineHeight,
+		  style.letterSpacing,
+		  style.direction,
+		].join(";"));
+		let geometryFingerprint = notesInkContentFingerprint("unstable");
+		if (stable) {
+		  const quantize = (value: number) => Math.round(value * 4) / 4;
+		  const blocks: string[] = [];
+		  for (let lineNumber = 1; lineNumber <= view.state.doc.lines; lineNumber += 1) {
+			const line = view.state.doc.line(lineNumber);
+			const block = view.lineBlockAt(line.from);
+			blocks.push(`${quantize(block.top)},${quantize(block.height)}`);
+		  }
+		  const viewportScale = window.visualViewport?.scale ?? 1;
+		  geometryFingerprint = notesInkContentFingerprint([
+			"notes-ink-layout-v2",
+			kind,
+			width,
+			quantize(view.contentHeight),
+			style.fontFamily,
+			style.fontSize,
+			style.fontWeight,
+			style.fontStyle,
+			style.lineHeight,
+			style.letterSpacing,
+			style.direction,
+			style.whiteSpace,
+			window.devicePixelRatio || 1,
+			viewportScale,
+			blocks.join("|"),
+			media.map(([key, value]) => `${key}=${value}`).join("|"),
+		  ].join(";"));
+		}
+		geometry = { geometryFingerprint, legacyGeometryFingerprint, stable, legacyStable };
+		return geometry;
+	  };
 	  return {
 		kind,
-		revision: 1,
-		contentFingerprint: notesInkContentFingerprint(view.state.doc.toString()),
+		revision: 2,
+		contentFingerprint: fingerprintValue,
 		lineCount: view.state.doc.lines,
-		stable: uploads.pending.length === 0 && !view.contentDOM.querySelector(".todo-notes-image--loading, .todo-notes-image--uploading"),
+		get geometryFingerprint() { return computeGeometry().geometryFingerprint; },
+		get legacyGeometryFingerprint() { return computeGeometry().legacyGeometryFingerprint; },
+		get stable() { return computeGeometry().stable; },
+		get legacyStable() { return computeGeometry().legacyStable; },
 	  };
 	},
     setReadOnly(next: boolean) {
@@ -1133,5 +1290,8 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
       });
       return true;
     },
+	hasPendingUploads() {
+	  return view.state.field(uploadField).pending.length > 0;
+	},
   };
 }

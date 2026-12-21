@@ -22,7 +22,8 @@ func ExportHasDrawings(data *ExportData) bool {
 	if data == nil {
 		return false
 	}
-	for _, p := range data.Projects {
+	for pi := range data.Projects {
+		p := &data.Projects[pi]
 		if p.Wall != nil && len(p.Wall.Drawings) > 0 {
 			return true
 		}
@@ -147,38 +148,37 @@ func importDrawingRecords(t TodoExport) (map[string][]byte, error) {
 	return records, nil
 }
 
-func validateTodoExportDrawings(t TodoExport, validateInkIdentity bool) error {
+func validateTodoExportDrawings(t TodoExport) (bool, error) {
+	inkMatchedBody := false
 	if hasNotesInk(t) {
 		doc, _, err := ParseNotesInkDocument(t.NotesInk)
 		if err != nil {
-			return fmt.Errorf("story %d notes ink: %w", t.LocalID, err)
+			return false, fmt.Errorf("story %d notes ink: %w", t.LocalID, err)
 		}
-		if validateInkIdentity {
-			if err := validateNotesInkBody(doc, t.Body); err != nil {
-				return fmt.Errorf("story %d notes ink: %w", t.LocalID, err)
-			}
+		if doc.Version == 2 && doc.Layout != nil {
+			inkMatchedBody = doc.Layout.ContentFingerprint == NotesInkContentFingerprint(t.Body)
 		}
 	}
 	records, err := importDrawingRecords(t)
 	if err != nil {
-		return err
+		return false, err
 	}
 	refs := drawrefs.Extract(t.Body)
 	if len(refs) > MaxDrawingsPerTodo {
-		return drawingError(ReasonDrawingLimit, fmt.Sprintf("story %d references too many drawings", t.LocalID))
+		return false, drawingError(ReasonDrawingLimit, fmt.Sprintf("story %d references too many drawings", t.LocalID))
 	}
 	total := 0
 	for _, id := range refs {
 		data, ok := records[id]
 		if !ok {
-			return drawingError(ReasonUnresolvedDrawingReference, fmt.Sprintf("story %d references drawing %s, which the backup does not contain", t.LocalID, id))
+			return false, drawingError(ReasonUnresolvedDrawingReference, fmt.Sprintf("story %d references drawing %s, which the backup does not contain", t.LocalID, id))
 		}
 		total += len(data)
 	}
 	if total > MaxStoredDrawingBytesPerTodo {
-		return drawingError(ReasonDrawingTooLarge, fmt.Sprintf("story %d drawings exceed the stored budget", t.LocalID))
+		return false, drawingError(ReasonDrawingTooLarge, fmt.Sprintf("story %d drawings exceed the stored budget", t.LocalID))
 	}
-	return nil
+	return inkMatchedBody, nil
 }
 
 func validateBackupDrawings(data *ExportData, fromArchive bool) error {
@@ -192,13 +192,16 @@ func validateBackupDrawings(data *ExportData, fromArchive bool) error {
 				return fmt.Errorf("project %q wall drawings: %w", p.Name, err)
 			}
 		}
-		for _, t := range p.Todos {
+		for ti := range p.Todos {
+			t := &p.Todos[ti]
 			if (t.DrawingsPresent || len(t.Drawings) > 0 || t.NotesInkPresent || len(t.NotesInk) > 0) && !drawingsAllowed {
 				return fmt.Errorf("%w: format %s story %d contains drawings; drawings require a %s .sbz archive", ErrValidation, data.Version, t.LocalID, version.ArchiveExportFormatVersion)
 			}
-			if err := validateTodoExportDrawings(t, true); err != nil {
+			matched, err := validateTodoExportDrawings(*t)
+			if err != nil {
 				return err
 			}
+			t.NotesInkMatchedOriginalBody = matched
 		}
 	}
 	return nil
@@ -237,9 +240,10 @@ func planImportDrawingsTx(ctx context.Context, tx *sql.Tx, projectID int64, todo
 	out := make([]TodoExport, len(todos))
 	copy(out, todos)
 	for i := range out {
-		// The archive identity was checked before asset remapping. At this point Body can already
-		// contain freshly allocated asset URLs, so revalidate structure/budgets and rebind below.
-		if err := validateTodoExportDrawings(out[i], false); err != nil {
+		// Archive validation recorded whether v2 ink matched the original body before any
+		// resource remapping. Revalidate structure and budgets here, but never infer compatibility
+		// from the remapped body: stale ink must remain stale and recoverable.
+		if _, err := validateTodoExportDrawings(out[i]); err != nil {
 			return nil, plan, err
 		}
 		refs := drawrefs.Extract(out[i].Body)
@@ -269,7 +273,7 @@ func planImportDrawingsTx(ctx context.Context, tx *sql.Tx, projectID int64, todo
 			if err != nil {
 				return nil, plan, err
 			}
-			if doc.Version == 2 && doc.Layout != nil && doc.Layout.ContentFingerprint != NotesInkContentFingerprint(out[i].Body) {
+			if doc.Version == 2 && doc.Layout != nil && out[i].NotesInkMatchedOriginalBody && doc.Layout.ContentFingerprint != NotesInkContentFingerprint(out[i].Body) {
 				doc.Layout.ContentFingerprint = NotesInkContentFingerprint(out[i].Body)
 				canonical, err = json.Marshal(doc)
 				if err != nil {
