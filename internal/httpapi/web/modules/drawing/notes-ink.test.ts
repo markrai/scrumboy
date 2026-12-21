@@ -121,6 +121,27 @@ describe("notes ink surface", () => {
     expect(svg().classList.contains("notes-ink-layer--drawing")).toBe(false);
   });
 
+  it("retains a drawing request while layout is pending and activates without a second click", async () => {
+    editor.setValue("New formatted text");
+    editor.configure({ interaction: "draw", presentation: "formatted", syntax: "stable" });
+    ink.setDrawing(true);
+    const toolbar = toolsHost.querySelector<HTMLElement>(".notes-ink-tools")!;
+    expect(toolbar.hidden).toBe(false);
+    expect(ink.isDrawing()).toBe(false);
+    expect(toolbar.getAttribute("aria-busy")).toBe("true");
+    scrollTo(0);
+    draw(60, 60, 160, 60);
+    expect(paths()).toHaveLength(0);
+    await flush();
+    ink.layout();
+    expect(ink.isDrawing()).toBe(true);
+    expect(toolbar.hasAttribute("aria-busy")).toBe(false);
+    draw(60, 60, 160, 60);
+    expect(paths()).toHaveLength(1);
+    ink.setDrawing(false);
+    expect(toolbar.hidden).toBe(true);
+  });
+
   it("records strokes in document coordinates that include the scroll offset", () => {
     ink.setDrawing(true);
     expect(ink.isDrawing()).toBe(true);

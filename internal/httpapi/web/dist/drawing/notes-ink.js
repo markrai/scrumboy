@@ -66,6 +66,7 @@ export function mountNotesInk(host) {
     let editable = false;
     let locked = false;
     let drawing = false;
+    let drawingRequested = false;
     let rev = 0;
     let tool = "pen";
     let color = DRAWING_COLORS[0];
@@ -300,17 +301,21 @@ export function mountNotesInk(host) {
         const activeSize = tool === "highlighter" ? highlighterSize : penSize;
         for (const b of sizeButtons)
             b.setAttribute("aria-pressed", String(Number(b.dataset.size) === activeSize && tool !== "eraser"));
-        undoBtn.disabled = past.length === 0;
-        redoBtn.disabled = future.length === 0;
-        clearBtn.disabled = strokes.length === 0;
+        const blocked = !editable || locked || (drawingRequested && !drawing);
+        for (const button of [...toolButtons.values(), ...colorButtons, ...sizeButtons])
+            button.disabled = blocked;
+        undoBtn.disabled = blocked || past.length === 0;
+        redoBtn.disabled = blocked || future.length === 0;
+        clearBtn.disabled = blocked || strokes.length === 0;
         svg.dataset.tool = tool;
     };
     const render = () => renderStrokesInto(strokeGroup, strokes);
     const syncNotice = () => {
         if (strokes.length === 0) {
             currentLayoutState = computeLayoutState();
-            notice.hidden = true;
-            noticeMessage.textContent = "";
+            const pending = drawingRequested && currentLayoutState === "unstable";
+            notice.hidden = !pending;
+            noticeMessage.textContent = pending ? label("drawing.notesLayoutPending", "Drawing is paused until the notes layout is stable.") : "";
             recoveryActions.hidden = true;
             svg.dataset.reflow = "false";
             strokeGroup.style.display = "";
@@ -348,6 +353,26 @@ export function mountNotesInk(host) {
             : "";
         notifyLayoutState();
     };
+    const syncDrawingState = (measurable) => {
+        const compatible = currentLayoutState === "legacy" || currentLayoutState === "compatible" || currentLayoutState === "empty";
+        if (!editable || locked || currentLayoutState === "incompatible")
+            drawingRequested = false;
+        const next = drawingRequested && measurable && compatible;
+        if (drawing && !next && pointer.isActive())
+            pointer.abortActive("user-cancel");
+        const changed = drawing !== next;
+        drawing = next;
+        svg.classList.toggle("notes-ink-layer--drawing", drawing);
+        scroller.classList.toggle("notes-ink-host--drawing", drawing);
+        tools.hidden = !drawingRequested;
+        if (drawingRequested && !drawing)
+            tools.setAttribute("aria-busy", "true");
+        else
+            tools.removeAttribute("aria-busy");
+        syncTools();
+        if (changed)
+            host.onDrawingChange?.(drawing);
+    };
     const layout = () => {
         if (destroyed)
             return;
@@ -355,10 +380,11 @@ export function mountNotesInk(host) {
         // display:none CodeMirror scrollers report zero (and older code promoted that to a valid
         // one-pixel surface). Keep the last valid geometry and reference width until measurable.
         if (!(measuredWidth > 1)) {
-            if (drawing)
-                setDrawing(false);
+            syncDrawingState(false);
             return;
         }
+        currentLayoutState = computeLayoutState();
+        syncDrawingState(true);
         const width = measuredWidth;
         const contentBottom = content.offsetTop + content.offsetHeight;
         const { maxY } = strokeExtent(strokes);
@@ -374,12 +400,6 @@ export function mountNotesInk(host) {
         }
         if (scroller.lastElementChild !== svg)
             scroller.appendChild(svg);
-        currentLayoutState = computeLayoutState();
-        if (drawing && currentLayoutState !== "legacy" && currentLayoutState !== "compatible" && currentLayoutState !== "empty") {
-            if (pointer.isActive())
-                pointer.abortActive("user-cancel");
-            setDrawing(false);
-        }
         syncNotice();
     };
     const changed = () => {
@@ -509,20 +529,15 @@ export function mountNotesInk(host) {
     ro?.observe(scroller);
     ro?.observe(content);
     const setDrawing = (on) => {
-        currentLayoutState = computeLayoutState();
-        const compatible = currentLayoutState === "legacy" || currentLayoutState === "compatible" || currentLayoutState === "empty";
-        const next = on && editable && !locked && scroller.clientWidth > 1 && compatible;
-        if (next === drawing)
-            return;
-        if (!next && pointer.isActive())
-            pointer.finishActive();
-        drawing = next;
-        svg.classList.toggle("notes-ink-layer--drawing", drawing);
-        scroller.classList.toggle("notes-ink-host--drawing", drawing);
-        tools.hidden = !drawing;
-        syncTools();
+        if (!on && pointer.isActive()) {
+            const state = computeLayoutState();
+            if (state === "legacy" || state === "compatible" || state === "empty")
+                pointer.finishActive();
+            else
+                pointer.abortActive("user-cancel");
+        }
+        drawingRequested = on && editable && !locked;
         layout();
-        host.onDrawingChange?.(drawing);
     };
     inspectRetainedBtn.addEventListener("click", () => {
         if (computeLayoutState() !== "incompatible" || sourceDocument?.version !== 2)

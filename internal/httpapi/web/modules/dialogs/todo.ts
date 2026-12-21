@@ -194,7 +194,6 @@ function ensureTodoNotesInk(): NotesInkController | null {
     onChange: () => {
       syncTodoNotesModeUI();
     },
-    onDrawingChange: (on) => host?.classList.toggle("todo-notes-visual--inking", on),
 	getLayoutContext: () => {
 	  const presentation = todoNotesPresentation();
 	  return todoNotesEditor!.layoutContext(presentation.kind);
@@ -403,7 +402,7 @@ function ensureTodoNotesEditor(): NotesEditor | null {
     },
 	onLayoutChange: () => {
 	  const ink = todoNotesInk;
-	  if (ink && (ink.hasInk() || ink.isDrawing() || ink.layoutState() === "unstable")) ink.layout();
+	  if (ink && (ink.hasInk() || todoNotesMode === "draw" || ink.layoutState() === "unstable")) ink.layout();
 	},
 	onPendingUploadChange: () => {
 	  const pending = todoEditorImageUploader?.pending() ?? 0;
@@ -511,7 +510,7 @@ function syncTodoNotesModeUI(): void {
 	  todoNotesInk?.layout();
 	}
 	const liveAvailable = editorModesEnabled;
-	const drawAvailable = editorModesEnabled && todoDrawModeAvailable && !isTodoImageUploadPending() && (todoNotesInk?.canDraw() ?? false);
+	const drawAvailable = editorModesEnabled && todoDrawModeAvailable && !isTodoImageUploadPending() && !!todoNotesInk && todoNotesInk.layoutState() !== "incompatible";
 	const selectorVisible = editorModesEnabled && getDrawingEnabled() && todoDrawingsEditable;
   if (todoBodyToggle) {
 	(todoBodyToggle as HTMLElement).hidden = !selectorVisible;
@@ -540,6 +539,7 @@ function syncTodoNotesModeUI(): void {
   const editorHost = todoNotesEditorHost();
   if (editorHost) {
     editorHost.hidden = isPreview || !todoNotesVisual;
+    editorHost.classList.toggle("todo-notes-visual--inking", editorMode === "draw" && drawAvailable);
   }
   if (todoBodyPreview) {
     (todoBodyPreview as HTMLElement).hidden = !isPreview;
@@ -567,6 +567,8 @@ function syncTodoNotesModeUI(): void {
     button.classList.toggle("is-active", selected);
     button.setAttribute("aria-pressed", selected.toString());
     button.disabled = !available;
+    if (mode === "draw" && selected && !todoNotesInk?.isDrawing()) button.setAttribute("aria-busy", "true");
+    else button.removeAttribute("aria-busy");
 	button.hidden = !selectorVisible;
 	if (mode === "draw" && todoNotesInk?.layoutState() === "incompatible") {
 	  button.title = drawingText("drawing.notesLayoutMismatch", "Handwriting is retained, but Draw is unavailable because the notes content or layout changed.");
@@ -903,6 +905,9 @@ function bindTodoDialogCloseGuards(): void {
   (todoDialog as HTMLDialogElement).addEventListener("close", () => {
     abortTodoImageUploads();
     todoImageContext = null;
+    todoNotesMode = "live";
+    todoDrawModeAvailable = false;
+    todoNotesEditorHost()?.classList.remove("todo-notes-visual--inking");
     todoNotesInk?.setDrawing(false);
     todoNotesInk?.setDocument(null);
     todoDrawingSession.clear();

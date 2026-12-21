@@ -1093,6 +1093,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
       const top = view.scrollDOM.scrollTop;
       const left = view.scrollDOM.scrollLeft;
       configuration = resolved;
+      measuredDocument = null;
       view.dispatch({
         effects: [editorAccessEffect(), ...(liveMarkdown ? [liveMarkdown.configure(view, configuration)] : [])],
       });
