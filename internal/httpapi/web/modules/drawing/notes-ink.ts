@@ -352,6 +352,7 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
   });
 
   const syncTools = () => {
+    tools.style.setProperty("--brush-color", color);
     for (const [key, b] of toolButtons) b.setAttribute("aria-pressed", String(key === tool));
     for (const b of colorButtons) b.setAttribute("aria-pressed", String(b.dataset.color === color && tool !== "eraser"));
     const activeSize = tool === "highlighter" ? highlighterSize : penSize;

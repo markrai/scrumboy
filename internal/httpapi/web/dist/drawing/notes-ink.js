@@ -294,6 +294,7 @@ export function mountNotesInk(host) {
         opacity: tool === "highlighter" ? HIGHLIGHTER_OPACITY : PEN_OPACITY,
     });
     const syncTools = () => {
+        tools.style.setProperty("--brush-color", color);
         for (const [key, b] of toolButtons)
             b.setAttribute("aria-pressed", String(key === tool));
         for (const b of colorButtons)

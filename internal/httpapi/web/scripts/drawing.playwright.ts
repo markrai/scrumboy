@@ -251,6 +251,11 @@ async function disableNotesInk(page: Page): Promise<void> {
 async function chooseBlueThick(page: Page): Promise<void> {
   await page.locator('.notes-ink-tools__swatch[data-color="#2563eb"]').click();
   await page.locator('.notes-ink-tools__size[data-size="16"]').click();
+  const sizes = page.locator(".notes-ink-tools__size");
+  await expect.poll(() => sizes.evaluateAll((buttons) =>
+    buttons.map((button) => getComputedStyle(button, "::before").backgroundColor),
+  )).toEqual(["rgb(37, 99, 235)", "rgb(37, 99, 235)", "rgb(37, 99, 235)", "rgb(37, 99, 235)"]);
+  await expect(page.locator('.notes-ink-tools__size[aria-pressed="true"]')).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 }
 
 async function line(page: Page, x0: number, y0: number, x1: number, y1: number): Promise<void> {

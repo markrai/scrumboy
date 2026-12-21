@@ -247,6 +247,24 @@ describe("notes ink surface", () => {
     expect(ink.saveValue()).toBeUndefined();
   });
 
+  it("updates the brush size previews with the selected color for pen and highlighter", () => {
+    ink.setDrawing(true);
+    const toolbar = toolsHost.querySelector<HTMLElement>(".notes-ink-tools")!;
+    const selectedColor = toolbar.querySelector<HTMLElement>('.notes-ink-tools__swatch[aria-pressed="true"]')!;
+    expect(toolbar.style.getPropertyValue("--brush-color")).toBe(selectedColor.dataset.color);
+    toolbar.querySelector<HTMLButtonElement>('.notes-ink-tools__swatch[data-color="#2563eb"]')!.click();
+    expect(toolbar.style.getPropertyValue("--brush-color")).toBe("#2563eb");
+    toolbar.querySelector<HTMLButtonElement>(".notes-ink-tools__tool--highlighter")!.click();
+    expect(toolbar.style.getPropertyValue("--brush-color")).toBe("#2563eb");
+    toolbar.querySelector<HTMLButtonElement>('.notes-ink-tools__swatch[data-color="#e11d48"]')!.click();
+    expect(toolbar.style.getPropertyValue("--brush-color")).toBe("#e11d48");
+    toolbar.querySelector<HTMLButtonElement>('.notes-ink-tools__size[data-size="16"]')!.click();
+    expect(toolbar.style.getPropertyValue("--brush-color")).toBe("#e11d48");
+    expect(toolbar.querySelector('.notes-ink-tools__size[aria-pressed="true"]')?.getAttribute("data-size")).toBe("16");
+    toolbar.querySelector<HTMLButtonElement>(".notes-ink-tools__tool--pen")!.click();
+    expect(toolbar.style.getPropertyValue("--brush-color")).toBe("#e11d48");
+  });
+
   it("uses compact accessible Lucide icons for drawing actions", () => {
     expect(toolsHost.querySelector(".notes-ink-tools__tool--pen svg.lucide-pencil")).not.toBeNull();
     expect(toolsHost.querySelector(".notes-ink-tools__tool--highlighter svg.lucide-highlighter")).not.toBeNull();

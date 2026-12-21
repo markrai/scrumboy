@@ -8147,8 +8147,13 @@ button.omni-tag-pill:focus-visible {
   box-shadow: 0 0 0 2px var(--accent);
 }
 
+.notes-ink-tools__size[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
 .notes-ink-tools__size::before {
-  background: currentColor;
+  background: var(--brush-color, currentColor);
   border-radius: 999px;
   content: "";
   display: block;
