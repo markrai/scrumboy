@@ -1,4 +1,4 @@
-export const NOTES_INK_LAYOUT_REVISION = 2;
+export const NOTES_INK_LAYOUT_REVISION = 3;
 export const NOTES_INK_FINGERPRINT_PREFIX = "fnv1a64:";
 export function notesInkContentFingerprint(text) {
     // CodeMirror normalizes its state to LF. Normalize server/original input the same way so the

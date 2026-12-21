@@ -100,7 +100,7 @@ export function mountNotesInk(host) {
                 width: Math.ceil(width),
                 height: Math.ceil(contentBottom),
                 lineCount: context.lineCount,
-                geometryFingerprint: revision === 1 ? context.legacyGeometryFingerprint : context.geometryFingerprint,
+                geometryFingerprint: revision === 1 ? context.legacyGeometryFingerprint : revision === 2 ? context.revision2GeometryFingerprint : context.geometryFingerprint,
             },
         };
     };
@@ -121,7 +121,7 @@ export function mountNotesInk(host) {
             if (!measured)
                 return "unstable";
             const reference = measured.reference;
-            return (layout.revision === 1 || layout.revision === measured.context.revision) &&
+            return (layout.revision === 1 || layout.revision === 2 || layout.revision === measured.context.revision) &&
                 layout.reference.width === reference.width &&
                 layout.reference.geometryFingerprint === reference.geometryFingerprint
                 ? "compatible"
@@ -348,6 +348,8 @@ export function mountNotesInk(host) {
             scroller.appendChild(svg);
         currentLayoutState = computeLayoutState();
         if (drawing && currentLayoutState !== "legacy" && currentLayoutState !== "compatible" && currentLayoutState !== "empty") {
+            if (pointer.isActive())
+                pointer.abortActive("user-cancel");
             setDrawing(false);
         }
         syncNotice();
@@ -399,6 +401,9 @@ export function mountNotesInk(host) {
         getStyle: currentStyle,
         freeze: () => {
             if (!drawing)
+                return null;
+            const state = computeLayoutState();
+            if (state !== "legacy" && state !== "compatible" && state !== "empty")
                 return null;
             const r = svg.getBoundingClientRect();
             if (!(r.width > 0) || !(r.height > 0))
@@ -466,7 +471,7 @@ export function mountNotesInk(host) {
     const ro = typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(() => {
             if (pointer.isActive())
-                pointer.finishActive();
+                pointer.abortActive("user-cancel");
             layout();
         })
         : null;

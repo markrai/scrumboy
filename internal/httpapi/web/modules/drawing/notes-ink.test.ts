@@ -252,6 +252,7 @@ describe("notes ink surface", () => {
 	  const document = ink.getDocument() as NotesInkDocumentV2;
 	  expect(document.version).toBe(2);
 	  expect(document.layout.contentFingerprint).toMatch(/^fnv1a64:[0-9a-f]{16}$/);
+      expect(document.layout.revision).toBe(3);
 	  ink.setDocument(document);
 	  expect(ink.layoutState()).toBe("compatible");
 
@@ -271,6 +272,27 @@ describe("notes ink surface", () => {
 	  expect(ink.layoutState()).toBe("compatible");
 	  expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("");
 	});
+
+  it("retains compatibility with revision 2 documents without rewriting them", () => {
+    ink.setDrawing(true);
+    scrollTo(0);
+    draw(60, 60, 160, 60);
+    const current = ink.getDocument() as NotesInkDocumentV2;
+    const context = editor.layoutContext("live-markdown");
+    const previous: NotesInkDocumentV2 = {
+      ...current,
+      layout: {
+        ...current.layout,
+        revision: 2,
+        reference: { ...current.layout.reference, geometryFingerprint: context.revision2GeometryFingerprint },
+      },
+    };
+    ink.setDocument(previous);
+    ink.layout();
+    expect(ink.layoutState()).toBe("compatible");
+    expect(ink.saveValue()).toBeUndefined();
+    expect((ink.getDocument() as NotesInkDocumentV2).layout.revision).toBe(2);
+  });
 
   it("lets users inspect, cancel, clear, undo, and redraw incompatible retained ink", async () => {
     ink.setDrawing(true);

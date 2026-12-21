@@ -67,7 +67,7 @@ function sanitizeNotesInkV2(raw) {
         return null;
     if (l.kind !== "live-markdown" && l.kind !== "plain-text")
         return null;
-    if ((l.revision !== 1 && l.revision !== NOTES_INK_LAYOUT_REVISION) || !isNotesInkFingerprint(l.contentFingerprint))
+    if ((l.revision !== 1 && l.revision !== 2 && l.revision !== NOTES_INK_LAYOUT_REVISION) || !isNotesInkFingerprint(l.contentFingerprint))
         return null;
     const reference = l.reference;
     if (!reference || typeof reference !== "object" || Array.isArray(reference))

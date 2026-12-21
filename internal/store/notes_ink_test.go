@@ -230,6 +230,16 @@ func TestNotesInkV2RejectsUnknownMetadataAndInvalidGeometry(t *testing.T) {
 	if _, _, err := ParseNotesInkDocument(raw); err != nil {
 		t.Fatalf("layout revision 2 rejected: %v", err)
 	}
+	layout["revision"] = float64(3)
+	raw, _ = json.Marshal(value)
+	if _, _, err := ParseNotesInkDocument(raw); err != nil {
+		t.Fatalf("layout revision 3 rejected: %v", err)
+	}
+	layout["revision"] = float64(4)
+	raw, _ = json.Marshal(value)
+	if _, _, err := ParseNotesInkDocument(raw); err == nil {
+		t.Fatal("unknown layout revision accepted")
+	}
 	layout["revision"] = float64(1)
 	layout["reference"].(map[string]any)["width"] = 0
 	raw, _ = json.Marshal(value)

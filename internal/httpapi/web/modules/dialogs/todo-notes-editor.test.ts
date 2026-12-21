@@ -122,7 +122,7 @@ describe("visual notes editor", () => {
     }
   });
 
-  it("qualifies revision 2 with actual blocks, typography, width, and display scale", async () => {
+  it("qualifies measured layout revisions with actual blocks, typography, width, and display scale", async () => {
     const ed = await editor("one\ntwo\nthree");
     const v = view();
     Object.defineProperty(v.scrollDOM, "clientWidth", { configurable: true, value: 600 });
@@ -136,13 +136,15 @@ describe("visual notes editor", () => {
     try {
       Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
       const initial = ed.layoutContext("live-markdown");
-      expect(initial.revision).toBe(2);
+      expect(initial.revision).toBe(3);
       expect(initial.stable).toBe(true);
       const initialGeometry = initial.geometryFingerprint;
+      const revision2Geometry = initial.revision2GeometryFingerprint;
       const legacyGeometry = initial.legacyGeometryFingerprint;
 
       blockHeight = 24;
       expect(ed.layoutContext("live-markdown").geometryFingerprint).not.toBe(initialGeometry);
+      expect(ed.layoutContext("live-markdown").revision2GeometryFingerprint).not.toBe(revision2Geometry);
       expect(ed.layoutContext("live-markdown").legacyGeometryFingerprint).toBe(legacyGeometry);
 
       blockHeight = 20;
@@ -196,6 +198,40 @@ describe("visual notes editor", () => {
       else delete (document as Document & { fonts?: unknown }).fonts;
       ed.destroy();
     }
+  });
+
+  it("preserves revision 3 geometry across image resource remapping while retaining revision 2 identity", async () => {
+    const ed = await editor(img(U1));
+    const measureImage = async () => {
+      const image = widgets()[0].querySelector<HTMLImageElement>("img")!;
+      Object.defineProperty(image, "naturalWidth", { configurable: true, value: 640 });
+      Object.defineProperty(image, "naturalHeight", { configurable: true, value: 480 });
+      image.dispatchEvent(new Event("load"));
+      await settleLayout();
+      const context = ed.layoutContext("live-markdown");
+      expect(context.stable).toBe(true);
+      return { geometry: context.geometryFingerprint, previous: context.revision2GeometryFingerprint, content: context.contentFingerprint };
+    };
+    const original = await measureImage();
+    ed.setValue(img(U2));
+    await flush();
+    const remapped = await measureImage();
+    expect(remapped.geometry).toBe(original.geometry);
+    expect(remapped.previous).not.toBe(original.previous);
+    expect(remapped.content).not.toBe(original.content);
+    ed.destroy();
+  });
+
+  it("updates the measurement key when CodeMirror reuses an image widget", async () => {
+    const ed = await editor(img(U1));
+    const before = widgets()[0].dataset.layoutKey;
+    const v = view();
+    v.dispatch({ changes: { from: 0, insert: "prefix\n" } });
+    await settleLayout();
+    const wrapper = widgets()[0];
+    expect(wrapper.dataset.layoutKey).not.toBe(before);
+    expect(wrapper.dataset.layoutKey).toMatch(/^7:/);
+    ed.destroy();
   });
 
   it("keeps CRLF line endings after an edit of a CRLF note", async () => {

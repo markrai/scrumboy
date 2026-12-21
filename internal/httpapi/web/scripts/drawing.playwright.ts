@@ -690,7 +690,7 @@ test("8. archive export and import restore Notes ink on the imported stories", a
 	)[0];
 	const importedImageDoc = JSON.parse(importedImageRow.data);
 	expect(importedImageDoc.layout.contentFingerprint).toBe(fnvFingerprint(importedImageRow.body));
-	expect(importedImageDoc.layout.revision).toBe(2);
+	expect(importedImageDoc.layout.revision).toBe(3);
 	expect(importedImageDoc.layout.reference.geometryFingerprint).toMatch(/^fnv1a64:[0-9a-f]{16}$/);
 	const importedInkGeometry = await page.evaluate(() => {
 	  const svg = document.querySelector<SVGSVGElement>("#todoBodyEditor svg.notes-ink-layer")!;

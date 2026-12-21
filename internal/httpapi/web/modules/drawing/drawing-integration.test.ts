@@ -119,7 +119,8 @@ describe("dialog drawing session", () => {
     expect(inspectNotesInk(inkV2()).status).toBe("supported");
     expect(inspectNotesInk({ ...inkV2(), extra: true }).status).toBe("unsupported");
     expect(inspectNotesInk({ ...inkV2(), layout: { ...inkV2().layout, revision: 2 } }).status).toBe("supported");
-    expect(inspectNotesInk({ ...inkV2(), layout: { ...inkV2().layout, revision: 3 } }).status).toBe("unsupported");
+    expect(inspectNotesInk({ ...inkV2(), layout: { ...inkV2().layout, revision: 3 } }).status).toBe("supported");
+    expect(inspectNotesInk({ ...inkV2(), layout: { ...inkV2().layout, revision: 4 } }).status).toBe("unsupported");
     expect(inspectNotesInk({ ...inkV2(), layout: { ...inkV2().layout, reference: { ...inkV2().layout.reference, width: 0 } } }).status).toBe("unsupported");
   });
 

@@ -30,7 +30,7 @@ import { getAppRuntime } from "../platform/runtime.js";
 import type { AcquiredServerResource } from "../platform/server-transport.js";
 import type { ImageUploadHandlers, ImageUploadTarget, UploadReservation } from "./todo-image-upload.js";
 import { createLiveMarkdownController, type NotesEditorConfiguration } from "./todo-live-markdown.js";
-import { notesInkContentFingerprint, type NotesInkLayoutContext, type NotesInkLayoutKind } from "../drawing/notes-ink-document.js";
+import { NOTES_INK_LAYOUT_REVISION, notesInkContentFingerprint, type NotesInkLayoutContext, type NotesInkLayoutKind } from "../drawing/notes-ink-document.js";
 
 type CodeMirrorApi = {
   Compartment: typeof CMState.Compartment;
@@ -331,6 +331,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
   let originalLF = "";
   const announce = (message: string) => opts.announce?.(message);
   const measuredMedia = new Map<string, string>();
+  let mediaViewportKey = "";
   const imageLayoutKey = (ref: NoteImageRef): string =>
     `${ref.from}:${ref.to}:${ref.kind}:${ref.path}:${ref.width ?? "auto"}:${ref.drawingId ?? ""}`;
 
@@ -395,7 +396,9 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
       if (dom.dataset.path !== this.path) return false;
       if ((dom.dataset.drawingId ?? "") !== (this.drawingId && drawingHost ? this.drawingId : "")) return false;
       const img = dom.querySelector("img");
-      if (img) this.apply(dom, img);
+      if (!img) return false;
+      dom.dataset.layoutKey = this.layoutKey;
+      this.apply(dom, img);
       return true;
     }
 
@@ -466,7 +469,9 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
     updateDOM(dom: HTMLElement): boolean {
       if (dom.dataset.path !== this.path || !drawingHost) return false;
       const svg = mediaOf(dom);
-      if (svg) this.apply(dom, svg);
+      if (!svg) return false;
+      dom.dataset.layoutKey = this.layoutKey;
+      this.apply(dom, svg);
       return true;
     }
 
@@ -931,12 +936,15 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
         if (img) attachImageOverlay(wrapper, img, doc);
       }
     }
-    view.requestMeasure();
+    requestLayoutMeasurement();
   };
 
   let readOnly = false;
   let configuration: NotesEditorConfiguration = { interaction: "edit", presentation: "source", syntax: "contextual" };
   view = new EditorView({ parent: opts.parent, state: EditorState.create({ doc: "", extensions: extensions(false) }) });
+  const fontSet = document.fonts;
+  fontSet?.addEventListener?.("loadingdone", requestLayoutMeasurement);
+  fontSet?.addEventListener?.("loadingerror", requestLayoutMeasurement);
   let fingerprintDocument: unknown = null;
   let fingerprintValue = notesInkContentFingerprint("");
   view.dom.classList.add("todo-notes-visual__editor");
@@ -1125,9 +1133,17 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
 		fingerprintDocument = view.state.doc;
 		fingerprintValue = notesInkContentFingerprint(view.state.doc.toString());
 	  }
-	  let geometry: { geometryFingerprint: string; legacyGeometryFingerprint: string; stable: boolean; legacyStable: boolean } | null = null;
+	  let geometry: { geometryFingerprint: string; revision2GeometryFingerprint: string; legacyGeometryFingerprint: string; stable: boolean; legacyStable: boolean } | null = null;
 	  const computeGeometry = () => {
 		if (geometry) return geometry;
+        const style = getComputedStyle(view.contentDOM);
+        const width = Math.ceil(view.scrollDOM.clientWidth);
+        const viewportScale = window.visualViewport?.scale ?? 1;
+        const viewportKey = JSON.stringify([width, style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.lineHeight, style.letterSpacing, style.direction, style.whiteSpace, window.devicePixelRatio || 1, viewportScale]);
+        if (mediaViewportKey !== viewportKey) {
+          measuredMedia.clear();
+          mediaViewportKey = viewportKey;
+        }
 		for (const wrapper of Array.from(view.contentDOM.querySelectorAll<HTMLElement>(".todo-notes-image[data-layout-key]"))) {
 		  const key = wrapper.dataset.layoutKey;
 		  if (!key) continue;
@@ -1152,8 +1168,6 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
 		const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
 		const stable = legacyStable && measuredDocument === view.state.doc &&
 		  (!fonts || fonts.status === "loaded") && media.every(([, value]) => value !== undefined);
-		const style = getComputedStyle(view.contentDOM);
-		const width = Math.ceil(view.scrollDOM.clientWidth);
 		const legacyGeometryFingerprint = notesInkContentFingerprint([
 		  width,
 		  view.state.doc.lines,
@@ -1165,6 +1179,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
 		  style.direction,
 		].join(";"));
 		let geometryFingerprint = notesInkContentFingerprint("unstable");
+        let revision2GeometryFingerprint = geometryFingerprint;
 		if (stable) {
 		  const quantize = (value: number) => Math.round(value * 4) / 4;
 		  const blocks: string[] = [];
@@ -1173,9 +1188,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
 			const block = view.lineBlockAt(line.from);
 			blocks.push(`${quantize(block.top)},${quantize(block.height)}`);
 		  }
-		  const viewportScale = window.visualViewport?.scale ?? 1;
-		  geometryFingerprint = notesInkContentFingerprint([
-			"notes-ink-layout-v2",
+		  const geometryParts = [
 			kind,
 			width,
 			quantize(view.contentHeight),
@@ -1190,19 +1203,22 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
 			window.devicePixelRatio || 1,
 			viewportScale,
 			blocks.join("|"),
-			media.map(([key, value]) => `${key}=${value}`).join("|"),
-		  ].join(";"));
+          ];
+          revision2GeometryFingerprint = notesInkContentFingerprint(["notes-ink-layout-v2", ...geometryParts, media.map(([key, value]) => `${key}=${value}`).join("|")].join(";"));
+          const mediaGeometry = refs.map((ref, index) => [ref.kind, ref.width ?? "auto", media[index][1]]);
+          geometryFingerprint = notesInkContentFingerprint(["notes-ink-layout-v3", ...geometryParts, JSON.stringify(mediaGeometry)].join(";"));
 		}
-		geometry = { geometryFingerprint, legacyGeometryFingerprint, stable, legacyStable };
+		geometry = { geometryFingerprint, revision2GeometryFingerprint, legacyGeometryFingerprint, stable, legacyStable };
 		return geometry;
 	  };
 	  return {
 		kind,
-		revision: 2,
+		revision: NOTES_INK_LAYOUT_REVISION,
 		contentFingerprint: fingerprintValue,
 		lineCount: view.state.doc.lines,
 		get geometryFingerprint() { return computeGeometry().geometryFingerprint; },
-		get legacyGeometryFingerprint() { return computeGeometry().legacyGeometryFingerprint; },
+		get revision2GeometryFingerprint() { return computeGeometry().revision2GeometryFingerprint; },
+        get legacyGeometryFingerprint() { return computeGeometry().legacyGeometryFingerprint; },
 		get stable() { return computeGeometry().stable; },
 		get legacyStable() { return computeGeometry().legacyStable; },
 	  };
@@ -1236,6 +1252,8 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
       pool.releaseAll();
     },
     destroy() {
+      fontSet?.removeEventListener?.("loadingdone", requestLayoutMeasurement);
+      fontSet?.removeEventListener?.("loadingerror", requestLayoutMeasurement);
       pool.releaseAll();
       drawingUnsubscribe?.();
       drawingUnsubscribe = null;
