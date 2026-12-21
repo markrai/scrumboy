@@ -306,6 +306,37 @@ test("0. Live and Draw share one persistent formatted editor and preserve text h
 	await expect(editor.locator(".cm-content")).not.toContainText("# Heading");
   await expect(editor.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
   await expect(page.locator(".notes-ink-tools")).toBeVisible();
+  const originalTheme = await page.locator("html").getAttribute("data-theme");
+  for (const theme of ["", "light"]) {
+    await page.locator("html").evaluate((el, value) => el.setAttribute("data-theme", value), theme);
+    for (const tool of ["pen", "highlighter", "eraser"] as const) {
+      const button = page.locator(`.notes-ink-tools__tool--${tool}`);
+      await button.click();
+      const toolbarPaths = await button.locator("svg path").evaluateAll((paths) => paths.map((path) => path.getAttribute("d")));
+      const cursor = await page.locator(NOTES_INK).evaluate((el) => getComputedStyle(el).cursor);
+      const match = cursor.match(/url\("data:image\/svg\+xml,([^"]+)"\) (\d+) (\d+), crosshair/);
+      expect(match).not.toBeNull();
+      const image = await page.evaluate((encoded) => {
+        const icon = new DOMParser().parseFromString(decodeURIComponent(encoded), "image/svg+xml").documentElement;
+        return {
+          paths: Array.from(icon.children).map((path) => path.getAttribute("d")),
+          onlyPaths: Array.from(icon.children).every((path) => path.localName === "path"),
+          fill: icon.getAttribute("fill"),
+          stroke: icon.getAttribute("stroke"),
+        };
+      }, match![1]);
+      expect(image.paths).toEqual(toolbarPaths);
+      expect(image.onlyPaths).toBe(true);
+      expect(image.fill).toBe("none");
+      expect(image.stroke).toBe(theme === "light" ? "#111827" : "#e5e7eb");
+      expect([Number(match![2]), Number(match![3])]).toEqual(tool === "pen" ? [2, 22] : tool === "highlighter" ? [3, 20] : [8, 21]);
+    }
+  }
+  await page.locator("html").evaluate((el, value) => {
+    if (value === null) el.removeAttribute("data-theme");
+    else el.setAttribute("data-theme", value);
+  }, originalTheme);
+  await page.locator(".notes-ink-tools__tool--pen").click();
   // The SVG must own pointer input in Draw mode, so focus the underlying read-only
   // content without attempting to click through that intentional hit target.
   await editor.locator(".cm-content").focus();
