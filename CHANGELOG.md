@@ -12,7 +12,7 @@
 
 ### Improved
 
-- **Notes editing and drawing performance** - Incremental Markdown decorations, lazy layout measurement, bounded rendering, immutable stroke history and incremental SVG updates reduce unnecessary work. Drawing controls use Lucide tool cursors, selected-color brush previews and stable Live/Draw transitions.
+- **Notes editing and drawing performance** - Incremental Markdown decorations, lazy layout measurement, bounded rendering, immutable stroke history and incremental SVG updates reduce unnecessary work. Drawing controls use Lucide tool cursors, selected-color brush previews and stable Live/Draw transitions. On mobile, the Notes drawing toolbar fits into two independently sized rows: tools and brush sizes above, colors and history/clear actions below; desktop controls retain their existing arrangement.
 - **Mermaid rendering lifecycle** - Reuse the existing strict renderer, shared per-note limits, lazy loading and theme configuration. Cancel obsolete queued renders, reject diagram configuration frontmatter and defer drawing activation until eligible diagrams have settled.
 - **Compatibility and release checks** - Retain Notes ink through supported backup/archive operations, normalize cached editor controls, and qualify drawing, responsive recovery and mobile web artifacts alongside existing regression tests.
 

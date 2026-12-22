@@ -8311,6 +8311,52 @@ button.omni-tag-pill:focus-visible {
   }
 }
 
+@media (max-width: 767px) {
+  .notes-ink-tools:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(70, minmax(0, 1fr));
+    column-gap: 0;
+    row-gap: var(--s-4);
+    min-width: 0;
+  }
+
+  .notes-ink-tools > .notes-ink-tools__btn {
+    grid-row: 2;
+    grid-column: span 7;
+    justify-self: center;
+    width: calc(100% - 4px);
+    max-width: 36px;
+    min-width: 0;
+    min-height: 0;
+    height: auto;
+    aspect-ratio: 1;
+  }
+
+  .notes-ink-tools > .notes-ink-tools__tool,
+  .notes-ink-tools > .notes-ink-tools__size {
+    grid-row: 1;
+    grid-column: span 10;
+    max-width: 48px;
+  }
+
+  .notes-ink-tools > .notes-ink-tools__btn svg {
+    max-width: 65%;
+    max-height: 65%;
+  }
+
+  .notes-ink-tools > .notes-ink-tools__swatch::before {
+    width: min(16px, 60%);
+    height: auto;
+    aspect-ratio: 1;
+  }
+
+  .notes-ink-tools > .notes-ink-tools__size::before {
+    width: min(var(--dot), 60%);
+    height: auto;
+    aspect-ratio: 1;
+  }
+}
+
 .wall-ink-layer {
   height: 0;
   left: 0;

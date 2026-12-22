@@ -1115,6 +1115,49 @@ test("10. mobile viewport (simulated touch): Notes handwriting works with touch-
   await toggle.tap();
   await expect(page.locator(NOTES_INK)).toHaveClass(/notes-ink-layer--drawing/);
   await expect(page.locator(NOTES_INK)).toHaveCSS("touch-action", "none");
+  const toolbar = page.locator(".notes-ink-tools");
+  const primary = ["pen", "highlighter", "eraser", "2", "4", "8", "16"];
+  const secondary = ["#e11d48", "#f59e0b", "#16a34a", "#2563eb", "#7c3aed", "#111827", "#ffffff", "undo", "redo", "clear"];
+  for (const width of [320, 360, 390, 430, 767]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(toolbar).toHaveCSS("display", "grid");
+    await expect.poll(() => toolbar.evaluate((el) => {
+      const bounds = el.getBoundingClientRect();
+      const controls = Array.from(el.querySelectorAll<HTMLButtonElement>(":scope > .notes-ink-tools__btn")).map((button) => {
+        const rect = button.getBoundingClientRect();
+        const name = button.dataset.color ?? button.dataset.size ??
+          Array.from(button.classList).find((cls) => cls.startsWith("notes-ink-tools__tool--"))?.split("--")[1] ??
+          (["undo", "redo", "clear"].find((action) => button.classList.contains("notes-ink-tools__" + action)) ?? "");
+        return { name, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height };
+      });
+      const rows: typeof controls[] = [];
+      for (const control of controls.sort((a, b) => a.top - b.top || a.left - b.left)) {
+        const row = rows.find((items) => Math.abs(items[0].top - control.top) < 1);
+        if (row) row.push(control);
+        else rows.push([control]);
+      }
+      for (const row of rows) row.sort((a, b) => a.left - b.left);
+      return {
+        rows: rows.map((row) => row.map((control) => control.name)),
+        circular: controls.every((control) => control.width > 0 && Math.abs(control.width - control.height) < 1),
+        withinToolbar: controls.every((control) => control.left >= bounds.left - 1 && control.right <= bounds.right + 1),
+        noOverlap: rows.every((row, index) =>
+          row.every((control, i) => i === 0 || control.left >= row[i - 1].right - 0.5) &&
+          (index === 0 || row[0].top >= Math.max(...rows[index - 1].map((control) => control.bottom)) - 0.5)),
+        smallerSecondRow: rows.length === 2 && Math.max(...rows[1].map((control) => control.width)) < Math.min(...rows[0].map((control) => control.width)),
+      };
+    }), { message: `Mobile Notes toolbar at ${width}px` }).toEqual({
+      rows: [primary, secondary], circular: true, withinToolbar: true, noOverlap: true, smallerSecondRow: true,
+    });
+  }
+  for (const width of [768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(toolbar).toHaveCSS("display", "flex");
+    await expect(toolbar.locator(".notes-ink-tools__tool--pen")).toHaveCSS("min-width", "40px");
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(toolbar).toHaveCSS("display", "grid");
+  await expect(page.locator(NOTES_INK)).toHaveClass(/notes-ink-layer--drawing/);
   await page.locator(NOTES_INK).evaluate((el) => {
     const r = el.getBoundingClientRect();
     const fire = (type: string, x: number, y: number) =>
