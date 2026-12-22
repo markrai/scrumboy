@@ -304,6 +304,59 @@ async function expectInkDisplayed(page: Page, count: number): Promise<void> {
   }))).toBe(true);
 }
 
+type InkAlignment = { x: number; y: number; textX: number; textY: number };
+
+async function readInkAlignment(page: Page, target: { line: string } | { word: string }): Promise<InkAlignment | null> {
+  return page.evaluate((target) => {
+    const editor = document.querySelector("#todoBodyEditor .cm-editor");
+    if (!editor) return null;
+    let left: number;
+    let top: number;
+    if ("line" in target) {
+      const line = Array.from(editor.querySelectorAll(".cm-line")).find((el) => el.textContent === target.line);
+      if (!line || line.getClientRects().length === 0) return null;
+      const bounds = line.getBoundingClientRect();
+      left = bounds.left;
+      top = bounds.top;
+    } else {
+      const view = (window as any).ScrumboyCodeMirror.EditorView.findFromDOM(editor);
+      if (!view) return null;
+      const start = view.state.doc.toString().indexOf(target.word);
+      if (start < 0) return null;
+      const rect = view.coordsAtPos(start, 1);
+      if (!rect) return null;
+      left = rect.left;
+      top = rect.top + (rect.bottom - rect.top) * 0.8;
+    }
+    const svg = editor.querySelector("svg.notes-ink-layer");
+    const group = svg?.querySelector("g.drawing-strokes");
+    const paths = group?.querySelectorAll("path");
+    const path = paths?.[0];
+    const notice = document.querySelector<HTMLElement>(".notes-ink-notice");
+    if (!svg || !group || paths?.length !== 1 || !path || !notice?.hidden ||
+      getComputedStyle(group).display === "none" || !path.getAttribute("d") ||
+      path.getClientRects().length === 0) return null;
+    const style = getComputedStyle(path);
+    if (style.display === "none" || style.visibility !== "visible" || Number(style.opacity) <= 0 ||
+      (style.fill === "none" && (style.stroke === "none" || !(parseFloat(style.strokeWidth) > 0)))) return null;
+    const stroke = path.getBoundingClientRect();
+    const origin = svg.getBoundingClientRect();
+    const values = [left, top, stroke.left, stroke.top, origin.left, origin.top];
+    if (!values.every(Number.isFinite) || origin.width <= 0 || origin.height <= 0) return null;
+    return { x: stroke.left - left, y: stroke.top - top, textX: left - origin.left, textY: top - origin.top };
+  }, target);
+}
+
+async function waitForInkAlignment(page: Page, target: { line: string } | { word: string }): Promise<InkAlignment> {
+  let sample: InkAlignment | null = null;
+  await expect.poll(async () => {
+    sample = await readInkAlignment(page, target);
+    return sample !== null;
+  }).toBe(true);
+  if (!sample) throw new Error("No measured visible ink alignment");
+  return sample;
+}
+
 function decodePixel(png: Buffer): [number, number, number] {
   let off = 8;
   const idat: Buffer[] = [];
@@ -1237,13 +1290,14 @@ test("14e. verified line movement translates saved ink without drift", async ({ 
   await openStory(page, main, title);
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
   await expectInkDisplayed(page, 1);
-  const relativeTop = async () => {
-    const bounds = (await annotated.boundingBox())!;
-    const stroke = (await inkPaths(page).first().boundingBox())!;
-    return stroke.y - bounds.y;
+  const target = { line: "Annotated line" };
+  const before = await waitForInkAlignment(page, target);
+  const checkAlignment = async () => {
+    await expect.poll(async () => {
+      const current = await readInkAlignment(page, target);
+      return current ? Math.max(Math.abs(current.x - before.x), Math.abs(current.y - before.y)) : Infinity;
+    }).toBeLessThan(1);
   };
-  const before = await relativeTop();
-  const oldTop = (await annotated.boundingBox())!.y;
   const edit = async (value: string) => {
     await page.evaluate((body) => {
       const view = (window as any).ScrumboyCodeMirror.EditorView.findFromDOM(document.querySelector("#todoBodyEditor .cm-editor"));
@@ -1251,13 +1305,13 @@ test("14e. verified line movement translates saved ink without drift", async ({ 
     }, value);
     await expect(page.locator(".notes-ink-notice")).toBeHidden();
     await expectInkDisplayed(page, 1);
-    await expect.poll(async () => Math.abs((await relativeTop()) - before)).toBeLessThan(1);
+    await checkAlignment();
   };
   await edit("Inserted line\n" + body);
   await edit("Another line\nInserted line\n" + body);
   await edit(body);
   await edit("Inserted line\n" + body);
-  const deltaY = (await annotated.boundingBox())!.y - oldTop;
+  const deltaY = (await waitForInkAlignment(page, target)).textY - before.textY;
   expect(deltaY).toBeGreaterThan(0);
   await saveStory(page);
   const moved = JSON.parse(inkFor(title)!.data);
@@ -1273,7 +1327,7 @@ test("14e. verified line movement translates saved ink without drift", async ({ 
   await openStory(page, main, title);
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
   await expectInkDisplayed(page, 1);
-  await expect.poll(async () => Math.abs((await relativeTop()) - before)).toBeLessThan(1);
+  await checkAlignment();
   await page.locator("#closeTodoBtn").click();
 });
 
@@ -1301,9 +1355,14 @@ test("14f. verified character ranges move underlines horizontally after prose ed
   await openStory(page, main, title);
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
   await expectInkDisplayed(page, 1);
-  const relativeLeft = async () => (await inkPaths(page).first().boundingBox())!.x - (await coords()).left;
-  const before = await relativeLeft();
-  const initialLeft = (await coords()).left;
+  const target = { word };
+  const before = await waitForInkAlignment(page, target);
+  const checkAlignment = async () => {
+    await expect.poll(async () => {
+      const current = await readInkAlignment(page, target);
+      return current ? Math.max(Math.abs(current.x - before.x), Math.abs(current.y - before.y)) : Infinity;
+    }).toBeLessThan(1);
+  };
   const edit = async (text: string) => {
     await page.evaluate((text) => {
       const view = (window as any).ScrumboyCodeMirror.EditorView.findFromDOM(document.querySelector("#todoBodyEditor .cm-editor"));
@@ -1311,12 +1370,12 @@ test("14f. verified character ranges move underlines horizontally after prose ed
     }, text);
     await expect(page.locator(".notes-ink-notice")).toBeHidden();
     await expectInkDisplayed(page, 1);
-    await expect.poll(async () => Math.abs((await relativeLeft()) - before)).toBeLessThan(1);
+    await checkAlignment();
   };
   await edit("Please " + body);
   await edit(body);
   await edit("Please " + body);
-  const dx = (await coords()).left - initialLeft;
+  const dx = (await waitForInkAlignment(page, target)).textX - before.textX;
   expect(dx).toBeGreaterThan(0);
   await saveStory(page);
   const moved = JSON.parse(inkFor(title)!.data);
@@ -1332,7 +1391,7 @@ test("14f. verified character ranges move underlines horizontally after prose ed
   await openStory(page, main, title);
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
   await expectInkDisplayed(page, 1);
-  await expect.poll(async () => Math.abs((await relativeLeft()) - before)).toBeLessThan(1);
+  await checkAlignment();
   await page.locator("#closeTodoBtn").click();
 });
 
@@ -1362,19 +1421,15 @@ test("14g. persisted responsive geometry follows a measured prose line across vi
   await openStory(page, main, title);
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
   await expectInkDisplayed(page, 1);
-  const relative = async () => {
-    const text = await coords();
-    const stroke = (await inkPaths(page).first().boundingBox())!;
-    return { x: stroke.x - text.left, y: stroke.y - text.y };
-  };
-  const before = await relative();
+  const target = { word };
+  const before = await waitForInkAlignment(page, target);
   const originalWidth = await page.locator("#todoBodyEditor .cm-scroller").evaluate((el) => el.clientWidth);
   const checkAlignment = async () => {
     await expect(page.locator(".notes-ink-notice")).toBeHidden();
     await expectInkDisplayed(page, 1);
     await expect.poll(async () => {
-      const position = await relative();
-      return Math.max(Math.abs(position.x - before.x), Math.abs(position.y - before.y));
+      const position = await readInkAlignment(page, target);
+      return position ? Math.max(Math.abs(position.x - before.x), Math.abs(position.y - before.y)) : Infinity;
     }).toBeLessThan(1);
   };
   await page.setViewportSize({ width: 520, height: 900 });
