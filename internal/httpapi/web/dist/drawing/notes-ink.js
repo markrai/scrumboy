@@ -200,7 +200,7 @@ export function mountNotesInk(host) {
         return { layout: nextLayout, strokes: projected };
     };
     const visibleStrokes = (context = currentLayoutContext()) => sourceDocument?.version === 2 && context ? resolveV2Ink(context)?.strokes ?? strokes : strokes;
-    const computeLayoutState = (context = currentLayoutContext()) => {
+    const computeLayoutState = (context = currentLayoutContext(), onResolved) => {
         if (strokes.length === 0 && !sourceDocument)
             return measuredSurface(context) ? "empty" : "unstable";
         if (sourceDocument?.version === 1)
@@ -216,7 +216,11 @@ export function mountNotesInk(host) {
                 return "incompatible";
             if (!measuredSurface(context))
                 return "unstable";
-            return resolveV2Ink(context) ? "compatible" : "incompatible";
+            const resolved = resolveV2Ink(context);
+            if (!resolved)
+                return "incompatible";
+            onResolved?.(resolved);
+            return "compatible";
         }
         return measuredSurface(context) ? "compatible" : "unstable";
     };
@@ -495,10 +499,15 @@ export function mountNotesInk(host) {
             return;
         }
         const context = currentLayoutContext();
-        currentLayoutState = computeLayoutState(context);
-        if (syncDrawingState(true))
-            currentLayoutState = computeLayoutState(context);
-        const display = currentLayoutState === "compatible" ? visibleStrokes(context) : strokes;
+        let display = strokes;
+        const accept = (resolved) => { display = resolved.strokes; };
+        currentLayoutState = computeLayoutState(context, accept);
+        if (syncDrawingState(true)) {
+            display = strokes;
+            currentLayoutState = computeLayoutState(currentLayoutContext(), accept);
+        }
+        if (currentLayoutState !== "compatible")
+            display = strokes;
         render(display);
         const width = measuredWidth;
         const contentBottom = content.offsetTop + content.offsetHeight;

@@ -275,7 +275,7 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
   const visibleStrokes = (context = currentLayoutContext()): readonly DrawingStroke[] =>
     sourceDocument?.version === 2 && context ? resolveV2Ink(context)?.strokes ?? strokes : strokes;
 
-  const computeLayoutState = (context = currentLayoutContext()): NotesInkLayoutState => {
+  const computeLayoutState = (context = currentLayoutContext(), onResolved?: (resolved: ResolvedInk) => void): NotesInkLayoutState => {
     if (strokes.length === 0 && !sourceDocument) return measuredSurface(context) ? "empty" : "unstable";
     if (sourceDocument?.version === 1) return measuredSurface(context) ? "legacy" : "unstable";
     if (sourceDocument?.version === 2) {
@@ -285,7 +285,10 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
       const matchesContent = layout.contentFingerprint === context.contentFingerprint && layout.reference.lineCount === context.lineCount;
       if (!matchesContent && strokes.length > 0 && !appendProof) return "incompatible";
       if (!measuredSurface(context)) return "unstable";
-      return resolveV2Ink(context) ? "compatible" : "incompatible";
+      const resolved = resolveV2Ink(context);
+      if (!resolved) return "incompatible";
+      onResolved?.(resolved);
+      return "compatible";
     }
     return measuredSurface(context) ? "compatible" : "unstable";
   };
@@ -545,9 +548,14 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
 	  return;
 	}
     const context = currentLayoutContext();
-    currentLayoutState = computeLayoutState(context);
-    if (syncDrawingState(true)) currentLayoutState = computeLayoutState(context);
-    const display = currentLayoutState === "compatible" ? visibleStrokes(context) : strokes;
+    let display: readonly DrawingStroke[] = strokes;
+    const accept = (resolved: ResolvedInk) => { display = resolved.strokes; };
+    currentLayoutState = computeLayoutState(context, accept);
+    if (syncDrawingState(true)) {
+      display = strokes;
+      currentLayoutState = computeLayoutState(currentLayoutContext(), accept);
+    }
+    if (currentLayoutState !== "compatible") display = strokes;
     render(display);
     const width = measuredWidth;
     const contentBottom = content.offsetTop + content.offsetHeight;
