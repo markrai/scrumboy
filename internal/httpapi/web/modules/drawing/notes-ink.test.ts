@@ -5,7 +5,7 @@ import { installAppRuntime, resetAppRuntimeForTests, type AppRuntime } from "../
 import type { AcquiredServerResource, ServerTransport } from "../platform/server-transport.js";
 import { mountNotesInk, type NotesInkController } from "./notes-ink.js";
 import { MAX_NOTES_INK_BYTES, type DrawingDocument } from "./drawing-types.js";
-import { canPreserveNotesInkStationaryLines, resolveNotesInkLineAnchors, notesInkContentFingerprint, type NotesInkDocument, type NotesInkDocumentV2, type NotesInkSaveValue } from "./notes-ink-document.js";
+import { canPreserveNotesInkStationaryLines, resolveNotesInkLineAnchors, translateNotesInkLineStrokes, notesInkContentFingerprint, type NotesInkDocument, type NotesInkDocumentV2, type NotesInkSaveValue } from "./notes-ink-document.js";
 
 const flush = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
@@ -94,6 +94,13 @@ describe("conservative line anchors", () => {
     const after = snapshot("Inserted\nFirst line\nAnnotated line\nLast line");
     expect(resolveNotesInkLineAnchors(before, after, [stroke])?.[0].deltaY).toBe(40);
     expect(canPreserveNotesInkStationaryLines(before, after, [stroke])).toBe(false);
+    const original = JSON.stringify(stroke);
+    const moved = translateNotesInkLineStrokes(before, after, [stroke], 400)!;
+    expect(moved[0]).toEqual({ ...stroke, points: [[10, 95, 0.5], [30, 100, 0.5]] });
+    expect(JSON.stringify(stroke)).toBe(original);
+    expect(translateNotesInkLineStrokes(after, before, moved, 400)).toEqual([stroke]);
+    expect(translateNotesInkLineStrokes(before, after, [stroke], 20)).toBeNull();
+    expect(translateNotesInkLineStrokes(before, snapshot(before.body, [40, 80, 120]), [stroke], 400)).toBeNull();
   });
 
   it("fails closed on changed, duplicate, deleted, rich or differently styled text", () => {
@@ -427,8 +434,34 @@ describe("notes ink surface", () => {
     expect(ink.layoutState()).toBe("incompatible");
     expect(ink.saveValue()).toBeUndefined();
     await append("Inserted\n" + originalBody);
-    expect(ink.layoutState()).toBe("incompatible");
-    expect(ink.saveValue()).toBeUndefined();
+    expect(ink.layoutState()).toBe("compatible");
+    expect(ink.isDirty()).toBe(true);
+    const translated = savedDocument(ink.saveValue()) as NotesInkDocumentV2;
+    expect(translated.strokes).toEqual(original.strokes.map((stroke) => ({
+      ...stroke, points: stroke.points.map(([x, y, pressure]) => [x, y + 100, pressure]),
+    })));
+    expect(ink.getDocument()).toEqual(translated);
+    expect(ink.getDocument()).toEqual(translated);
+    expect(ink.saveValue()).toMatchObject({ replace: { expected: identity, document: translated } });
+    await append("Inserted again\nInserted\n" + originalBody);
+    expect(ink.getDocument()!.strokes[0].points[0][1]).toBe(original.strokes[0].points[0][1] + 200);
+    await append("Inserted\n" + originalBody);
+    expect(ink.getDocument()).toEqual(translated);
+    ink.setDrawing(true);
+    toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__tool--eraser")!.click();
+    draw(100, 160, 110, 160, "pointercancel");
+    expect(ink.getDocument()).toEqual(translated);
+    draw(100, 160, 110, 160);
+    expect(ink.hasInk()).toBe(false);
+    toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__undo")!.click();
+    expect(ink.getDocument()).toEqual(translated);
+    toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__tool--pen")!.click();
+    draw(60, 260, 160, 260);
+    expect(ink.getDocument()!.strokes).toHaveLength(2);
+    expect(ink.getDocument()!.strokes[0]).toEqual(translated.strokes[0]);
+    toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__undo")!.click();
+    expect(ink.getDocument()).toEqual(translated);
+    ink.setDrawing(false);
     await append(originalBody + "\n---");
     expect(ink.layoutState()).toBe("incompatible");
     expect(ink.saveValue()).toBeUndefined();

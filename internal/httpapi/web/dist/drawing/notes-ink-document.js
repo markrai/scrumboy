@@ -1,3 +1,4 @@
+import { MAX_NOTES_INK_DIMENSION } from "./drawing-types.js";
 export const NOTES_INK_LAYOUT_REVISION = 5;
 export const NOTES_INK_FINGERPRINT_PREFIX = "fnv1a64:";
 export function isNotesInkAppendProse(body) {
@@ -73,6 +74,26 @@ export function resolveNotesInkLineAnchors(previous, current, strokes) {
 export function canPreserveNotesInkStationaryLines(previous, current, strokes) {
     const anchors = resolveNotesInkLineAnchors(previous, current, strokes);
     return anchors !== null && anchors.every((anchor) => anchor.deltaY === 0);
+}
+export function translateNotesInkLineStrokes(previous, current, strokes, width) {
+    if (!Number.isFinite(width) || width <= 0 || width > MAX_NOTES_INK_DIMENSION)
+        return null;
+    const anchors = resolveNotesInkLineAnchors(previous, current, strokes);
+    if (!anchors || (previous.body === current.body && anchors.some(({ deltaY }) => deltaY !== 0)))
+        return null;
+    const projected = [];
+    for (let index = 0; index < strokes.length; index += 1) {
+        const stroke = strokes[index];
+        const { deltaY } = anchors[index];
+        if (!Number.isFinite(deltaY))
+            return null;
+        const points = stroke.points.map(([x, y, pressure]) => [x, y + deltaY, pressure]);
+        if (points.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y) ||
+            x < 0 || x > width || y < 0 || y >= MAX_NOTES_INK_DIMENSION))
+            return null;
+        projected.push(deltaY === 0 ? stroke : { ...stroke, points });
+    }
+    return projected.every((stroke, index) => stroke === strokes[index]) ? strokes : projected;
 }
 export function notesInkContentFingerprint(text) {
     // CodeMirror normalizes its state to LF. Normalize server/original input the same way so the

@@ -1,4 +1,4 @@
-import type { DrawingDocument, DrawingStroke } from "./drawing-types.js";
+import { MAX_NOTES_INK_DIMENSION, type DrawingDocument, type DrawingStroke } from "./drawing-types.js";
 
 export const NOTES_INK_LAYOUT_REVISION = 5 as const;
 export const NOTES_INK_FINGERPRINT_PREFIX = "fnv1a64:";
@@ -136,6 +136,28 @@ export function canPreserveNotesInkStationaryLines(
 ): boolean {
   const anchors = resolveNotesInkLineAnchors(previous, current, strokes);
   return anchors !== null && anchors.every((anchor) => anchor.deltaY === 0);
+}
+
+export function translateNotesInkLineStrokes(
+  previous: NotesInkAppendSnapshot,
+  current: NotesInkAppendSnapshot,
+  strokes: readonly DrawingStroke[],
+  width: number,
+): readonly DrawingStroke[] | null {
+  if (!Number.isFinite(width) || width <= 0 || width > MAX_NOTES_INK_DIMENSION) return null;
+  const anchors = resolveNotesInkLineAnchors(previous, current, strokes);
+  if (!anchors || (previous.body === current.body && anchors.some(({ deltaY }) => deltaY !== 0))) return null;
+  const projected: DrawingStroke[] = [];
+  for (let index = 0; index < strokes.length; index += 1) {
+    const stroke = strokes[index];
+    const { deltaY } = anchors[index];
+    if (!Number.isFinite(deltaY)) return null;
+    const points = stroke.points.map(([x, y, pressure]): [number, number, number] => [x, y + deltaY, pressure]);
+    if (points.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y) ||
+      x < 0 || x > width || y < 0 || y >= MAX_NOTES_INK_DIMENSION)) return null;
+    projected.push(deltaY === 0 ? stroke : { ...stroke, points });
+  }
+  return projected.every((stroke, index) => stroke === strokes[index]) ? strokes : projected;
 }
 
 export type NotesInkLayoutContext = {
