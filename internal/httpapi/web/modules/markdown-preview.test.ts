@@ -586,6 +586,47 @@ describe("markdown preview rendering", () => {
     );
   });
 
+  it("plans whole-note Mermaid budgets and rejects configuration frontmatter", async () => {
+    const { planMermaidFences, renderMarkdownPreviewInto } = await import("./markdown-preview.js");
+    const mermaid = installMermaidStub();
+    const diagram = "```mermaid\ngraph TD\nA-->B\n```";
+    const frontmatter = "```mermaid\n---\nconfig:\n  securityLevel: loose\n---\ngraph TD\nA-->B\n```";
+    const note = [frontmatter, diagram, diagram, diagram, diagram].join("\n\n");
+    const plan = planMermaidFences(note);
+    expect(plan).toHaveLength(5);
+    expect(plan.map((block) => !!block.warningMessage)).toEqual([true, false, false, false, true]);
+    expect(plan[0].startLine).toBe(0);
+    expect(plan[0].endLine).toBe(8);
+    const container = document.createElement("div");
+    document.body.append(container);
+    await renderMarkdownPreviewInto(container, note, { mermaidEnabled: true });
+    expect(mermaid.run).toHaveBeenCalledTimes(3);
+    expect(container.querySelectorAll(".todo-mermaid-host--fallback")).toHaveLength(2);
+  });
+
+  it("serializes Mermaid renders across containers before changing global theme", async () => {
+    const pending: Array<() => void> = [];
+    const mermaid = installMermaidStub(() => new Promise<void>((resolve) => pending.push(resolve)));
+    const { renderMarkdownPreviewInto } = await import("./markdown-preview.js");
+    const first = document.createElement("div");
+    const second = document.createElement("div");
+    document.body.append(first, second);
+    const diagram = "```mermaid\ngraph TD\nA-->B\n```";
+    const a = renderMarkdownPreviewInto(first, diagram, { mermaidEnabled: true });
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    document.documentElement.setAttribute("data-theme", "light");
+    const b = renderMarkdownPreviewInto(second, diagram, { mermaidEnabled: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mermaid.initialize).toHaveBeenCalledTimes(1);
+    expect(pending).toHaveLength(1);
+    pending[0]();
+    await a;
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    expect(mermaid.initialize).toHaveBeenCalledTimes(2);
+    pending[1]();
+    await b;
+  });
+
   it("reconfigures mermaid when preview theme changes between renders", async () => {
     const initConfigs: MermaidConfig[] = [];
     const mermaid = installMermaidStub((node) => {

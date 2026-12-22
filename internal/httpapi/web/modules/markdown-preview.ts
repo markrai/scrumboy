@@ -102,6 +102,7 @@ type MermaidPreviewThemeKey = "light" | "dark";
 let markdownRenderer: MarkdownItInstance | null = null;
 let mermaidConfiguredThemeKey: MermaidPreviewThemeKey | null = null;
 let mermaidLoadPromise: Promise<MermaidInstance> | null = null;
+let mermaidRenderQueue: Promise<void> = Promise.resolve();
 const renderEpochByContainer = new WeakMap<HTMLElement, number>();
 const previewResourcesByContainer = new WeakMap<HTMLElement, PreviewResources>();
 
@@ -203,6 +204,9 @@ function getMermaidWarningMessage(
       "This Mermaid block contains only ignored Mermaid directives. Showing source instead.",
     );
   }
+  if (/^---(?:\r?\n|$)/.test(renderSource)) {
+    return previewText("todo.markdownPreview.renderFailed", "Could not render Mermaid diagram. Showing source instead.");
+  }
   if (blockIndex >= MERMAID_MAX_BLOCKS_PER_PREVIEW) {
     return previewText(
       "todo.markdownPreview.tooManyDiagrams",
@@ -227,6 +231,28 @@ function getMermaidWarningMessage(
   return undefined;
 }
 
+function createMermaidBudget() {
+  let index = 0;
+  let total = 0;
+  return (displaySource: string) => {
+    const renderSource = stripUnsupportedMermaidDirectives(displaySource);
+    const warningMessage = getMermaidWarningMessage(index++, displaySource, renderSource, total);
+    if (!warningMessage) total += displaySource.length;
+    return { displaySource, renderSource, warningMessage };
+  };
+}
+
+export type MermaidFencePlan = { startLine: number; endLine: number; displaySource: string; renderSource: string; warningMessage?: string };
+
+export function planMermaidFences(markdown: string): MermaidFencePlan[] {
+  if (!/mermaid/i.test(markdown)) return [];
+  const budget = createMermaidBudget();
+  return getMarkdownRenderer().parse(markdown, {}).flatMap((token) => {
+    if (token.type !== "fence" || getFenceLanguage(token.info) !== "mermaid" || !Array.isArray(token.map)) return [];
+    return [{ startLine: token.map[0], endLine: token.map[1], ...budget(token.content ?? "") }];
+  });
+}
+
 function renderMarkdownHtml(
   markdown: string,
   mermaidEnabled: boolean,
@@ -243,7 +269,7 @@ function renderMarkdownHtml(
 
   const mermaidBlocks: MermaidBlock[] = [];
   const placeholderNonce = createMermaidPlaceholderNonce();
-  let totalMermaidChars = 0;
+  const mermaidBudget = createMermaidBudget();
   const originalFence = renderer.renderer.rules.fence;
   const originalImage = renderer.renderer.rules.image;
 
@@ -290,19 +316,8 @@ function renderMarkdownHtml(
       return renderFenceToken(token);
     }
 
-    const displaySource = token?.content ?? "";
-    const renderSource = stripUnsupportedMermaidDirectives(displaySource);
     const placeholder = buildMermaidPlaceholder(placeholderNonce, mermaidBlocks.length);
-    const warningMessage = getMermaidWarningMessage(
-      mermaidBlocks.length,
-      displaySource,
-      renderSource,
-      totalMermaidChars,
-    );
-    if (!warningMessage) {
-      totalMermaidChars += displaySource.length;
-    }
-    mermaidBlocks.push({ placeholder, displaySource, renderSource, warningMessage });
+    mermaidBlocks.push({ placeholder, ...mermaidBudget(token?.content ?? "") });
     return `<pre><code>${escapeHTML(placeholder)}</code></pre>\n`;
   };
 
@@ -543,21 +558,18 @@ function loadMermaid(): Promise<MermaidInstance> {
     };
     const handleError = () => {
       mermaidLoadPromise = null;
+      script.remove();
       reject(new Error("Markdown preview is unavailable: missing /vendor/mermaid.min.js"));
     };
 
-    if (existingScript) {
-      existingScript.addEventListener("load", handleLoad, { once: true });
-      existingScript.addEventListener("error", handleError, { once: true });
-      return;
-    }
-
-    const script = document.createElement("script");
-    script.src = MERMAID_SCRIPT_SRC;
-    script.async = true;
+    const script = existingScript ?? document.createElement("script");
     script.addEventListener("load", handleLoad, { once: true });
     script.addEventListener("error", handleError, { once: true });
-    document.head.appendChild(script);
+    if (!existingScript) {
+      script.src = MERMAID_SCRIPT_SRC;
+      script.async = true;
+      document.head.appendChild(script);
+    }
   });
 
   return mermaidLoadPromise;
@@ -842,33 +854,39 @@ async function renderMermaidHosts(
     return;
   }
 
-  const themeKey = getMermaidPreviewThemeKey();
-  const semanticEdgeConfig = await loadMermaidSemanticEdgeConfig();
-  const mermaid = await loadMermaid();
-  if (!isActiveRender(container, renderEpoch)) {
-    return;
-  }
-
-  configureMermaidPreview(mermaid, themeKey);
-  for (const { block, canvas, host } of renderableHosts) {
-    if (!isActiveRender(container, renderEpoch) || !host.isConnected) {
+  const task = mermaidRenderQueue.then(async () => {
+    const active = () => isActiveRender(container, renderEpoch) && container.isConnected;
+    if (!active()) return;
+    let mermaid: MermaidInstance;
+    let semanticEdgeConfig: Awaited<ReturnType<typeof loadMermaidSemanticEdgeConfig>>;
+    try {
+      semanticEdgeConfig = await loadMermaidSemanticEdgeConfig();
+      if (!active()) return;
+      mermaid = await loadMermaid();
+      if (!active()) return;
+      configureMermaidPreview(mermaid, getMermaidPreviewThemeKey());
+    } catch {
+      if (active()) {
+        for (const { host, block } of renderableHosts) setMermaidErrorState(host, block.displaySource);
+      }
       return;
     }
 
-    try {
-      const labelColors = buildMermaidSemanticLabelColors(block.renderSource, semanticEdgeConfig);
-      canvas.textContent = block.renderSource;
-      await mermaid.run({ nodes: [canvas] });
-      if (!isActiveRender(container, renderEpoch) || !host.isConnected) {
-        return;
+    for (const { block, canvas, host } of renderableHosts) {
+      if (!active() || !host.isConnected) return;
+      try {
+        const labelColors = buildMermaidSemanticLabelColors(block.renderSource, semanticEdgeConfig);
+        canvas.textContent = block.renderSource;
+        await mermaid.run({ nodes: [canvas] });
+        if (!active() || !host.isConnected) return;
+        paintMermaidSemanticLabelBackgrounds(canvas, labelColors);
+        setMermaidSuccessState(host);
+      } catch {
+        if (!active() || !host.isConnected) return;
+        setMermaidErrorState(host, block.displaySource);
       }
-      paintMermaidSemanticLabelBackgrounds(canvas, labelColors);
-      setMermaidSuccessState(host);
-    } catch {
-      if (!isActiveRender(container, renderEpoch) || !host.isConnected) {
-        return;
-      }
-      setMermaidErrorState(host, block.displaySource);
     }
-  }
+  });
+  mermaidRenderQueue = task.catch(() => undefined);
+  await task;
 }

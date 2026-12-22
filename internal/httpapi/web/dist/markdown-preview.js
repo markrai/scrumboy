@@ -55,6 +55,7 @@ function previewText(key, fallback, values = {}) {
 let markdownRenderer = null;
 let mermaidConfiguredThemeKey = null;
 let mermaidLoadPromise = null;
+let mermaidRenderQueue = Promise.resolve();
 const renderEpochByContainer = new WeakMap();
 const previewResourcesByContainer = new WeakMap();
 function getMarkdownFactory() {
@@ -136,6 +137,9 @@ function getMermaidWarningMessage(blockIndex, displaySource, renderSource, total
     if (renderSource.trim() === "") {
         return previewText("todo.markdownPreview.directivesOnly", "This Mermaid block contains only ignored Mermaid directives. Showing source instead.");
     }
+    if (/^---(?:\r?\n|$)/.test(renderSource)) {
+        return previewText("todo.markdownPreview.renderFailed", "Could not render Mermaid diagram. Showing source instead.");
+    }
     if (blockIndex >= MERMAID_MAX_BLOCKS_PER_PREVIEW) {
         return previewText("todo.markdownPreview.tooManyDiagrams", `Only the first ${MERMAID_MAX_BLOCKS_PER_PREVIEW} Mermaid diagrams are rendered in note preview. Showing source instead.`, { count: MERMAID_MAX_BLOCKS_PER_PREVIEW });
     }
@@ -147,6 +151,27 @@ function getMermaidWarningMessage(blockIndex, displaySource, renderSource, total
     }
     return undefined;
 }
+function createMermaidBudget() {
+    let index = 0;
+    let total = 0;
+    return (displaySource) => {
+        const renderSource = stripUnsupportedMermaidDirectives(displaySource);
+        const warningMessage = getMermaidWarningMessage(index++, displaySource, renderSource, total);
+        if (!warningMessage)
+            total += displaySource.length;
+        return { displaySource, renderSource, warningMessage };
+    };
+}
+export function planMermaidFences(markdown) {
+    if (!/mermaid/i.test(markdown))
+        return [];
+    const budget = createMermaidBudget();
+    return getMarkdownRenderer().parse(markdown, {}).flatMap((token) => {
+        if (token.type !== "fence" || getFenceLanguage(token.info) !== "mermaid" || !Array.isArray(token.map))
+            return [];
+        return [{ startLine: token.map[0], endLine: token.map[1], ...budget(token.content ?? "") }];
+    });
+}
 function renderMarkdownHtml(markdown, mermaidEnabled, inlineImagesEnabled = false, drawingsEnabled = false) {
     const renderer = getMarkdownRenderer();
     const images = [];
@@ -157,7 +182,7 @@ function renderMarkdownHtml(markdown, mermaidEnabled, inlineImagesEnabled = fals
     }
     const mermaidBlocks = [];
     const placeholderNonce = createMermaidPlaceholderNonce();
-    let totalMermaidChars = 0;
+    const mermaidBudget = createMermaidBudget();
     const originalFence = renderer.renderer.rules.fence;
     const originalImage = renderer.renderer.rules.image;
     if (inlineImagesEnabled) {
@@ -201,14 +226,8 @@ function renderMarkdownHtml(markdown, mermaidEnabled, inlineImagesEnabled = fals
         if (getFenceLanguage(token?.info ?? "") !== "mermaid") {
             return renderFenceToken(token);
         }
-        const displaySource = token?.content ?? "";
-        const renderSource = stripUnsupportedMermaidDirectives(displaySource);
         const placeholder = buildMermaidPlaceholder(placeholderNonce, mermaidBlocks.length);
-        const warningMessage = getMermaidWarningMessage(mermaidBlocks.length, displaySource, renderSource, totalMermaidChars);
-        if (!warningMessage) {
-            totalMermaidChars += displaySource.length;
-        }
-        mermaidBlocks.push({ placeholder, displaySource, renderSource, warningMessage });
+        mermaidBlocks.push({ placeholder, ...mermaidBudget(token?.content ?? "") });
         return `<pre><code>${escapeHTML(placeholder)}</code></pre>\n`;
     };
     try {
@@ -408,19 +427,17 @@ function loadMermaid() {
         };
         const handleError = () => {
             mermaidLoadPromise = null;
+            script.remove();
             reject(new Error("Markdown preview is unavailable: missing /vendor/mermaid.min.js"));
         };
-        if (existingScript) {
-            existingScript.addEventListener("load", handleLoad, { once: true });
-            existingScript.addEventListener("error", handleError, { once: true });
-            return;
-        }
-        const script = document.createElement("script");
-        script.src = MERMAID_SCRIPT_SRC;
-        script.async = true;
+        const script = existingScript ?? document.createElement("script");
         script.addEventListener("load", handleLoad, { once: true });
         script.addEventListener("error", handleError, { once: true });
-        document.head.appendChild(script);
+        if (!existingScript) {
+            script.src = MERMAID_SCRIPT_SRC;
+            script.async = true;
+            document.head.appendChild(script);
+        }
     });
     return mermaidLoadPromise;
 }
@@ -672,32 +689,47 @@ async function renderMermaidHosts(container, renderEpoch, mermaidEnabled, mermai
     if (renderableHosts.length === 0) {
         return;
     }
-    const themeKey = getMermaidPreviewThemeKey();
-    const semanticEdgeConfig = await loadMermaidSemanticEdgeConfig();
-    const mermaid = await loadMermaid();
-    if (!isActiveRender(container, renderEpoch)) {
-        return;
-    }
-    configureMermaidPreview(mermaid, themeKey);
-    for (const { block, canvas, host } of renderableHosts) {
-        if (!isActiveRender(container, renderEpoch) || !host.isConnected) {
+    const task = mermaidRenderQueue.then(async () => {
+        const active = () => isActiveRender(container, renderEpoch) && container.isConnected;
+        if (!active())
             return;
-        }
+        let mermaid;
+        let semanticEdgeConfig;
         try {
-            const labelColors = buildMermaidSemanticLabelColors(block.renderSource, semanticEdgeConfig);
-            canvas.textContent = block.renderSource;
-            await mermaid.run({ nodes: [canvas] });
-            if (!isActiveRender(container, renderEpoch) || !host.isConnected) {
+            semanticEdgeConfig = await loadMermaidSemanticEdgeConfig();
+            if (!active())
                 return;
-            }
-            paintMermaidSemanticLabelBackgrounds(canvas, labelColors);
-            setMermaidSuccessState(host);
+            mermaid = await loadMermaid();
+            if (!active())
+                return;
+            configureMermaidPreview(mermaid, getMermaidPreviewThemeKey());
         }
         catch {
-            if (!isActiveRender(container, renderEpoch) || !host.isConnected) {
-                return;
+            if (active()) {
+                for (const { host, block } of renderableHosts)
+                    setMermaidErrorState(host, block.displaySource);
             }
-            setMermaidErrorState(host, block.displaySource);
+            return;
         }
-    }
+        for (const { block, canvas, host } of renderableHosts) {
+            if (!active() || !host.isConnected)
+                return;
+            try {
+                const labelColors = buildMermaidSemanticLabelColors(block.renderSource, semanticEdgeConfig);
+                canvas.textContent = block.renderSource;
+                await mermaid.run({ nodes: [canvas] });
+                if (!active() || !host.isConnected)
+                    return;
+                paintMermaidSemanticLabelBackgrounds(canvas, labelColors);
+                setMermaidSuccessState(host);
+            }
+            catch {
+                if (!active() || !host.isConnected)
+                    return;
+                setMermaidErrorState(host, block.displaySource);
+            }
+        }
+    });
+    mermaidRenderQueue = task.catch(() => undefined);
+    await task;
 }
