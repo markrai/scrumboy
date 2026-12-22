@@ -97,6 +97,7 @@ async function startInstance(env: Record<string, string>, dataDir?: string): Pro
 }
 
 async function stopInstance(inst: Instance): Promise<void> {
+  if (inst.proc.exitCode !== null || inst.proc.signalCode !== null) return;
   inst.proc.kill("SIGTERM");
   await new Promise<void>((resolve) => {
     const t = setTimeout(() => {
@@ -178,13 +179,17 @@ async function saveStory(page: Page): Promise<void> {
   await expect(page.locator("#todoDialog")).toBeHidden();
 }
 
-test.describe.configure({ mode: "serial" });
+test.describe.configure({ mode: "default" });
 
 test.beforeAll(async () => {
   test.setTimeout(300_000);
   tmpRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), "scrumboy-drawing-"));
   binary = path.join(tmpRoot, process.platform === "win32" ? "scrumboy.exe" : "scrumboy");
   execFileSync("go", ["build", "-o", binary, "./cmd/scrumboy"], { cwd: repoRoot, stdio: "inherit" });
+});
+
+test.beforeEach(async ({ page }) => {
+  page.on("pageerror", (error) => console.error("drawing browser error:", error.message));
   main = await startInstance({});
   owner = apiClient(main.url);
   await owner.json("POST", "/api/auth/bootstrap", OWNER);
@@ -196,8 +201,62 @@ test.beforeAll(async () => {
   await viewer.json("POST", "/api/auth/login", { email: VIEWER.email, password: VIEWER.password });
 });
 
+test.afterEach(async ({ page }, info) => {
+  try {
+    if (info.status !== info.expectedStatus) {
+      const dom = await page.evaluate(() => {
+        const editor = document.querySelector("#todoBodyEditor .cm-editor") as HTMLElement | null;
+        const scroller = editor?.querySelector(".cm-scroller") as HTMLElement | null;
+        const content = editor?.querySelector(".cm-content") as HTMLElement | null;
+        const svg = scroller?.querySelector("svg.notes-ink-layer");
+        const group = svg?.querySelector("g.drawing-strokes");
+        const CM = (window as any).ScrumboyCodeMirror;
+        const view = editor && CM?.EditorView.findFromDOM(editor);
+        const style = content ? getComputedStyle(content) : null;
+        const note = document.querySelector(".notes-ink-notice") as HTMLElement | null;
+        const button = document.querySelector("#todoBodyDrawTab") as HTMLButtonElement | null;
+        return {
+          title: (document.querySelector("#todoTitle") as HTMLInputElement | null)?.value,
+          body: view?.state.doc.toString(),
+          interaction: editor?.dataset.notesInteraction,
+          syntax: editor?.dataset.notesSyntax,
+          viewport: view?.viewport,
+          viewContentHeight: view?.contentHeight,
+          lines: view ? Array.from({ length: view.state.doc.lines }, (_, index) => {
+            const line = view.state.doc.line(index + 1);
+            const block = view.lineBlockAt(line.from);
+            return { top: block.top, height: block.height };
+          }) : [],
+          scroller: scroller ? { width: scroller.clientWidth, height: scroller.clientHeight, scrollWidth: scroller.scrollWidth,
+            scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, scrollLeft: scroller.scrollLeft } : null,
+          typography: style ? [style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.lineHeight,
+            style.letterSpacing, style.direction, style.whiteSpace] : null,
+          dpr: window.devicePixelRatio,
+          viewportScale: window.visualViewport?.scale ?? 1,
+          fonts: document.fonts?.status,
+          groupDisplay: group ? getComputedStyle(group).display : null,
+          notice: note ? { hidden: note.hidden, message: note.querySelector(".notes-ink-notice__message")?.textContent } : null,
+          draw: button ? { disabled: button.disabled, title: button.title, pressed: button.getAttribute("aria-pressed") } : null,
+          ink: svg ? { width: svg.getAttribute("width"), height: svg.getAttribute("height"), reflow: (svg as SVGSVGElement).dataset.reflow } : null,
+        };
+      }).catch((error) => ({ error: String(error) }));
+      const stored = query<{ title: string; data: string }>(main,
+        "SELECT t.title, i.data FROM todo_notes_ink i JOIN todos t ON t.id = i.todo_id")
+        .map(({ title, data }) => {
+          const doc = JSON.parse(data);
+          return { title, version: doc.version, layout: doc.layout, strokeCount: doc.strokes?.length };
+        });
+      const report = JSON.stringify({ dom, stored }, null, 2);
+      console.error("Drawing failure layout diagnostics:", report);
+      await info.attach("drawing-layout", { body: report, contentType: "application/json" });
+    }
+  } finally {
+    for (const inst of instances.splice(0)) await stopInstance(inst);
+  }
+});
+
 test.afterAll(async () => {
-  for (const inst of instances) await stopInstance(inst);
+  for (const inst of instances.splice(0)) await stopInstance(inst);
   if (tmpRoot) await fs.promises.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
 });
 
@@ -758,7 +817,28 @@ test("7. read-only members and public visitors see the ink without drawing contr
 });
 
 test("8. archive export and import restore Notes ink on the imported stories", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
   await signIn(page);
+  const textBody = "Alpha line\nBeta line\nGamma line";
+  await owner.json("POST", `/api/board/${slug}/todos`, { title: "Text and ink", body: textBody });
+  await openStory(page, main, "Text and ink");
+  await enableNotesInk(page);
+  await drawStroke(page, NOTES_SCROLLER, [0.15, 0.2], [0.5, 0.25]);
+  await drawStroke(page, NOTES_SCROLLER, [0.2, 0.4], [0.6, 0.45]);
+  await expect(inkPaths(page)).toHaveCount(2);
+  await saveStory(page);
+  expect(JSON.parse(inkFor("Text and ink")!.data).version).toBe(2);
+  const asset = await uploadImage(main, "archive-sketch.png", makePng(320, 200, 3));
+  await owner.json("POST", `/api/board/${slug}/todos`, { title: "Image sketch", body: `Before\n\n![shot](${asset})\n\nAfter` });
+  await openStory(page, main, "Image sketch");
+  const image = page.locator("#todoBodyEditor .todo-notes-image img").first();
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+  await enableNotesInk(page);
+  await chooseBlueThick(page);
+  const imageBox = (await image.boundingBox())!;
+  await line(page, imageBox.x - 6, imageBox.y + imageBox.height / 2, imageBox.x + imageBox.width + 20, imageBox.y + imageBox.height / 2);
+  await expect(inkPaths(page)).toHaveCount(1);
+  await saveStory(page);
   const staleOriginalBody = "Archive identity before a text-only edit";
   const staleChangedBody = `${staleOriginalBody}\n\nAppended after handwriting was saved.`;
   const stale = await owner.json<{ localId: number }>("POST", `/api/board/${slug}/todos`, {
@@ -848,8 +928,7 @@ test("8. archive export and import restore Notes ink on the imported stories", a
 	expect(isColor(importedStrokePixel, BLUE)).toBe(true);
 });
 
-test("9. stored image annotations and standalone drawings still render, with no editing entry points", async ({ page }) => {
-  await signIn(page);
+async function createAnnotatedStory(): Promise<void> {
   const asset = await uploadImage(main, "legacy.png", makePng(300, 200, 4));
   const a = "drw_legacyaaaa01";
   const b = "drw_legacybbbb02";
@@ -860,6 +939,11 @@ test("9. stored image annotations and standalone drawings still render, with no 
     drawings: { [a]: doc("#e11d48"), [b]: doc("#16a34a") },
     notesInk: { version: 1, width: 600, height: 300, strokes: [inkStroke([[30, 30], [300, 60]])] },
   });
+}
+
+test("9. stored image annotations and standalone drawings still render, with no editing entry points", async ({ page }) => {
+  await signIn(page);
+  await createAnnotatedStory();
   await openStory(page, main, "Annotated");
   await expect(page.locator("#todoBodyEditor svg.todo-notes-image__annotation-layer path")).toHaveCount(1);
   await expect(page.locator("#todoBodyEditor .todo-notes-drawing svg path")).toHaveCount(1);
@@ -1496,6 +1580,16 @@ test("14d. Mermaid renders in Live, gates pending Draw, and preserves qualified 
 });
 
 test("15. disabling drawing hides the UI but preserves every stored drawing and Notes ink", async ({ page }) => {
+  await createAnnotatedStory();
+  await signIn(page);
+  await page.goto(`${main.url}/${slug}`);
+  await page.locator("#wallBtn").click();
+  await page.locator(".wall-draw-toggle-btn").click();
+  await expect(page.locator(".wall-draw-capture")).toBeVisible();
+  const savedWall = page.waitForResponse((r) => r.url().endsWith("/wall/drawings") && r.request().method() === "POST");
+  await drawStroke(page, ".wall-draw-capture", [0.3, 0.4], [0.5, 0.45]);
+  expect((await savedWall).status()).toBe(200);
+  await expect(page.locator("#wallDrawingOverlay .wall-drawing-layer path")).toHaveCount(1);
   const storyRows = query<{ n: number }>(main, "SELECT COUNT(*) AS n FROM todo_drawings")[0].n;
   const inkBefore = query<{ todo_id: number; data: string }>(main, "SELECT todo_id, data FROM todo_notes_ink ORDER BY todo_id");
   expect(inkBefore.length).toBeGreaterThan(0);
@@ -1568,8 +1662,16 @@ test("16. drawing remains available with Markdown and inline images disabled", a
 });
 
 test("17. disabling both Markdown and drawing leaves only the editable textarea", async ({ page }) => {
+  await owner.json("POST", `/api/board/${slug}/todos`, {
+    title: "Plain text and ink", body: "**literal**",
+    notesInk: { version: 2, layout: {
+      kind: "plain-text", revision: 5, contentFingerprint: fnvFingerprint("**literal**"),
+      reference: { width: 640, height: 300, lineCount: 1, geometryFingerprint: "fnv1a64:0123456789abcdef" },
+    }, strokes: [inkStroke([[20, 30], [260, 60]])] },
+  });
   const dataDir = main.dataDir;
   const inkBefore = query<{ todo_id: number; data: string }>(main, "SELECT todo_id, data FROM todo_notes_ink ORDER BY todo_id");
+  expect(inkBefore).toHaveLength(1);
   await stopInstance(main);
   instances.splice(instances.indexOf(main), 1);
   main = await startInstance({ SCRUMBOY_MARKDOWN_NOTES_ENABLED: "0", SCRUMBOY_DRAWING_ENABLED: "0", SCRUMBOY_INLINE_IMAGES_ENABLED: "0" }, dataDir);
