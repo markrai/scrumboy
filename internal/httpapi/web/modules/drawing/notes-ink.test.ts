@@ -570,6 +570,66 @@ describe("notes ink surface", () => {
     expect(ink.getDocument()).toEqual(original);
   });
 
+  it("persists measured responsive geometry and projects it on reload without making a resize dirty", async () => {
+    const body = "Keep this word safe";
+    editor.setValue(body);
+    editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
+    await flush();
+    let narrow = false;
+    let wrapped = false;
+    const originalContext = editor.layoutContext.bind(editor);
+    vi.spyOn(editor, "layoutContext").mockImplementation(() => {
+      const context = originalContext("live-markdown");
+      return Object.create(context, {
+        geometryFingerprint: { get: () => narrow ? "fnv1a64:0000000000000002" : "fnv1a64:0000000000000001" },
+        appendSnapshot: { value: (includeCharacters: boolean) => {
+          const dx = narrow ? 20 : 0;
+          const dy = narrow ? 40 : 0;
+          return {
+            body, styleKey: narrow ? "narrow" : "wide", blocks: [{ top: dy, height: 30 }],
+            ...(includeCharacters ? { characters: wrapped ? [] : [{ from: 0, top: dy + 2, bottom: dy + 26,
+              carets: Array.from({ length: body.length + 1 }, (_value, index) => dx + 10 + index * 8) }] } : {}),
+          };
+        } },
+      });
+    });
+    ink.setDrawing(true);
+    scrollTo(0);
+    draw(100, 42, 132, 42);
+    const stored = savedDocument(ink.saveValue()) as NotesInkDocumentV2;
+    expect(stored.layout.responsive?.version).toBe(1);
+    const original = JSON.stringify(stored);
+    const identity = "sha256:" + "d".repeat(64);
+    ink.setDrawing(false);
+    ink.setDocument(stored, identity);
+    expect(ink.isDirty()).toBe(false);
+    narrow = true;
+    Object.defineProperty(editor.scroller, "clientWidth", { configurable: true, value: 240 });
+    ink.layout();
+    expect(ink.layoutState()).toBe("compatible");
+    expect(ink.getDocument()!.strokes[0].points).toEqual(stored.strokes[0].points.map(([x, y, p]) => [x + 20, y + 40, p]));
+    expect(ink.isDirty()).toBe(false);
+    expect(ink.saveValue()).toBeUndefined();
+    ink.setEditable(false);
+    ink.setDocument(stored, identity);
+    expect(ink.layoutState()).toBe("compatible");
+    expect(ink.getDocument()!.strokes[0].points).toEqual(stored.strokes[0].points.map(([x, y, p]) => [x + 20, y + 40, p]));
+    expect(ink.saveValue()).toBeUndefined();
+    wrapped = true;
+    ink.layout();
+    expect(ink.layoutState()).toBe("incompatible");
+    expect(ink.saveValue()).toBeUndefined();
+    wrapped = false;
+    narrow = false;
+    Object.defineProperty(editor.scroller, "clientWidth", { configurable: true, value: 400 });
+    ink.layout();
+    expect(ink.layoutState()).toBe("compatible");
+    expect(JSON.stringify(ink.getDocument())).toBe(original);
+    expect(JSON.stringify(stored)).toBe(original);
+    expect(ink.isDirty()).toBe(false);
+    expect(ink.saveValue()).toBeUndefined();
+  });
+
   it("retains compatibility with revision 2 documents without rewriting them", () => {
     ink.setDrawing(true);
     scrollTo(0);

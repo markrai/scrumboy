@@ -6,7 +6,7 @@ import { DRAWING_COLORS, DRAWING_SIZES } from "./drawing-palette.js";
 import { bindDrawingPointer } from "./drawing-pointer.js";
 import { createLucideIcon, createStrokeElement, SVG_NS, updatePreviewPath } from "./drawing-svg.js";
 import { HIGHLIGHTER_OPACITY, MAX_NOTES_INK_BYTES, MAX_NOTES_INK_STROKES, newStrokeId, PEN_OPACITY, stripScreenKept, } from "./drawing-types.js";
-import { cloneNotesInkDocument, cloneNotesInkResponsiveGeometry, canPreserveNotesInkAppend, translateNotesInkLineStrokes, translateNotesInkCharacterStrokes, isNotesInkIdentity, } from "./notes-ink-document.js";
+import { cloneNotesInkDocument, cloneNotesInkResponsiveGeometry, captureNotesInkResponsiveGeometry, projectNotesInkResponsiveGeometry, canPreserveNotesInkAppend, translateNotesInkLineStrokes, translateNotesInkCharacterStrokes, isNotesInkIdentity, } from "./notes-ink-document.js";
 export const NOTES_INK_EXTEND_PX = 48;
 export const NOTES_INK_REFLOW_TOLERANCE_PX = 24;
 function label(key, fallback) {
@@ -172,18 +172,63 @@ export function mountNotesInk(host) {
         characterProjectionCache = { source: previous, strokes, key, result };
         return result;
     };
+    let responsiveProjectionCache = null;
+    const resolveResponsiveInk = (layout, context, reference) => {
+        if (!layout.responsive || layout.revision !== context.revision || layout.contentFingerprint !== context.contentFingerprint ||
+            layout.reference.lineCount !== context.lineCount)
+            return null;
+        const current = context.appendSnapshot?.(true);
+        if (!current?.characters?.length)
+            return null;
+        const key = JSON.stringify([reference, current]);
+        if (responsiveProjectionCache?.source === layout && responsiveProjectionCache.strokes === strokes &&
+            responsiveProjectionCache.key === key)
+            return responsiveProjectionCache.result;
+        const projected = projectNotesInkResponsiveGeometry(layout, current, strokes, reference);
+        let result = null;
+        if (projected) {
+            const nextLayout = {
+                kind: layout.kind, revision: layout.revision, contentFingerprint: layout.contentFingerprint, reference,
+            };
+            const proof = captureNotesInkResponsiveGeometry(current, nextLayout, projected);
+            if (proof) {
+                nextLayout.responsive = proof;
+                const document = buildNotesInkV2Document(projected, nextLayout, (values) => values);
+                if (documentBytes(document) <= MAX_NOTES_INK_BYTES)
+                    result = { layout: nextLayout, strokes: projected };
+            }
+        }
+        responsiveProjectionCache = { source: layout, strokes, key, result };
+        return result;
+    };
+    const withResponsiveGeometry = (document, context) => {
+        if (document.version !== 2 || !context || document.layout.revision !== context.revision ||
+            document.layout.contentFingerprint !== context.contentFingerprint)
+            return document;
+        const { responsive: _previous, ...layout } = document.layout;
+        const plain = { ...document, layout };
+        const snapshot = context.appendSnapshot?.(true);
+        if (!snapshot?.characters?.length)
+            return plain;
+        const proof = captureNotesInkResponsiveGeometry(snapshot, layout, document.strokes);
+        if (!proof)
+            return plain;
+        const anchored = { ...document, layout: { ...layout, responsive: proof } };
+        return documentBytes(anchored) <= MAX_NOTES_INK_BYTES ? anchored : plain;
+    };
     const resolveV2Ink = (context) => {
         if (sourceDocument?.version !== 2)
             return null;
         const layout = sourceDocument.layout;
         if (layout.kind !== context.kind || renderingChanged(context))
             return null;
-        if (layout.reference.width !== Math.ceil(scroller.clientWidth))
+        const sameWidth = layout.reference.width === Math.ceil(scroller.clientWidth);
+        if (!sameWidth && !layout.responsive)
             return null;
         const measured = measuredGeometry(context);
         if (!measured)
             return null;
-        if (layout.contentFingerprint === context.contentFingerprint && layout.reference.lineCount === context.lineCount &&
+        if (sameWidth && layout.contentFingerprint === context.contentFingerprint && layout.reference.lineCount === context.lineCount &&
             layout.revision <= context.revision &&
             layout.reference.geometryFingerprint === measured.reference.geometryFingerprint) {
             if (!appendProof && editable && layout.revision === context.revision) {
@@ -191,7 +236,10 @@ export function mountNotesInk(host) {
             }
             return { layout, strokes };
         }
-        if (!editable || layout.revision !== context.revision)
+        if (layout.responsive && strokes.length > 0 && layout.contentFingerprint === context.contentFingerprint) {
+            return resolveResponsiveInk(layout, context, measured.reference);
+        }
+        if (!sameWidth || !editable || layout.revision !== context.revision)
             return null;
         if (strokes.length === 0)
             return {
@@ -260,7 +308,10 @@ export function mountNotesInk(host) {
         if (sourceDocument?.version === 2) {
             const context = host.getLayoutContext?.();
             const resolved = context ? resolveV2Ink(context) : null;
-            return buildNotesInkV2Document(resolved?.strokes ?? candidate, resolved?.layout ?? sourceDocument.layout, copy);
+            const document = buildNotesInkV2Document(resolved?.strokes ?? candidate, resolved?.layout ?? sourceDocument.layout, copy);
+            return resolved && resolved.layout !== sourceDocument.layout && !resolved.layout.responsive
+                ? withResponsiveGeometry(document, context ?? null)
+                : document;
         }
         const measured = measuredGeometry(currentLayoutContext());
         if (!measured)
@@ -566,9 +617,10 @@ export function mountNotesInk(host) {
             return;
         const stroke = stripScreenKept(outcome.stroke);
         const candidate = [...(resolved?.strokes ?? strokes), stroke];
-        const document = resolved
+        const proposed = resolved
             ? buildNotesInkV2Document(candidate, resolved.layout, () => candidate)
             : makeDocument(candidate, () => candidate);
+        const document = proposed ? withResponsiveGeometry(proposed, context) : null;
         if (!document) {
             showNotice(label("drawing.notesLayoutPending", "Handwriting is retained but drawing is paused until the formatted notes layout is stable."));
             return;
@@ -759,6 +811,7 @@ export function mountNotesInk(host) {
             appendProof = null;
             projectionCache = null;
             characterProjectionCache = null;
+            responsiveProjectionCache = null;
             inspectRetained = false;
             referenceWidth = doc?.version === 1 ? doc.width : 0;
             baselineStrokes = strokes;

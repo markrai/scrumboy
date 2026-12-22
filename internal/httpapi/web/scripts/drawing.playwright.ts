@@ -1187,6 +1187,59 @@ test("14f. verified character ranges move underlines horizontally after prose ed
   await page.locator("#closeTodoBtn").click();
 });
 
+test("14g. persisted responsive geometry follows a measured prose line across viewports without rewriting ink", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signIn(page);
+  const title = "Responsive anchor movement";
+  const body = "This first line contains enough ordinary words to wrap at a narrow viewport and move the line below it\nImportant word\nLast line";
+  const word = "Important";
+  await owner.json("POST", `/api/board/${slug}/todos`, { title, body });
+  await openStory(page, main, title);
+  await enableNotesInk(page);
+  const coords = () => page.evaluate((word) => {
+    const view = (window as any).ScrumboyCodeMirror.EditorView.findFromDOM(document.querySelector("#todoBodyEditor .cm-editor"));
+    const start = view.state.doc.toString().indexOf(word);
+    const a = view.coordsAtPos(start, 1);
+    const b = view.coordsAtPos(start + word.length, -1);
+    return { left: a.left, right: b.left, y: a.top + (a.bottom - a.top) * 0.8 };
+  }, word);
+  const first = await coords();
+  await line(page, first.left + 2, first.y, first.right - 2, first.y);
+  await expect(inkPaths(page)).toHaveCount(1);
+  await saveStory(page);
+  const stored = inkFor(title)!.data;
+  const document = JSON.parse(stored);
+  expect(document.layout.responsive?.version).toBe(1);
+  await openStory(page, main, title);
+  await expect(page.locator(".notes-ink-notice")).toBeHidden();
+  const relative = async () => {
+    const text = await coords();
+    const stroke = (await inkPaths(page).first().boundingBox())!;
+    return { x: stroke.x - text.left, y: stroke.y - text.y };
+  };
+  const before = await relative();
+  const originalWidth = await page.locator("#todoBodyEditor .cm-scroller").evaluate((el) => el.clientWidth);
+  const checkAlignment = async () => {
+    await expect(page.locator(".notes-ink-notice")).toBeHidden();
+    await expect(inkPaths(page)).toHaveCount(1);
+    await expect.poll(async () => {
+      const position = await relative();
+      return Math.max(Math.abs(position.x - before.x), Math.abs(position.y - before.y));
+    }).toBeLessThan(1);
+  };
+  await page.setViewportSize({ width: 520, height: 900 });
+  await expect.poll(() => page.locator("#todoBodyEditor .cm-scroller").evaluate((el) => el.clientWidth)).toBeLessThan(originalWidth);
+  await checkAlignment();
+  await page.locator("#closeTodoBtn").click();
+  expect(inkFor(title)!.data).toBe(stored);
+  await openStory(page, main, title);
+  await checkAlignment();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await checkAlignment();
+  await page.locator("#closeTodoBtn").click();
+  expect(inkFor(title)!.data).toBe(stored);
+});
+
 test("14a. Live tables render as rows and columns, edit as exact source, and keep handwriting geometry", async ({ page, browser }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await signIn(page);
