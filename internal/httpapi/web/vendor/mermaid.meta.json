@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "artifact": "vendor/mermaid.min.js",
-  "sha256": "b6bd4ff5288965ad925867604b226dca32b9a79e87319ea78f53e8c5c8fe9e31",
+  "sha256": "503d7304b1b6c8d5087c0d162f3fa8315cb78789a43667c5c23b497498d95b2c",
   "dependencies": {
     "mermaid": {
       "version": "11.17.2",
@@ -452,12 +452,13 @@
     },
     {
       "name": "es-toolkit",
-      "version": "1.47.0",
+      "version": "1.53.1",
       "license": "MIT",
       "files": [
-        "LICENSE"
+        "LICENSE",
+        "NOTICE"
       ],
-      "textSha256": "30c67d87946000b8c9795741d4174fa0db4aadd59892208e21cf932ac44fbd41"
+      "textSha256": "be33c6a3d4b0e0a01b4974624a1dd641e8ebdb3124806334ab7201c44f18d7f9"
     },
     {
       "name": "fastdom",
