@@ -18,7 +18,7 @@
 
 ### Upgrade notes
 
-- Existing handwriting is not automatically repositioned or converted on upgrade. The editor preserves unsupported layout-bound ink and offers explicit recovery where permitted. Responsive anchoring is deliberately conservative and does not support arbitrary rich-content or multi-line reflow.
+- **Legacy Notes handwriting:** The old v1 handwriting format introduced in 3.41.0 no longer forces the Notes editor into Text mode. Live Markdown and inline images follow the server's feature configuration for all stories. Existing strokes remain visible at their original coordinates; alignment may differ when text reflows. Opening a story or saving text alone does not convert its handwriting. Adding or partially erasing handwriting adopts the current measured v2 layout without discarding surviving strokes, using a conditional replacement of the loaded document. A change between plain-text and Live Markdown presentation uses the same adoption behavior. Responsive anchoring remains conservative for unsupported rich-content or multi-line reflow.
 - Newly saved layout-bound Notes ink uses document version 2, with optional responsive geometry. Older servers and clients may not understand this data, including ink in otherwise supported backup archives. Keep a complete pre-upgrade backup and use a compatible release to restore newer archives. The database schema and backup manifest format versions are unchanged.
 
 ## [3.48.2] - 2026-12-17

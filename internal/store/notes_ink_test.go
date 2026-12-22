@@ -137,6 +137,44 @@ func TestNotesInkUnknownVersionAndDowngradeArePreserved(t *testing.T) {
 	}
 }
 
+func TestNotesInkConditionalUpgradeFromV1(t *testing.T) {
+	st, _, ctx, p := setupDrawingStore(t)
+	body := "Legacy text"
+	legacy := notesInkDoc(1, "#112233")
+	current := notesInkV2Doc(body, NotesInkLayoutLiveMarkdown, 2)
+	todo, err := st.CreateTodo(ctx, p.ID, CreateTodoInput{Title: "Legacy", Body: body, ColumnKey: DefaultColumnBacklog, NotesInk: setInk(legacy)}, ModeFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := keepUpdate("Legacy", body)
+	update.NotesInk = setInk(current)
+	_, err = st.UpdateTodo(ctx, todo.ID, update, ModeFull)
+	requireReason(t, err, ReasonNotesInkVersionConflict)
+
+	update.NotesInk = setInk(notesInkReplace(t, notesInkDoc(1, "#445566"), current))
+	_, err = st.UpdateTodo(ctx, todo.ID, update, ModeFull)
+	requireReason(t, err, ReasonNotesInkVersionConflict)
+
+	update.NotesInk = setInk(notesInkReplace(t, legacy, current))
+	if _, err := st.UpdateTodo(ctx, todo.ID, update, ModeFull); err != nil {
+		t.Fatal(err)
+	}
+	stored, _, ok := inkRow(t, st, todo.ID)
+	if !ok || !strings.Contains(stored, `"version":2`) {
+		t.Fatalf("upgrade was not stored: %s", stored)
+	}
+
+	update.NotesInk = setInk(notesInkReplace(t, current, legacy))
+	_, err = st.UpdateTodo(ctx, todo.ID, update, ModeFull)
+	requireReason(t, err, ReasonNotesInkVersionConflict)
+	update.NotesInk = setInk(notesInkReplace(t, legacy, current))
+	_, err = st.UpdateTodo(ctx, todo.ID, update, ModeFull)
+	requireReason(t, err, ReasonNotesInkVersionConflict)
+	if raw, _, _ := inkRow(t, st, todo.ID); raw != stored {
+		t.Fatal("rejected replacement changed upgraded notes ink")
+	}
+}
+
 func TestNotesInkClearRequiresKnowledgeOfStoredFormat(t *testing.T) {
 	st, db, ctx, p := setupDrawingStore(t)
 	body := "stable"

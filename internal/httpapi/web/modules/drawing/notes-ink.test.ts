@@ -301,7 +301,12 @@ describe("notes ink surface", () => {
     ink.setDrawing(true);
     scrollTo(0);
     draw(60, 60, 160, 60);
-    expect(savedDocument(ink.saveValue())?.strokes).toHaveLength(2);
+    const upgraded = savedDocument(ink.saveValue()) as NotesInkDocumentV2;
+    expect(upgraded.version).toBe(2);
+    expect(upgraded.strokes).toHaveLength(2);
+    expect(upgraded.strokes[0]).toEqual(inkDoc().strokes[0]);
+    expect(upgraded.layout.kind).toBe("live-markdown");
+    expect(ink.saveValue()).toMatchObject({ replace: { expected: inkDoc(), document: upgraded } });
     toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__clear")!.click();
 	expect(ink.saveValue()).toEqual({ clear: inkDoc() });
     toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__undo")!.click();
@@ -309,6 +314,51 @@ describe("notes ink surface", () => {
     ink.setDocument(null);
     expect(ink.saveValue()).toBeUndefined();
     expect(paths()).toHaveLength(0);
+  });
+
+  it("adopts a current layout on a partial legacy erase and keeps original strokes on undo", () => {
+    const old = { ...inkDoc(800), strokes: [
+      inkDoc().strokes[0],
+      { ...inkDoc().strokes[0], id: "offscreen", points: [[500, 30, 0.5], [650, 40, 0.5]] as [number, number, number][] },
+    ] };
+    ink.setDocument(old);
+    expect(ink.saveValue()).toBeUndefined();
+    ink.setDrawing(true);
+    toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__tool--eraser")!.click();
+    scrollTo(0);
+    draw(110, 270, 112, 270);
+    const adopted = savedDocument(ink.saveValue()) as NotesInkDocumentV2;
+    expect(adopted.version).toBe(2);
+    expect(adopted.layout.reference.width).toBeGreaterThanOrEqual(650);
+    expect(adopted.strokes).toEqual([old.strokes[1]]);
+    ink.setDocument(adopted);
+    expect(ink.layoutState()).toBe("compatible");
+    expect(ink.saveValue()).toBeUndefined();
+    ink.setDocument(old);
+    ink.setDrawing(true);
+    draw(110, 270, 112, 270);
+    toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__undo")!.click();
+    expect(ink.getDocument()!.version).toBe(1);
+    expect(ink.getDocument()!.strokes).toEqual(old.strokes);
+    expect(ink.saveValue()).toBeUndefined();
+  });
+
+  it("adopts Live geometry when editing ink originally drawn with Markdown disabled", () => {
+    ink.setDrawing(true);
+    scrollTo(0);
+    draw(60, 60, 160, 60);
+    const formatted = ink.getDocument() as NotesInkDocumentV2;
+    const plain = { ...formatted, layout: { ...formatted.layout, kind: "plain-text" as const } };
+    ink.setDocument(plain);
+    expect(ink.layoutState()).toBe("legacy");
+    expect(ink.canDraw()).toBe(true);
+    expect(ink.saveValue()).toBeUndefined();
+    ink.setDrawing(true);
+    draw(60, 90, 160, 90);
+    const upgraded = savedDocument(ink.saveValue()) as NotesInkDocumentV2;
+    expect(upgraded.layout.kind).toBe("live-markdown");
+    expect(upgraded.strokes[0]).toEqual(plain.strokes[0]);
+    expect(ink.saveValue()).toMatchObject({ replace: { expected: plain, document: upgraded } });
   });
 
   it("does not commit an erase interrupted by native pointer cancellation", () => {

@@ -132,19 +132,9 @@ let todoNotesInk: NotesInkController | null = null;
 let todoDrawModeAvailable = false;
 
 function todoNotesPresentation(): { kind: NotesInkLayoutKind; liveFormatting: boolean; stableSyntax: boolean } {
-  const version = todoNotesInk?.documentVersion() ?? null;
-  const storedKind = todoNotesInk?.layoutKind() ?? null;
   const liveFormattingAvailable = getMarkdownNotesEnabled() && notesLiveMarkdownAvailable();
-  if (version === 1 || storedKind === "plain-text") {
-    return { kind: "plain-text", liveFormatting: false, stableSyntax: true };
-  }
-  if (storedKind === "live-markdown") {
-    return liveFormattingAvailable
-      ? { kind: "live-markdown", liveFormatting: true, stableSyntax: true }
-      : { kind: "plain-text", liveFormatting: false, stableSyntax: true };
-  }
   return liveFormattingAvailable
-    ? { kind: "live-markdown", liveFormatting: true, stableSyntax: todoNotesMode === "draw" }
+    ? { kind: "live-markdown", liveFormatting: true, stableSyntax: todoNotesMode === "draw" || !!todoNotesInk?.hasInk() }
     : { kind: "plain-text", liveFormatting: false, stableSyntax: true };
 }
 

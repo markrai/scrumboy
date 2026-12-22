@@ -5,7 +5,7 @@ import { freezeImageCapture } from "./drawing-math.js";
 import { DRAWING_COLORS, DRAWING_SIZES } from "./drawing-palette.js";
 import { bindDrawingPointer } from "./drawing-pointer.js";
 import { createLucideIcon, createStrokeElement, SVG_NS, updatePreviewPath } from "./drawing-svg.js";
-import { HIGHLIGHTER_OPACITY, MAX_NOTES_INK_BYTES, MAX_NOTES_INK_STROKES, newStrokeId, PEN_OPACITY, stripScreenKept, } from "./drawing-types.js";
+import { HIGHLIGHTER_OPACITY, MAX_NOTES_INK_BYTES, MAX_NOTES_INK_DIMENSION, MAX_NOTES_INK_STROKES, newStrokeId, PEN_OPACITY, stripScreenKept, } from "./drawing-types.js";
 import { cloneNotesInkDocument, cloneNotesInkResponsiveGeometry, captureNotesInkResponsiveGeometry, projectNotesInkResponsiveGeometry, canPreserveNotesInkAppend, translateNotesInkLineStrokes, translateNotesInkCharacterStrokes, isNotesInkIdentity, } from "./notes-ink-document.js";
 export const NOTES_INK_EXTEND_PX = 48;
 export const NOTES_INK_REFLOW_TOLERANCE_PX = 24;
@@ -65,7 +65,7 @@ export function buildNotesInkV2Document(strokes, layout, copy = cloneStrokes) {
             ...(layout.responsive ? { responsive: cloneNotesInkResponsiveGeometry(layout.responsive) } : {}),
             reference: {
                 ...layout.reference,
-                height: Math.max(layout.reference.height, Math.ceil(maxY + 1)),
+                height: Math.max(layout.reference.height, Math.min(MAX_NOTES_INK_DIMENSION, Math.ceil(maxY + 1))),
             },
         },
         strokes: copy(strokes),
@@ -222,12 +222,12 @@ export function mountNotesInk(host) {
         if (layout.kind !== context.kind || renderingChanged(context))
             return null;
         const sameWidth = layout.reference.width === Math.ceil(scroller.clientWidth);
-        if (!sameWidth && !layout.responsive)
+        if (layout.reference.width < Math.ceil(scroller.clientWidth) && !layout.responsive)
             return null;
         const measured = measuredGeometry(context);
         if (!measured)
             return null;
-        if (sameWidth && layout.contentFingerprint === context.contentFingerprint && layout.reference.lineCount === context.lineCount &&
+        if (layout.reference.width >= measured.reference.width && layout.contentFingerprint === context.contentFingerprint && layout.reference.lineCount === context.lineCount &&
             layout.revision <= context.revision &&
             layout.reference.geometryFingerprint === measured.reference.geometryFingerprint) {
             if (!appendProof && editable && layout.revision === context.revision) {
@@ -264,11 +264,25 @@ export function mountNotesInk(host) {
         return { layout: nextLayout, strokes: projected };
     };
     const visibleStrokes = (context = currentLayoutContext()) => sourceDocument?.version === 2 && context ? resolveV2Ink(context)?.strokes ?? strokes : strokes;
+    const requiresLayoutAdoption = (context) => sourceDocument?.version === 1 || (sourceDocument?.version === 2 && !!context && sourceDocument.layout.kind !== context.kind);
+    const buildCurrentDocument = (candidate, context) => {
+        if (!context?.stable || !(scroller.clientWidth > 1))
+            return null;
+        const height = Math.ceil(Math.max(scroller.clientHeight, content.offsetTop + content.offsetHeight));
+        const width = Math.ceil(Math.max(scroller.clientWidth, strokeExtent(candidate).maxX));
+        if (!(height > 0) || width > MAX_NOTES_INK_DIMENSION || height > MAX_NOTES_INK_DIMENSION)
+            return null;
+        const layout = {
+            kind: context.kind, revision: context.revision, contentFingerprint: context.contentFingerprint,
+            reference: { width, height, lineCount: context.lineCount, geometryFingerprint: context.geometryFingerprint },
+        };
+        return buildNotesInkV2Document(candidate, layout, () => candidate);
+    };
     const computeLayoutState = (context = currentLayoutContext(), onResolved) => {
         if (strokes.length === 0 && !sourceDocument)
             return measuredSurface(context) ? "empty" : "unstable";
-        if (sourceDocument?.version === 1)
-            return measuredSurface(context) ? "legacy" : "unstable";
+        if (requiresLayoutAdoption(context))
+            return context?.stable && measuredSurface(context) ? "legacy" : "unstable";
         if (sourceDocument?.version === 2) {
             if (!context)
                 return "unstable";
@@ -569,7 +583,7 @@ export function mountNotesInk(host) {
         host.onChange?.();
     };
     const releaseEmptyLayout = () => {
-        if (strokes.length === 0 && sourceDocument?.version === 2) {
+        if (strokes.length === 0 && sourceDocument) {
             sourceDocument = null;
             appendProof = null;
         }
@@ -586,14 +600,17 @@ export function mountNotesInk(host) {
         const context = currentLayoutContext();
         if (!drawing || !acceptsInk(computeLayoutState(context)))
             return;
-        const resolved = sourceDocument?.version === 2 && context ? resolveV2Ink(context) : null;
-        if (sourceDocument?.version === 2 && !resolved)
+        const adopt = requiresLayoutAdoption(context);
+        const resolved = !adopt && sourceDocument?.version === 2 && context ? resolveV2Ink(context) : null;
+        if (!adopt && sourceDocument?.version === 2 && !resolved)
             return;
         const stroke = stripScreenKept(outcome.stroke);
         const candidate = [...(resolved?.strokes ?? strokes), stroke];
-        const proposed = resolved
-            ? buildNotesInkV2Document(candidate, resolved.layout, () => candidate)
-            : makeDocument(candidate, () => candidate);
+        const proposed = adopt
+            ? buildCurrentDocument(candidate, context)
+            : resolved
+                ? buildNotesInkV2Document(candidate, resolved.layout, () => candidate)
+                : makeDocument(candidate, () => candidate);
         const document = proposed ? withResponsiveGeometry(proposed, context) : null;
         if (!document)
             return;
@@ -604,8 +621,10 @@ export function mountNotesInk(host) {
         pushHistory();
         if (referenceWidth <= 0 || surfaceWidth > referenceWidth)
             referenceWidth = surfaceWidth;
-        if (!sourceDocument)
+        if (!sourceDocument || adopt) {
             sourceDocument = document;
+            appendProof = null;
+        }
         else if (sourceDocument.version === 2 && document.version === 2) {
             if (sourceDocument.layout.contentFingerprint !== document.layout.contentFingerprint ||
                 sourceDocument.layout.reference.geometryFingerprint !== document.layout.reference.geometryFingerprint)
@@ -649,6 +668,21 @@ export function mountNotesInk(host) {
         onEraseEnd: () => {
             if (!eraseSnapshot)
                 return;
+            const context = currentLayoutContext();
+            if (strokes.length && requiresLayoutAdoption(context)) {
+                const proposed = buildCurrentDocument(strokes, context);
+                const document = proposed ? withResponsiveGeometry(proposed, context) : null;
+                if (!document || documentBytes(document) > MAX_NOTES_INK_BYTES) {
+                    restoreSnapshot(eraseSnapshot);
+                    eraseSnapshot = null;
+                    layout();
+                    if (document)
+                        showNotice(label("drawing.notesFull", "The notes handwriting is full. Erase strokes to add more."));
+                    return;
+                }
+                sourceDocument = document;
+                appendProof = null;
+            }
             past.push(eraseSnapshot);
             if (past.length > 100)
                 past.shift();

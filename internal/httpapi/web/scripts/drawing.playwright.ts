@@ -1042,6 +1042,58 @@ test("9. stored image annotations and standalone drawings still render, with no 
   await expect(page.locator(".drawing-modal")).toHaveCount(0);
 });
 
+test("9a. legacy handwriting opens in Live and upgrades only on an intentional drawing edit", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signIn(page);
+  const title = "Legacy live ink";
+  const body = "## Heading\n\nOriginal **formatted** notes";
+  await owner.json("POST", `/api/board/${slug}/todos`, {
+    title, body, notesInk: { version: 1, width: 600, height: 300, strokes: [inkStroke([[30, 30], [300, 60]])] },
+  });
+  const stored = inkFor(title)!.data;
+  await openStory(page, main, title);
+  await expect(page.locator("#todoBodyLiveTab")).toHaveAttribute("data-i18n-text", "todo.notes.live");
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
+  await expectInkDisplayed(page, 1);
+  await saveStory(page);
+  expect(inkFor(title)!.data).toBe(stored);
+  await openStory(page, main, title);
+  const content = page.locator("#todoBodyEditor .cm-content");
+  await content.evaluate((el, b64) => {
+    const bounds = el.getBoundingClientRect();
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], "legacy-drop.png", { type: "image/png" }));
+    el.dispatchEvent(new DragEvent("drop", {
+      dataTransfer: transfer, bubbles: true, cancelable: true,
+      clientX: bounds.left + 10, clientY: bounds.top + bounds.height / 2,
+    }));
+  }, makePng(40, 30, 3).toString("base64"));
+  const image = page.locator("#todoBodyEditor .todo-notes-image img");
+  await expect(image).toHaveCount(1);
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+  await expect(page.locator("#saveTodoBtn")).toBeEnabled();
+  await saveStory(page);
+  expect(inkFor(title)!.data).toBe(stored);
+  const editedBody = await storyBody(title);
+  expect(editedBody).toContain("![");
+  await openStory(page, main, title);
+  await enableNotesInk(page);
+  await drawStroke(page, NOTES_SCROLLER, [0.15, 0.3], [0.5, 0.4]);
+  await expectInkDisplayed(page, 2);
+  await saveStory(page);
+  const updated = JSON.parse(inkFor(title)!.data);
+  expect(updated.version).toBe(2);
+  expect(updated.layout.kind).toBe("live-markdown");
+  expect(updated.layout.contentFingerprint).toBe(fnvFingerprint(editedBody));
+  expect(updated.strokes[0]).toEqual(JSON.parse(stored).strokes[0]);
+  await openStory(page, main, title);
+  await expect(page.locator("#todoBodyLiveTab")).toHaveAttribute("data-i18n-text", "todo.notes.live");
+  await expectInkDisplayed(page, 2);
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
+  await page.locator("#closeTodoBtn").click();
+});
+
 test("10. mobile viewport (simulated touch): Notes handwriting works with touch-sized controls", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   await context.addCookies(toBrowserCookies(owner.cookies()));

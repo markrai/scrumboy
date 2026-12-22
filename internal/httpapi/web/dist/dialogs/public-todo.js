@@ -143,7 +143,7 @@ function renderPublicNotesSurface(container, body, ink, drawings, inlineImagesEn
     editor.setReadOnly(true);
     editor.setValue(body);
     let presentationKind = "plain-text";
-    if (ink.version === 2 && ink.layout.kind === "live-markdown" && markdownEnabled && notesLiveMarkdownAvailable()) {
+    if (markdownEnabled && notesLiveMarkdownAvailable()) {
         presentationKind = "live-markdown";
         editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
     }

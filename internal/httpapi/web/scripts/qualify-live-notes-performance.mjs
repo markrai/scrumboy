@@ -47,7 +47,7 @@ const WORKLOADS = {
   typeImages: { comparability: SAME_TASK, description: "Typing in a note with inline images" },
   typeTables: { comparability: SAME_TASK, description: "Typing in prose between tables in a long note" },
   typeLegacyInk: { comparability: EQUIVALENT, description: "Typing under version 1 ink on the source layout" },
-  typeLegacyInkLong: { comparability: EQUIVALENT, description: "Typing in a long note under version 1 ink on the source layout" },
+  typeLegacyInkLong: { comparability: EQUIVALENT, description: "Typing in a long note under version 1 ink using the configured editor" },
   typeAppendInk: { comparability: FEATURE_ONLY, description: "Appending prose below compatible version 2 ink; ink stays visible" },
   typeIncompatibleInk: { comparability: FEATURE_ONLY, description: "Editing text under version 2 ink; original strokes remain visible" },
   cursorShort: { comparability: SAME_TASK, description: "200 selection changes, short note" },

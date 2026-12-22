@@ -415,8 +415,8 @@ func (s *Store) syncTodoNotesInkTx(ctx context.Context, tx *sql.Tx, projectID, t
 		if parseErr != nil {
 			return parseErr
 		}
-		if existingDoc.Version != doc.Version {
-			return drawingConflict(ReasonNotesInkVersionConflict, "notes ink format cannot be changed by replacement")
+		if existingDoc.Version != doc.Version && !(existingDoc.Version == 1 && doc.Version == 2) {
+			return drawingConflict(ReasonNotesInkVersionConflict, "notes ink format cannot be downgraded by replacement")
 		}
 		if err := validateNotesInkBody(doc, body); err != nil {
 			return err
