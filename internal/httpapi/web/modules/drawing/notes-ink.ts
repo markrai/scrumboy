@@ -867,9 +867,13 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
       if (!isDirty()) return undefined;
       const expected = baselineIdentity ?? (baselineDocument ? cloneNotesInkDocument(baselineDocument) : null);
       if (strokes.length === 0) return expected ? { clear: expected } : undefined;
-      if (sourceDocument?.version === 2 && computeLayoutState() !== "compatible") return undefined;
-      const document = makeDocument(strokes);
-      if (!document) return undefined;
+      const context = currentLayoutContext();
+      const state = computeLayoutState(context);
+      if (state === "unstable") return undefined;
+      const document = state === "incompatible" || requiresLayoutAdoption(context)
+        ? !sameStrokes(strokes, baselineStrokes) ? buildCurrentDocument(cloneStrokes(strokes), context) : null
+        : makeDocument(strokes);
+      if (!document || documentBytes(document) > MAX_NOTES_INK_BYTES) return undefined;
       return expected ? { replace: { expected, document } } : document;
     },
     isDirty,

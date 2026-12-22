@@ -833,16 +833,22 @@ test("6. a failed Save leaves both the notes text and the ink unchanged", async 
     payload.notesInk.replace.document.strokes[0].color = "url(#x)";
     await route.continue({ postData: JSON.stringify(payload) });
   });
-  const failed = page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().includes("/todos/"));
-  await page.locator("#saveTodoBtn").click();
-  expect((await failed).status()).toBe(400);
+  const [failed] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().includes("/todos/"), { timeout: 15_000 }),
+    page.locator("#saveTodoBtn").click(),
+  ]);
+  expect(failed.status()).toBe(400);
   await expect(page.locator("#todoDialog")).toBeVisible();
   expect(await storyBody("Failing save")).toBe("original");
   expect(inkFor("Failing save")!.data).toBe(beforeInk);
   await page.unroute(`**/api/board/${slug}/todos/*`);
   await saveStory(page);
   expect(await storyBody("Failing save")).toBe("original changed");
-  expect(JSON.parse(inkFor("Failing save")!.data).strokes).toHaveLength(2);
+  const saved = JSON.parse(inkFor("Failing save")!.data);
+  expect(saved.version).toBe(2);
+  expect(saved.layout.contentFingerprint).toBe(fnvFingerprint("original changed"));
+  expect(saved.strokes).toHaveLength(2);
+  expect(saved.strokes[0]).toEqual(JSON.parse(beforeInk).strokes[0]);
 });
 
 test("6b. failed drawing hydration locks Draw and prevents a text-only overwrite", async ({ page }) => {

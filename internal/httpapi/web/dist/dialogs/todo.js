@@ -173,10 +173,11 @@ export async function prepareTodoNotesInkForSave() {
     if (todoDrawingSession.hydrationFailed)
         throw drawingsLoadFailedError();
     todoNotesInk.layout();
-    if (todoNotesInk.isDirty() && todoNotesInk.hasInk() && todoNotesInk.layoutState() !== "legacy" && todoNotesInk.layoutState() !== "compatible") {
+    const value = todoNotesInk.saveValue();
+    if (todoNotesInk.isDirty() && todoNotesInk.hasInk() && value === undefined) {
         throw new Error(drawingText("drawing.notesLayoutMismatchSave", "Handwriting cannot be saved against the changed notes layout. Revert the notes or clear the handwriting before saving."));
     }
-    return todoNotesInk.saveValue();
+    return value;
 }
 function sprintStateLabel(state) {
     const key = `todo.sprint.state.${state}`;

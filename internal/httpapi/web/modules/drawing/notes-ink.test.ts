@@ -361,6 +361,36 @@ describe("notes ink surface", () => {
     expect(ink.saveValue()).toMatchObject({ replace: { expected: plain, document: upgraded } });
   });
 
+  it("saves intentionally edited legacy ink at displayed coordinates after an incompatible text edit", async () => {
+    const original = inkDoc();
+    const identity = "sha256:" + "a".repeat(64);
+    ink.setDocument(original, identity);
+    ink.setDrawing(true);
+    scrollTo(0);
+    draw(60, 120, 160, 120);
+    ink.setDrawing(false);
+    const drawn = ink.getDocument() as NotesInkDocumentV2;
+    expect(drawn.version).toBe(2);
+    expect(drawn.strokes).toHaveLength(2);
+    editor.setValue("Completely changed **notes**");
+    await flush();
+    ink.layout();
+    expect(ink.layoutState()).toBe("incompatible");
+    expect(ink.isDirty()).toBe(true);
+    const value = ink.saveValue();
+    const saved = savedDocument(value) as NotesInkDocumentV2;
+    expect(value).toMatchObject({ replace: { expected: identity } });
+    expect(saved.version).toBe(2);
+    expect(saved.layout.contentFingerprint).toBe(notesInkContentFingerprint("Completely changed **notes**"));
+    expect(saved.layout.responsive).toBeUndefined();
+    expect(saved.strokes).toEqual(drawn.strokes);
+    expect(ink.getDocument()).toEqual(drawn);
+    saved.strokes[0].points[0][0] = 999;
+    expect(ink.getDocument()).toEqual(drawn);
+    ink.setDocument(original, identity);
+    expect(ink.saveValue()).toBeUndefined();
+  });
+
   it("does not commit an erase interrupted by native pointer cancellation", () => {
     ink.setDocument(inkDoc());
     ink.setDrawing(true);
