@@ -8,7 +8,7 @@
 
 - **Live Story Notes (PR #411)** - Replace the separate Markdown and Preview modes with a persistent Live | Draw editor. Headings, lists, tasks, links, code, tables, inline media and eligible Mermaid diagrams render directly in Notes; unannotated Live content reveals its editable source contextually. Draw shares the settled layout, with handwriting visible in both modes. Markdown-disabled instances retain Text | Draw when drawing is enabled; instances without drawing omit the mode selector.
 - **Responsive handwriting** - Layout-bound Notes ink retains its association with eligible unchanged prose lines and character ranges during verified edits. New handwriting can store measured responsive geometry to preserve alignment across compatible viewport changes and reopenings without saving a resize. Ambiguous edits, wrapped annotated lines, unsupported rich-content reflows and unmeasured geometry retain the original strokes rather than guessing their new positions.
-- **Handwriting recovery and concurrency protection** - Preserve legacy ink, provide explicit inspection and clearing of incompatible retained handwriting, and conditionally replace or clear saved ink using its loaded identity. Text-only saves do not discard retained handwriting; stale ink mutations cannot overwrite a newer document.
+- **Handwriting recovery and concurrency protection** - Preserve legacy ink, display retained handwriting at its original coordinates without intrusive layout warnings, and provide explicit clearing when alignment cannot be verified, and conditionally replace or clear saved ink using its loaded identity. Text-only saves do not discard retained handwriting; stale ink mutations cannot overwrite a newer document.
 
 ### Improved
 

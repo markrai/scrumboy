@@ -8275,26 +8275,19 @@ button.omni-tag-pill:focus-visible {
   display: none;
 }
 
-.notes-ink-notice__actions {
-  align-items: center;
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--s-4);
-  margin-inline-start: var(--s-6);
+.notes-ink-notice__clear {
+  min-height: 26px;
+  min-width: 26px;
+  border: 0;
+  color: var(--muted);
 }
 
-.notes-ink-notice__actions[hidden] {
+.notes-ink-notice__clear[hidden] {
   display: none;
 }
 
-.notes-ink-notice__actions .notes-ink-tools__btn {
-  border-radius: var(--radius-8);
-  min-width: 0;
-  padding-inline: var(--s-8);
-}
-
-.notes-ink-layer[data-recovery-preview="true"] .drawing-strokes {
-  opacity: 0.65;
+.notes-ink-notice__clear:hover {
+  color: var(--text);
 }
 
 .notes-ink-preview-hint {

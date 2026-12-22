@@ -332,8 +332,7 @@ async function readInkAlignment(page: Page, target: { line: string } | { word: s
     const group = svg?.querySelector("g.drawing-strokes");
     const paths = group?.querySelectorAll("path");
     const path = paths?.[0];
-    const notice = document.querySelector<HTMLElement>(".notes-ink-notice");
-    if (!svg || !group || paths?.length !== 1 || !path || !notice?.hidden ||
+    if (!svg || !group || paths?.length !== 1 || !path || (svg as SVGSVGElement).dataset.layoutState !== "compatible" ||
       getComputedStyle(group).display === "none" || !path.getAttribute("d") ||
       path.getClientRects().length === 0) return null;
     const style = getComputedStyle(path);
@@ -615,15 +614,22 @@ test("2. text stays visible under ink, modes switch without losing ink, and typi
   await disableNotesInk(page);
   await expectInkDisplayed(page, 2);
   await expect.poll(painted).toBe(true);
+  const editorOffset = () => page.locator("#todoBodyEditor").evaluate((editor) => {
+    const field = editor.closest(".todo-notes-field")!;
+    return editor.getBoundingClientRect().top - field.getBoundingClientRect().top;
+  });
+  const initialOffset = await editorOffset();
   await firstLine.click({ position: { x: lineBox.width - 2, y: lineBox.height / 2 } });
   await page.keyboard.press("End");
   await page.keyboard.type(" **typed**");
   expect(await editorText(page)).toBe("Alpha line **typed**\nBeta line\nGamma line");
   await expect(inkPaths(page)).toHaveCount(2);
-  await expect(page.locator(".notes-ink-notice")).toBeVisible();
-  await expect(page.locator(".notes-ink-notice")).toContainText("retained but hidden");
-  await expect(page.locator(`${NOTES_INK} g.drawing-strokes`)).toHaveCSS("display", "none");
-  await expect.poll(painted).toBe(false);
+  await expect(page.locator(NOTES_INK)).toHaveAttribute("data-layout-state", "incompatible");
+  await expect(page.locator(".notes-ink-notice")).toBeHidden();
+  await expectInkDisplayed(page, 2);
+  expect(await inkPaths(page).evaluateAll((paths) => paths.map((path) => path.getAttribute("d")))).toEqual(originalPaths);
+  await expect.poll(painted).toBe(true);
+  expect(Math.abs(await editorOffset() - initialOffset)).toBeLessThan(1);
   await expect(page.locator("#todoBodyDrawTab")).toBeDisabled();
   await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
   expect(await editorText(page)).toBe("Alpha line\nBeta line\nGamma line");
@@ -691,7 +697,7 @@ test("2a. safe appended prose preserves saved strokes and rebinds the content id
   expect(await inkPaths(page).first().getAttribute("d")).toBe(originalPath);
 });
 
-test("2b. incompatible handwriting can be inspected, deliberately cleared, cancelled, and safely redrawn", async ({ page }) => {
+test("2b. incompatible handwriting stays visible and can be deliberately cleared, cancelled, and safely redrawn", async ({ page }) => {
   await signIn(page);
   await owner.json("POST", `/api/board/${slug}/todos`, { title: "Recover retained ink", body: "Original geometry" });
   await openStory(page, main, "Recover retained ink");
@@ -710,10 +716,10 @@ test("2b. incompatible handwriting can be inspected, deliberately cleared, cance
   expect(inkFor("Recover retained ink")!.data).toBe(originalInk);
 
   await openStory(page, main, "Recover retained ink");
-  await expect(page.locator(".notes-ink-notice__inspect")).toBeVisible();
+  await expect(page.locator(NOTES_INK)).toHaveAttribute("data-layout-state", "incompatible");
+  await expect(page.locator(".notes-ink-notice")).toBeHidden();
+  await expectInkDisplayed(page, 1);
   await expect(page.locator(".notes-ink-notice__clear")).toBeVisible();
-  await page.locator(".notes-ink-notice__inspect").click();
-  await expect(page.locator(NOTES_INK)).toHaveAttribute("data-recovery-preview", "true");
   await page.locator(".notes-ink-notice__clear").click();
   await page.locator("#confirmDialogCancel").click();
   await expect(page.locator(".notes-ink-notice__clear")).toBeVisible();
@@ -874,7 +880,7 @@ test("7. read-only members and public visitors see the ink without drawing contr
   await expect(viewerPage.locator("#todoBodyDrawTab")).toBeDisabled();
   await expect(viewerPage.locator("#todoBodyToggle")).toBeHidden();
   await expect(viewerPage.locator(".notes-ink-tools")).toBeHidden();
-  await expect(viewerPage.locator(".notes-ink-notice__inspect, .notes-ink-notice__clear").filter({ visible: true })).toHaveCount(0);
+  await expect(viewerPage.locator(".notes-ink-notice__clear").filter({ visible: true })).toHaveCount(0);
   await expect(viewerPage.locator(NOTES_INK)).not.toHaveClass(/notes-ink-layer--drawing/);
   await expect(viewerPage.locator("#todoBodyEditor .cm-content")).toHaveAttribute("contenteditable", "false");
   await viewerContext.close();
@@ -964,7 +970,9 @@ test("8. archive export and import restore Notes ink on the imported stories", a
   await expect(page.locator(`${NOTES_INK} g.drawing-strokes path`)).toHaveCount(2);
 	await page.goto(`${main.url}/${copy.slug}`);
 	await page.locator(".card[data-todo-local-id]", { hasText: "Stale archive ink" }).first().click();
-	await expect(page.locator(".notes-ink-notice__inspect")).toBeVisible();
+	await expect(page.locator(NOTES_INK)).toHaveAttribute("data-layout-state", "incompatible");
+	await expectInkDisplayed(page, 1);
+	await expect(page.locator(".notes-ink-notice")).toBeHidden();
 	await expect(page.locator(".notes-ink-notice__clear")).toBeVisible();
 	await page.goto(`${main.url}/${copy.slug}`);
 	await page.locator(".card[data-todo-local-id]", { hasText: "Image sketch" }).first().click();
@@ -1522,7 +1530,9 @@ test("14a. Live tables render as rows and columns, edit as exact source, and kee
   expect(await editorText(page)).toBe(body);
 
   await page.setViewportSize({ width: 760, height: 900 });
-  await expect(page.locator(".notes-ink-notice")).toContainText("retained but hidden");
+  await expect(page.locator(NOTES_INK)).toHaveAttribute("data-layout-state", "incompatible");
+  await expect(page.locator(".notes-ink-notice")).toBeHidden();
+  await expectInkDisplayed(page, 1);
   await expect(page.locator("#todoBodyDrawTab")).toBeDisabled();
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
@@ -1544,7 +1554,7 @@ test("14a. Live tables render as rows and columns, edit as exact source, and kee
   setPublication(main, slug, false);
 });
 
-test("14b. revision 3 handwriting over a table is retained, hidden, and never rewritten", async ({ page }) => {
+test("14b. revision 3 handwriting over a table remains visible and is never rewritten", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await signIn(page);
   const body = "| a | b |\n| - | - |\n| 1 | 2 |";
@@ -1565,7 +1575,9 @@ test("14b. revision 3 handwriting over a table is retained, hidden, and never re
   const original = inkFor("Revision 3 table ink")!.data;
   await openStory(page, main, "Revision 3 table ink");
   await expect(page.locator("#todoBodyEditor .cm-live-table table")).toBeVisible();
-  await expect(page.locator(".notes-ink-notice")).toContainText("retained but hidden");
+  await expect(page.locator(NOTES_INK)).toHaveAttribute("data-layout-state", "incompatible");
+  await expect(page.locator(".notes-ink-notice")).toBeHidden();
+  await expectInkDisplayed(page, 1);
   await expect(page.locator("#todoBodyDrawTab")).toBeDisabled();
   await saveStory(page);
   expect(inkFor("Revision 3 table ink")!.data).toBe(original);

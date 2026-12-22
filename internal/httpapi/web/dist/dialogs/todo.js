@@ -114,6 +114,7 @@ function ensureTodoNotesInk() {
         scroller: todoNotesEditor.scroller,
         content: todoNotesEditor.content,
         toolsHost,
+        recoveryHost: todoBodyToggle?.parentElement ?? toolsHost,
         onChange: () => {
             syncTodoNotesModeUI();
         },
@@ -428,10 +429,7 @@ function syncTodoNotesModeUI() {
         else
             button.removeAttribute("aria-busy");
         button.hidden = !selectorVisible;
-        if (mode === "draw" && todoNotesInk?.layoutState() === "incompatible") {
-            button.title = drawingText("drawing.notesLayoutMismatch", "Handwriting is retained, but Draw is unavailable because the notes content or layout changed.");
-        }
-        else if (mode === "draw" && todoDrawingSession.hydrationFailed) {
+        if (mode === "draw" && todoDrawingSession.hydrationFailed) {
             button.title = drawingText("drawing.loadFailedSave", "This story's drawings could not be loaded. Reload before editing.");
         }
         else {

@@ -95,7 +95,6 @@ export function mountNotesInk(host) {
     let surfaceWidth = 1;
     let surfaceHeight = 1;
     let destroyed = false;
-    let inspectRetained = false;
     let currentLayoutState = "empty";
     let notifiedLayoutState = "empty";
     const snapshot = () => ({ strokes, sourceDocument, appendProof });
@@ -345,10 +344,7 @@ export function mountNotesInk(host) {
     const noticeMessage = document.createElement("span");
     noticeMessage.className = "notes-ink-notice__message";
     noticeMessage.setAttribute("role", "status");
-    const recoveryActions = document.createElement("span");
-    recoveryActions.className = "notes-ink-notice__actions";
-    recoveryActions.hidden = true;
-    notice.append(noticeMessage, recoveryActions);
+    notice.append(noticeMessage);
     const makeButton = (content, cls, aria) => {
         const b = document.createElement("button");
         b.type = "button";
@@ -413,15 +409,12 @@ export function mountNotesInk(host) {
     const redoBtn = makeButton(createLucideIcon("redo-2", 18), "notes-ink-tools__redo", redoLabel);
     const clearBtn = makeButton(createLucideIcon("trash-2", 18), "notes-ink-tools__clear", clearLabel);
     tools.append(undoBtn, redoBtn, clearBtn);
-    const inspectLabel = label("drawing.notesInspectRetained", "Inspect retained handwriting");
-    const inspectRetainedBtn = makeButton(inspectLabel, "notes-ink-notice__inspect", inspectLabel);
-    inspectRetainedBtn.classList.add("btn", "btn--ghost");
-    const clearRetainedBtn = makeButton(clearLabel, "notes-ink-notice__clear", clearLabel);
-    clearRetainedBtn.classList.add("btn", "btn--danger");
-    recoveryActions.append(inspectRetainedBtn, clearRetainedBtn);
+    const clearRetainedBtn = makeButton(createLucideIcon("trash-2", 18), "notes-ink-notice__clear", clearLabel);
+    clearRetainedBtn.hidden = true;
     if (host.toolsHost)
         host.toolsHost.appendChild(tools);
     (host.noticeHost ?? host.toolsHost)?.appendChild(notice);
+    (host.recoveryHost ?? host.toolsHost)?.appendChild(clearRetainedBtn);
     const currentStyle = () => ({
         tool: tool === "highlighter" ? "highlighter" : "pen",
         color,
@@ -478,55 +471,30 @@ export function mountNotesInk(host) {
                 strokeGroup.insertBefore(element, position);
         }
     };
-    const showNotice = (message, recoverable = false) => {
+    const showNotice = (message) => {
         if (notice.hidden !== !message)
             notice.hidden = !message;
         if (noticeMessage.textContent !== message)
             noticeMessage.textContent = message;
-        if (recoveryActions.hidden !== !recoverable)
-            recoveryActions.hidden = !recoverable;
     };
     const setReflow = (reflow) => {
         if (svg.dataset.reflow !== String(reflow))
             svg.dataset.reflow = String(reflow);
     };
     const syncNotice = () => {
-        if (strokes.length === 0) {
-            const pending = drawingRequested && currentLayoutState === "unstable";
-            showNotice(pending ? label("drawing.notesLayoutPending", "Drawing is paused until the notes layout is stable.") : "");
-            setReflow(false);
-            if (strokeGroup.style.display)
-                strokeGroup.style.display = "";
-            if (svg.dataset.recoveryPreview)
-                delete svg.dataset.recoveryPreview;
-            notifyLayoutState();
-            return;
-        }
-        if (currentLayoutState !== "incompatible")
-            inspectRetained = false;
-        const recoveryAvailable = sourceDocument?.version === 2 && currentLayoutState === "incompatible" && editable && !locked;
-        const display = currentLayoutState === "unstable" || currentLayoutState === "incompatible" && !inspectRetained ? "none" : "";
-        if (strokeGroup.style.display !== display)
-            strokeGroup.style.display = display;
-        if (inspectRetainedBtn.getAttribute("aria-pressed") !== String(inspectRetained))
-            inspectRetainedBtn.setAttribute("aria-pressed", String(inspectRetained));
-        if (inspectRetained)
-            svg.dataset.recoveryPreview = "true";
-        else if (svg.dataset.recoveryPreview)
-            delete svg.dataset.recoveryPreview;
-        if (sourceDocument?.version === 2 && currentLayoutState !== "compatible") {
-            setReflow(true);
-            showNotice(currentLayoutState === "unstable"
-                ? label("drawing.notesLayoutPending", "Handwriting is retained but drawing is paused until the formatted notes layout is stable.")
-                : label("drawing.notesLayoutMismatch", "Handwriting is retained but hidden because the notes content or rendered layout no longer matches where it was drawn."), recoveryAvailable);
-            notifyLayoutState();
-            return;
-        }
-        const reflowed = sourceDocument?.version === 1 && Math.abs(surfaceWidth - notesInkWidth(currentExtent().maxX, referenceWidth)) > NOTES_INK_REFLOW_TOLERANCE_PX;
+        if (svg.dataset.layoutState !== currentLayoutState)
+            svg.dataset.layoutState = currentLayoutState;
+        const recoveryAvailable = strokes.length > 0 && sourceDocument?.version === 2 &&
+            currentLayoutState === "incompatible" && editable && !locked;
+        if (clearRetainedBtn.hidden === recoveryAvailable)
+            clearRetainedBtn.hidden = !recoveryAvailable;
+        if (strokeGroup.style.display)
+            strokeGroup.style.display = "";
+        const reflowed = strokes.length > 0 && (sourceDocument?.version === 2
+            ? currentLayoutState !== "compatible"
+            : sourceDocument?.version === 1 && Math.abs(surfaceWidth - notesInkWidth(currentExtent().maxX, referenceWidth)) > NOTES_INK_REFLOW_TOLERANCE_PX);
         setReflow(reflowed);
-        showNotice(reflowed
-            ? label("drawing.notesReflow", "The notes area is a different width than when this handwriting was drawn. Handwriting keeps its original position, so it may not line up with re-wrapped text.")
-            : "");
+        showNotice("");
         notifyLayoutState();
     };
     const syncDrawingState = (measurable) => {
@@ -604,7 +572,6 @@ export function mountNotesInk(host) {
         if (strokes.length === 0 && sourceDocument?.version === 2) {
             sourceDocument = null;
             appendProof = null;
-            inspectRetained = false;
         }
     };
     const pushHistory = () => {
@@ -628,10 +595,8 @@ export function mountNotesInk(host) {
             ? buildNotesInkV2Document(candidate, resolved.layout, () => candidate)
             : makeDocument(candidate, () => candidate);
         const document = proposed ? withResponsiveGeometry(proposed, context) : null;
-        if (!document) {
-            showNotice(label("drawing.notesLayoutPending", "Handwriting is retained but drawing is paused until the formatted notes layout is stable."));
+        if (!document)
             return;
-        }
         if (documentBytes(document) > MAX_NOTES_INK_BYTES) {
             showNotice(label("drawing.notesFull", "The notes handwriting is full. Erase strokes to add more."));
             return;
@@ -747,12 +712,6 @@ export function mountNotesInk(host) {
         drawingRequested = on && editable && !locked;
         layout();
     };
-    inspectRetainedBtn.addEventListener("click", () => {
-        if (computeLayoutState() !== "incompatible" || sourceDocument?.version !== 2)
-            return;
-        inspectRetained = !inspectRetained;
-        layout();
-    });
     clearRetainedBtn.addEventListener("click", () => {
         if (computeLayoutState() !== "incompatible" || sourceDocument?.version !== 2 || !editable || locked)
             return;
@@ -766,7 +725,6 @@ export function mountNotesInk(host) {
             sourceDocument = null;
             appendProof = null;
             strokes = [];
-            inspectRetained = false;
             changed();
         }).finally(() => {
             if (!destroyed)
@@ -821,7 +779,6 @@ export function mountNotesInk(host) {
             projectionCache = null;
             characterProjectionCache = null;
             responsiveProjectionCache = null;
-            inspectRetained = false;
             referenceWidth = doc?.version === 1 ? doc.width : 0;
             baselineStrokes = strokes;
             past = [];
@@ -882,6 +839,7 @@ export function mountNotesInk(host) {
             svg.remove();
             tools.remove();
             notice.remove();
+            clearRetainedBtn.remove();
             scroller.classList.remove("notes-ink-host", "notes-ink-host--drawing");
         },
     };

@@ -350,13 +350,16 @@ describe("notes ink surface", () => {
     expect(toolsHost.querySelector<HTMLElement>(".notes-ink-tools")!.hidden).toBe(true);
   });
 
-  it("states the reflow limitation when the notes width differs from the drawing width", () => {
+  it("keeps legacy ink visible at a different width without a layout warning", () => {
     ink.setDocument(inkDoc(800));
     const notice = toolsHost.querySelector<HTMLElement>(".notes-ink-notice")!;
-    expect(notice.hidden).toBe(false);
-    expect(notice.textContent).toContain("original position");
+    expect(notice.hidden).toBe(true);
+    expect(svg().dataset.reflow).toBe("true");
+    expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("");
+    expect(ink.saveValue()).toBeUndefined();
     ink.setDocument(inkDoc(405));
     expect(notice.hidden).toBe(true);
+    expect(svg().dataset.reflow).toBe("false");
   });
 
   it("ignores hidden one-pixel surfaces without changing valid geometry or warning state", () => {
@@ -408,7 +411,7 @@ describe("notes ink surface", () => {
     expect(paths()).toHaveLength(1);
   });
 
-	it("persists formatted-layout identity and hides v2 ink after a content mismatch until restored", async () => {
+	it("persists formatted-layout identity and displays original v2 ink after a content mismatch", async () => {
 	  ink.setDrawing(true);
 	  scrollTo(0);
 	  draw(60, 60, 160, 60);
@@ -425,8 +428,11 @@ describe("notes ink surface", () => {
 	  ink.layout();
 	  expect(ink.layoutState()).toBe("incompatible");
 	  expect(ink.canDraw()).toBe(false);
-	  expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("none");
-	  expect(toolsHost.querySelector(".notes-ink-notice")?.textContent).toContain("retained but hidden");
+	  expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("");
+	  expect(toolsHost.querySelector<HTMLElement>(".notes-ink-notice")!.hidden).toBe(true);
+      expect(svg().dataset.layoutState).toBe("incompatible");
+      expect(ink.getDocument()).toEqual(document);
+      expect(ink.saveValue()).toBeUndefined();
 
 	  editor.setValue("Line one\nLine two");
 	  editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
@@ -740,7 +746,7 @@ describe("notes ink surface", () => {
     ["an autolink", "See <https://example.com>"],
     ["an escaped marker", "Literal \\*star\\*"],
     ["a nested bullet list", "- outer\n  - inner"],
-  ])("retains but hides revision 3 handwriting over %s instead of reinterpreting it", async (_name, body) => {
+  ])("displays revision 3 handwriting over %s without rewriting it", async (_name, body) => {
     editor.setValue(body);
     editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
     await flush();
@@ -758,14 +764,15 @@ describe("notes ink surface", () => {
     ink.layout();
     expect(ink.layoutState()).toBe("incompatible");
     expect(ink.canDraw()).toBe(false);
-    expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("none");
-    expect(toolsHost.querySelector<HTMLElement>(".notes-ink-notice")!.hidden).toBe(false);
+    expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("");
+    expect(toolsHost.querySelector<HTMLElement>(".notes-ink-notice")!.hidden).toBe(true);
+    expect(svg().dataset.layoutState).toBe("incompatible");
     expect(ink.isDirty()).toBe(false);
     expect(ink.saveValue()).toBeUndefined();
     expect(ink.getDocument()).toEqual(previous);
   });
 
-  it("lets users inspect, cancel, clear, undo, and redraw incompatible retained ink", async () => {
+  it("lets users view, cancel, clear, undo, and redraw incompatible retained ink", async () => {
     ink.setDrawing(true);
     scrollTo(0);
     draw(60, 60, 160, 60);
@@ -779,10 +786,9 @@ describe("notes ink surface", () => {
     expect(ink.layoutState()).toBe("incompatible");
     expect(ink.canDraw()).toBe(false);
 
-    const inspect = toolsHost.querySelector<HTMLButtonElement>(".notes-ink-notice__inspect")!;
     const clearRetained = toolsHost.querySelector<HTMLButtonElement>(".notes-ink-notice__clear")!;
-    inspect.click();
-    expect(svg().dataset.recoveryPreview).toBe("true");
+    expect(clearRetained.hidden).toBe(false);
+    expect(toolsHost.querySelector<HTMLElement>(".notes-ink-notice")!.hidden).toBe(true);
     expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("");
 
     clearRetained.click();

@@ -49,7 +49,7 @@ const WORKLOADS = {
   typeLegacyInk: { comparability: EQUIVALENT, description: "Typing under version 1 ink on the source layout" },
   typeLegacyInkLong: { comparability: EQUIVALENT, description: "Typing in a long note under version 1 ink on the source layout" },
   typeAppendInk: { comparability: FEATURE_ONLY, description: "Appending prose below compatible version 2 ink; ink stays visible" },
-  typeIncompatibleInk: { comparability: FEATURE_ONLY, description: "Editing text under version 2 ink; ink is retained and hidden" },
+  typeIncompatibleInk: { comparability: FEATURE_ONLY, description: "Editing text under version 2 ink; original strokes remain visible" },
   cursorShort: { comparability: SAME_TASK, description: "200 selection changes, short note" },
   cursorLong: { comparability: SAME_TASK, description: "200 selection changes, long note" },
   cursorTables: { comparability: SAME_TASK, description: "200 selection changes, long note with many tables" },
@@ -904,7 +904,7 @@ class Session {
     }
     if (this.wants("typeIncompatibleInk")) {
       await this.open(title, { strokes: INK_STROKES });
-      await this.type("typeIncompatibleInk", { position: inline, ink: { visible: false, strokes: INK_STROKES } });
+      await this.type("typeIncompatibleInk", { position: inline, ink: { visible: true, strokes: INK_STROKES } });
       await this.close();
     }
     if (this.wants("drawInk")) {
