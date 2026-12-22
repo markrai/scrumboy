@@ -6,7 +6,7 @@ import { DRAWING_COLORS, DRAWING_SIZES } from "./drawing-palette.js";
 import { bindDrawingPointer } from "./drawing-pointer.js";
 import { createLucideIcon, createStrokeElement, SVG_NS, updatePreviewPath } from "./drawing-svg.js";
 import { HIGHLIGHTER_OPACITY, MAX_NOTES_INK_BYTES, MAX_NOTES_INK_STROKES, newStrokeId, PEN_OPACITY, stripScreenKept, } from "./drawing-types.js";
-import { cloneNotesInkDocument, canPreserveNotesInkAppend, translateNotesInkLineStrokes, isNotesInkIdentity, } from "./notes-ink-document.js";
+import { cloneNotesInkDocument, canPreserveNotesInkAppend, translateNotesInkLineStrokes, translateNotesInkCharacterStrokes, isNotesInkIdentity, } from "./notes-ink-document.js";
 export const NOTES_INK_EXTEND_PX = 48;
 export const NOTES_INK_REFLOW_TOLERANCE_PX = 24;
 function label(key, fallback) {
@@ -143,7 +143,8 @@ export function mountNotesInk(host) {
     const renderingChanged = (context) => sourceDocument?.version === 2 && sourceDocument.layout.revision !== context.revision &&
         !!context.renderingChangedSince?.(sourceDocument.layout.revision);
     let projectionCache = null;
-    const project = (previous, current, width) => {
+    let characterProjectionCache = null;
+    const projectLines = (previous, current, width) => {
         const blocksKey = JSON.stringify(current.blocks);
         if (projectionCache?.source === previous && projectionCache.strokes === strokes &&
             projectionCache.body === current.body && projectionCache.styleKey === current.styleKey &&
@@ -153,6 +154,21 @@ export function mountNotesInk(host) {
             ? strokes
             : translateNotesInkLineStrokes(previous, current, strokes, width);
         projectionCache = { source: previous, strokes, body: current.body, styleKey: current.styleKey, blocksKey, width, result };
+        return result;
+    };
+    const project = (previous, current, width, context) => {
+        const lines = projectLines(previous, current, width);
+        if (lines || !previous.characters?.length)
+            return lines;
+        const measured = context.appendSnapshot?.(true);
+        if (!measured?.characters?.length)
+            return null;
+        const key = JSON.stringify([width, measured]);
+        if (characterProjectionCache?.source === previous && characterProjectionCache.strokes === strokes &&
+            characterProjectionCache.key === key)
+            return characterProjectionCache.result;
+        const result = translateNotesInkCharacterStrokes(previous, measured, strokes, width);
+        characterProjectionCache = { source: previous, strokes, key, result };
         return result;
     };
     const resolveV2Ink = (context) => {
@@ -170,7 +186,7 @@ export function mountNotesInk(host) {
             layout.revision <= context.revision &&
             layout.reference.geometryFingerprint === measured.reference.geometryFingerprint) {
             if (!appendProof && editable && layout.revision === context.revision) {
-                appendProof = context.appendSnapshot?.() ?? null;
+                appendProof = context.appendSnapshot?.(true) ?? null;
             }
             return { layout, strokes };
         }
@@ -186,7 +202,7 @@ export function mountNotesInk(host) {
         const current = context.appendSnapshot?.();
         if (!current)
             return null;
-        const projected = project(appendProof, current, measured.reference.width);
+        const projected = project(appendProof, current, measured.reference.width, context);
         if (!projected)
             return null;
         const nextLayout = {
@@ -741,6 +757,7 @@ export function mountNotesInk(host) {
             baselineIdentity = doc && isNotesInkIdentity(identity) ? identity : null;
             appendProof = null;
             projectionCache = null;
+            characterProjectionCache = null;
             inspectRetained = false;
             referenceWidth = doc?.version === 1 ? doc.width : 0;
             baselineStrokes = strokes;

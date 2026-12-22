@@ -6,7 +6,7 @@ import { attachImageOverlay, createStandaloneSvg, detachImageOverlay, renderDocu
 import { STANDALONE_DEFAULT_HEIGHT, STANDALONE_DEFAULT_WIDTH } from "../drawing/drawing-types.js";
 import { getAppRuntime } from "../platform/runtime.js";
 import { createLiveMarkdownController, liveRenderingChangedSince } from "./todo-live-markdown.js";
-import { NOTES_INK_LAYOUT_REVISION, isNotesInkAppendProse, notesInkContentFingerprint } from "../drawing/notes-ink-document.js";
+import { MAX_NOTES_INK_CHARACTER_PROOF_LENGTH, NOTES_INK_LAYOUT_REVISION, isNotesInkAppendProse, notesInkContentFingerprint } from "../drawing/notes-ink-document.js";
 const PASTED_IMAGE_RE = /!\[([^[\]\\`\r\n]*)\]\(([^()\s]+)\)/g;
 const SELECTED_DRAWING_ID_RE = /(?:\|draw:|\/drawings\/)(drw_[A-Za-z0-9_-]{6,64})/g;
 function mediaOf(wrapper) {
@@ -1099,6 +1099,7 @@ export function createNotesEditor(opts) {
             let revision3GeometryFingerprint = null;
             let revision4GeometryFingerprint = null;
             let legacyGeometryFingerprint = null;
+            let characterLines;
             return {
                 kind,
                 revision: NOTES_INK_LAYOUT_REVISION,
@@ -1143,7 +1144,7 @@ export function createNotesEditor(opts) {
                     ].join(";"));
                     return legacyGeometryFingerprint;
                 },
-                appendSnapshot() {
+                appendSnapshot(includeCharacters = false) {
                     if (!measureStability().stable || configuration.syntax !== "stable" ||
                         view.viewport.from !== 0 || view.viewport.to !== view.state.doc.length ||
                         view.state.field(imageField).refs.length !== 0)
@@ -1163,7 +1164,41 @@ export function createNotesEditor(opts) {
                     if (!Number.isFinite(origin) || !Number.isFinite(left))
                         return null;
                     const blocks = measureLineBlocks().map(({ top, height }) => ({ top: origin + top, height }));
-                    return { body, styleKey, blocks };
+                    if (!includeCharacters || body.length > MAX_NOTES_INK_CHARACTER_PROOF_LENGTH ||
+                        style.direction !== "ltr" || (style.textAlign !== "start" && style.textAlign !== "left"))
+                        return { body, styleKey, blocks };
+                    if (!characterLines) {
+                        characterLines = [];
+                        const surface = view.scrollDOM.getBoundingClientRect();
+                        const xOrigin = surface.left - view.scrollDOM.scrollLeft;
+                        const yOrigin = surface.top - view.scrollDOM.scrollTop;
+                        for (let number = 1; number <= doc.lines; number += 1) {
+                            const line = doc.line(number);
+                            if (!line.length)
+                                continue;
+                            const carets = [];
+                            let top = 0;
+                            let bottom = 0;
+                            for (let pos = line.from; pos <= line.to; pos += 1) {
+                                const rect = view.coordsAtPos(pos, pos === line.to ? -1 : 1);
+                                if (!rect || !(rect.bottom > rect.top) || ![rect.left, rect.top, rect.bottom].every(Number.isFinite))
+                                    break;
+                                if (pos === line.from) {
+                                    top = rect.top - yOrigin;
+                                    bottom = rect.bottom - yOrigin;
+                                }
+                                if (Math.abs(rect.top - yOrigin - top) > 0.125 || Math.abs(rect.bottom - yOrigin - bottom) > 0.125)
+                                    break;
+                                const x = rect.left - xOrigin;
+                                if (carets.length && x <= carets[carets.length - 1])
+                                    break;
+                                carets.push(x);
+                            }
+                            if (carets.length === line.length + 1)
+                                characterLines.push({ from: line.from, top, bottom, carets });
+                        }
+                    }
+                    return { body, styleKey, blocks, characters: characterLines };
                 },
                 get stable() { return measureStability().stable; },
                 get legacyStable() { return measureStability().legacyStable; },

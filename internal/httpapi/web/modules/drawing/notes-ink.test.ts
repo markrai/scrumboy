@@ -5,7 +5,7 @@ import { installAppRuntime, resetAppRuntimeForTests, type AppRuntime } from "../
 import type { AcquiredServerResource, ServerTransport } from "../platform/server-transport.js";
 import { mountNotesInk, type NotesInkController } from "./notes-ink.js";
 import { MAX_NOTES_INK_BYTES, type DrawingDocument } from "./drawing-types.js";
-import { canPreserveNotesInkStationaryLines, resolveNotesInkLineAnchors, translateNotesInkLineStrokes, notesInkContentFingerprint, type NotesInkDocument, type NotesInkDocumentV2, type NotesInkSaveValue } from "./notes-ink-document.js";
+import { canPreserveNotesInkStationaryLines, resolveNotesInkLineAnchors, translateNotesInkLineStrokes, translateNotesInkCharacterStrokes, notesInkContentFingerprint, type NotesInkDocument, type NotesInkDocumentV2, type NotesInkSaveValue } from "./notes-ink-document.js";
 
 const flush = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
@@ -117,6 +117,55 @@ describe("conservative line anchors", () => {
     expect(resolveNotesInkLineAnchors(before, before, [{ ...stroke, points: [[10, 41, 0.5], [30, 60, 0.5]] }])).toBeNull();
     expect(resolveNotesInkLineAnchors(before, before, [stroke, stroke])).toBeNull();
     expect(resolveNotesInkLineAnchors(before, before, [{ ...stroke, points: [[10, NaN, 0.5]] }])).toBeNull();
+  });
+});
+
+describe("character-range ink anchors", () => {
+  const snapshot = (body: string) => {
+    let from = 0;
+    const blocks = body.split("\n").map((_line, index) => ({ top: index * 30, height: 30 }));
+    const characters = body.split("\n").map((line, index) => {
+      const geometry = { from, top: index * 30 + 2, bottom: index * 30 + 26,
+        carets: Array.from({ length: line.length + 1 }, (_value, i) => 10 + i * 8) };
+      from += line.length + 1;
+      return geometry;
+    }).filter((line) => line.carets.length > 1);
+    return { body, styleKey: "same", blocks, characters };
+  };
+  const before = snapshot("Keep this word safe");
+  const mark = { ...inkDoc().strokes[0], tool: "pen" as const,
+    points: [[90, 22, 0.5], [106, 22, 0.7], [122, 22, 0.5]] as [number, number, number][] };
+
+  it("moves an unchanged unique word after an insertion, without modifying the original stroke", () => {
+    const after = snapshot("Please Keep this word safe");
+    const original = JSON.stringify(mark);
+    const moved = translateNotesInkCharacterStrokes(before, after, [mark], 400)!;
+    expect(moved[0].points).toEqual([[146, 22, 0.5], [162, 22, 0.7], [178, 22, 0.5]]);
+    expect(translateNotesInkCharacterStrokes(after, before, moved, 400)).toEqual([mark]);
+    expect(JSON.stringify(mark)).toBe(original);
+  });
+
+  it("moves highlighter strokes with the same range and leaves unrelated line anchors intact", () => {
+    const old = snapshot("Keep this word safe\nAnother line");
+    const after = snapshot("Please Keep this word safe\nAnother line");
+    const highlight = { ...mark, tool: "highlighter" as const, size: 12, points: mark.points.map(([x, , p]): [number, number, number] => [x, 14, p]) };
+    const other = { ...mark, id: "other", points: [[20, 42, 0.5], [36, 44, 0.5]] as [number, number, number][] };
+    const result = translateNotesInkCharacterStrokes(old, after, [highlight, other], 400)!;
+    expect(result[0].points[0]).toEqual([146, 14, 0.5]);
+    expect(result[1]).toBe(other);
+  });
+
+  it("rejects ambiguous, changed, wrapped, nonhorizontal and stretched ranges", () => {
+    for (const after of [snapshot("Keep this term safe"), snapshot("Keep this word word safe"),
+      snapshot("Keep this words safe"), { ...snapshot("Please Keep this word safe"), characters: [] }]) {
+      expect(translateNotesInkCharacterStrokes(before, after, [mark], 400)).toBeNull();
+    }
+    const after = snapshot("Please Keep this word safe");
+    expect(translateNotesInkCharacterStrokes(before, after, [{ ...mark, points: [[90, 8, 0.5], [106, 22, 0.5], [122, 8, 0.5]] }], 400)).toBeNull();
+    expect(translateNotesInkCharacterStrokes(before, { ...after, characters: after.characters.map((line) => ({
+      ...line, carets: line.carets.map((x) => x * 1.1),
+    })) }, [mark], 400)).toBeNull();
+    expect(translateNotesInkCharacterStrokes(before, after, [mark], 150)).toBeNull();
   });
 });
 
@@ -469,6 +518,56 @@ describe("notes ink surface", () => {
     expect(ink.layoutState()).toBe("compatible");
     expect(ink.isDirty()).toBe(false);
     expect(ink.saveValue()).toBeUndefined();
+  });
+
+  it("projects a measured character range through the controller and saves only the verified translation", async () => {
+    const body = "Keep this word safe";
+    const next = "Please " + body;
+    const originalContext = editor.layoutContext.bind(editor);
+    vi.spyOn(editor, "layoutContext").mockImplementation(() => {
+      const context = originalContext("live-markdown");
+      return Object.create(context, {
+        appendSnapshot: { value: (includeCharacters: boolean) => {
+          const text = editor.getValue();
+          return {
+            body: text, styleKey: "fixed character geometry",
+            blocks: [{ top: 0, height: 30 }],
+            ...(includeCharacters ? { characters: [{ from: 0, top: 2, bottom: 26,
+              carets: Array.from({ length: text.length + 1 }, (_value, index) => 10 + index * 8) }] } : {}),
+          };
+        } },
+      });
+    });
+    const edit = async (text: string) => {
+      editor.setValue(text);
+      editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
+      await flush();
+      ink.layout();
+    };
+    await edit(body);
+    ink.setDrawing(true);
+    scrollTo(0);
+    draw(100, 42, 132, 42);
+    expect(ink.hasInk()).toBe(true);
+    const original = ink.getDocument() as NotesInkDocumentV2;
+    const identity = "sha256:" + "c".repeat(64);
+    ink.setDocument(original, identity);
+    ink.setDrawing(false);
+    const originalPath = paths()[0].getAttribute("d");
+    await edit(next);
+    expect(ink.layoutState()).toBe("compatible");
+    expect(paths()[0].getAttribute("d")).not.toBe(originalPath);
+    const translated = savedDocument(ink.saveValue()) as NotesInkDocumentV2;
+    expect(translated.strokes[0].points).toEqual(original.strokes[0].points.map(([x, y, p]) => [x + 56, y, p]));
+    expect(translated.layout.contentFingerprint).toBe(notesInkContentFingerprint(next));
+    expect(ink.saveValue()).toMatchObject({ replace: { expected: identity, document: translated } });
+    await edit("Please Keep this word word safe");
+    expect(ink.layoutState()).toBe("incompatible");
+    expect(ink.saveValue()).toBeUndefined();
+    await edit(body);
+    expect(ink.isDirty()).toBe(false);
+    expect(paths()[0].getAttribute("d")).toBe(originalPath);
+    expect(ink.getDocument()).toEqual(original);
   });
 
   it("retains compatibility with revision 2 documents without rewriting them", () => {
