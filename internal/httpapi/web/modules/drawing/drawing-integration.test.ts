@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { findNoteImageRefs, formatImageAlt, formatMediaMarkdown, parseImageAlt } from "../note-images.js";
 import { DrawingBudgetError, DrawingSession } from "./drawing-session.js";
 import type { DrawingDocument } from "./drawing-types.js";
-import { canPreserveNotesInkAppend, notesInkContentFingerprint, type NotesInkAppendSnapshot, type NotesInkDocumentV2 } from "./notes-ink-document.js";
+import { captureNotesInkResponsiveGeometry, projectNotesInkResponsiveGeometry, canPreserveNotesInkAppend, notesInkContentFingerprint, type NotesInkAppendSnapshot, type NotesInkDocumentV2 } from "./notes-ink-document.js";
 import { inspectNotesInk } from "./drawing-validate.js";
 import { renderMarkdownPreviewInto } from "../markdown-preview.js";
 import { installAppRuntime, resetAppRuntimeForTests, type AppRuntime } from "../platform/runtime.js";
@@ -151,6 +151,37 @@ describe("dialog drawing session", () => {
       expect(inspectNotesInk({ ...inkV2(), layout: { ...inkV2().layout, revision } }).status).toBe("unsupported");
     }
     expect(inspectNotesInk({ ...inkV2(), layout: { ...inkV2().layout, reference: { ...inkV2().layout.reference, width: 0 } } }).status).toBe("unsupported");
+  });
+
+  it("round-trips responsive geometry, projects only unchanged measured lines, and isolates the proof", async () => {
+    const base = inkV2("Text");
+    base.layout.revision = 5;
+    base.strokes[0].points = [[12, 20, 0.5], [40, 20, 0.7]];
+    const snapshot = { body: "Text", styleKey: "wide", blocks: [{ top: 0, height: 30 }],
+      characters: [{ from: 0, top: 2, bottom: 26, carets: [10, 20, 30, 40, 50] }] };
+    const proof = captureNotesInkResponsiveGeometry(snapshot, base.layout, base.strokes)!;
+    expect(proof).not.toBeNull();
+    const valid = { ...base, layout: { ...base.layout, responsive: proof } };
+    expect(inspectNotesInk(valid)).toEqual({ status: "supported", document: valid });
+    const session = new DrawingSession();
+    await session.hydrate("/x", async () => ({ notesInk: valid }));
+    const copy = session.notesInk as NotesInkDocumentV2;
+    (copy.layout.responsive!.lines[0].carets as number[])[0] = 999;
+    expect(session.notesInk).toEqual(valid);
+    const current = { ...snapshot, styleKey: "narrow", blocks: [{ top: 40, height: 30 }],
+      characters: [{ from: 0, top: 42, bottom: 66, carets: [20, 30, 40, 50, 60] }] };
+    const reference = { ...base.layout.reference, width: 200 };
+    expect(projectNotesInkResponsiveGeometry(valid.layout, current, base.strokes, reference)?.[0].points)
+      .toEqual([[22, 60, 0.5], [50, 60, 0.7]]);
+    expect(projectNotesInkResponsiveGeometry(valid.layout, { ...current, body: "Other" }, base.strokes, reference)).toBeNull();
+    expect(projectNotesInkResponsiveGeometry(valid.layout, { ...current, characters: [] }, base.strokes, reference)).toBeNull();
+    for (const responsive of [null, { ...proof, version: 2 }, { ...proof, extra: true },
+      { ...proof, lines: [] }, { ...proof, lines: [{ ...proof.lines[0], carets: [10, null] }] },
+      { ...proof, lines: [{ ...proof.lines[0], carets: [10, 10] }] },
+      { ...proof, lines: [{ ...proof.lines[0], from: 512 }] }]) {
+      expect(inspectNotesInk({ ...valid, layout: { ...valid.layout, responsive } }).status).toBe("unsupported");
+    }
+    expect(inspectNotesInk({ ...valid, layout: { ...valid.layout, revision: 4 } }).status).toBe("unsupported");
   });
 
   it("keeps TypeScript v2 stroke validation strict and aligned with the server", () => {

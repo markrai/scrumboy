@@ -80,7 +80,8 @@ type NotesInkLayout struct {
 	Kind               string                    `json:"kind"`
 	Revision           int                       `json:"revision"`
 	ContentFingerprint string                    `json:"contentFingerprint"`
-	Reference          NotesInkReferenceGeometry `json:"reference"`
+	Reference          NotesInkReferenceGeometry  `json:"reference"`
+	Responsive         *NotesInkResponsiveGeometry `json:"responsive,omitempty"`
 }
 
 // NotesInkDocument is deliberately separate from DrawingDocument. Version 1 uses
@@ -93,9 +94,73 @@ type NotesInkDocument struct {
 	Strokes []DrawingStroke `json:"strokes"`
 }
 
+type NotesInkResponsiveLine struct {
+	From   int       `json:"from"`
+	Top    float64   `json:"top"`
+	Bottom float64   `json:"bottom"`
+	Carets []float64 `json:"carets"`
+}
+
+type NotesInkResponsiveGeometry struct {
+	Version int                      `json:"version"`
+	Lines   []NotesInkResponsiveLine `json:"lines"`
+}
+
+type rawNotesInkLayout struct {
+	Kind               string                    `json:"kind"`
+	Revision           int                       `json:"revision"`
+	ContentFingerprint string                    `json:"contentFingerprint"`
+	Reference          NotesInkReferenceGeometry `json:"reference"`
+	Responsive         json.RawMessage           `json:"responsive"`
+}
+
+func parseNotesInkResponsiveGeometry(raw json.RawMessage, ref NotesInkReferenceGeometry) (*NotesInkResponsiveGeometry, error) {
+	invalid := drawingError(ReasonInvalidDrawing, "invalid responsive notes ink geometry")
+	var in struct {
+		Version int `json:"version"`
+		Lines []struct {
+			From   *int       `json:"from"`
+			Top    *float64   `json:"top"`
+			Bottom *float64   `json:"bottom"`
+			Carets []*float64 `json:"carets"`
+		} `json:"lines"`
+	}
+	if err := decodeStrict(raw, &in); err != nil || in.Version != 1 ||
+		len(in.Lines) == 0 || len(in.Lines) > 256 || len(in.Lines) > ref.LineCount {
+		return nil, invalid
+	}
+	out := &NotesInkResponsiveGeometry{Version: 1, Lines: make([]NotesInkResponsiveLine, 0, len(in.Lines))}
+	end := -1
+	bottom := 0.0
+	for _, line := range in.Lines {
+		if line.From == nil || line.Top == nil || line.Bottom == nil ||
+			*line.From < 0 || *line.From > 512 || *line.From <= end ||
+			!finiteNumber(*line.Top) || !finiteNumber(*line.Bottom) ||
+			*line.Top < bottom || *line.Bottom <= *line.Top || *line.Bottom > ref.Height ||
+			len(line.Carets) < 2 || len(line.Carets) > 513 {
+			return nil, invalid
+		}
+		carets := make([]float64, 0, len(line.Carets))
+		for _, x := range line.Carets {
+			if x == nil || !finiteNumber(*x) || *x < 0 || *x > ref.Width ||
+				(len(carets) > 0 && *x <= carets[len(carets)-1]) {
+				return nil, invalid
+			}
+			carets = append(carets, *x)
+		}
+		end = *line.From + len(carets) - 1
+		bottom = *line.Bottom
+		if end > 512 {
+			return nil, invalid
+		}
+		out.Lines = append(out.Lines, NotesInkResponsiveLine{From: *line.From, Top: *line.Top, Bottom: *line.Bottom, Carets: carets})
+	}
+	return out, nil
+}
+
 type rawNotesInkV2 struct {
 	Version int                  `json:"version"`
-	Layout  NotesInkLayout       `json:"layout"`
+	Layout  rawNotesInkLayout    `json:"layout"`
 	Strokes *[]rawNotesInkStroke `json:"strokes"`
 }
 
@@ -142,7 +207,7 @@ func ParseNotesInkDocument(raw []byte) (NotesInkDocument, []byte, error) {
 	if err := decodeStrict(raw, &in); err != nil {
 		return NotesInkDocument{}, nil, drawingError(ReasonInvalidDrawing, "invalid notes ink json")
 	}
-	layout := in.Layout
+	layout := NotesInkLayout{Kind: in.Layout.Kind, Revision: in.Layout.Revision, ContentFingerprint: in.Layout.ContentFingerprint, Reference: in.Layout.Reference}
 	ref := layout.Reference
 	if (layout.Kind != NotesInkLayoutLiveMarkdown && layout.Kind != NotesInkLayoutPlainText) ||
 		layout.Revision < 1 || layout.Revision > notesInkLayoutRevision || !notesInkFingerprintRe.MatchString(layout.ContentFingerprint) ||
@@ -153,6 +218,16 @@ func ParseNotesInkDocument(raw []byte) (NotesInkDocument, []byte, error) {
 		ref.Width > notesInkLimits.maxDimension || ref.Height > notesInkLimits.maxDimension ||
 		ref.LineCount < 1 || ref.LineCount > maxNotesInkLineCount {
 		return NotesInkDocument{}, nil, drawingError(ReasonInvalidDrawing, "invalid notes ink reference geometry")
+	}
+	if len(in.Layout.Responsive) > 0 {
+		if layout.Revision != notesInkLayoutRevision {
+			return NotesInkDocument{}, nil, drawingError(ReasonInvalidDrawing, "unsupported responsive notes ink revision")
+		}
+		proof, err := parseNotesInkResponsiveGeometry(in.Layout.Responsive, ref)
+		if err != nil {
+			return NotesInkDocument{}, nil, err
+		}
+		layout.Responsive = proof
 	}
 	if in.Strokes == nil {
 		return NotesInkDocument{}, nil, drawingError(ReasonInvalidDrawing, "missing notes ink strokes")
@@ -189,9 +264,38 @@ func ParseNotesInkDocument(raw []byte) (NotesInkDocument, []byte, error) {
 	return doc, canonical, nil
 }
 
+var notesInkResponsiveProse = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9 ,.!?;:'()-]*$`)
+
+func notesInkResponsiveMatchesBody(proof *NotesInkResponsiveGeometry, body string) bool {
+	body = strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n")
+	if len(body) > 512 {
+		return false
+	}
+	lengths := make(map[int]int)
+	from := 0
+	for _, line := range strings.Split(body, "\n") {
+		if line != "" && !notesInkResponsiveProse.MatchString(line) {
+			return false
+		}
+		lengths[from] = len(line)
+		from += len(line) + 1
+	}
+	for _, line := range proof.Lines {
+		length, ok := lengths[line.From]
+		if !ok || length != len(line.Carets)-1 {
+			return false
+		}
+	}
+	return true
+}
+
 func validateNotesInkBody(doc NotesInkDocument, body string) error {
 	if doc.Version == 2 && doc.Layout != nil && doc.Layout.ContentFingerprint != NotesInkContentFingerprint(body) {
 		return drawingError(ReasonNotesInkLayoutMismatch, "notes ink content identity does not match story notes")
+	}
+	if doc.Version == 2 && doc.Layout != nil && doc.Layout.Responsive != nil &&
+		!notesInkResponsiveMatchesBody(doc.Layout.Responsive, body) {
+		return drawingError(ReasonNotesInkLayoutMismatch, "responsive notes ink does not match story notes")
 	}
 	return nil
 }

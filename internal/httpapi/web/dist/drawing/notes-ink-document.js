@@ -96,6 +96,45 @@ export function translateNotesInkLineStrokes(previous, current, strokes, width) 
     return projected.every((stroke, index) => stroke === strokes[index]) ? strokes : projected;
 }
 export const MAX_NOTES_INK_CHARACTER_PROOF_LENGTH = 512;
+export function cloneNotesInkResponsiveGeometry(proof) {
+    return { version: 1, lines: proof.lines.map((line) => ({ ...line, carets: [...line.carets] })) };
+}
+export function inspectNotesInkResponsiveGeometry(raw, reference) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+        return null;
+    const value = raw;
+    if (Object.keys(value).sort().join(",") !== "lines,version" || value.version !== 1 ||
+        !Array.isArray(value.lines) || value.lines.length < 1 || value.lines.length > 256 ||
+        value.lines.length > reference.lineCount)
+        return null;
+    const lines = [];
+    let end = -1;
+    let bottom = 0;
+    const finite = (n) => typeof n === "number" && Number.isFinite(n);
+    for (const rawLine of value.lines) {
+        if (!rawLine || typeof rawLine !== "object" || Array.isArray(rawLine))
+            return null;
+        const line = rawLine;
+        if (Object.keys(line).sort().join(",") !== "bottom,carets,from,top" ||
+            !finite(line.from) || !Number.isInteger(line.from) || line.from < 0 || line.from <= end ||
+            !finite(line.top) || !finite(line.bottom) || line.top < bottom || line.bottom <= line.top ||
+            line.bottom > reference.height || !Array.isArray(line.carets) || line.carets.length < 2 ||
+            line.carets.length > MAX_NOTES_INK_CHARACTER_PROOF_LENGTH + 1)
+            return null;
+        const carets = [];
+        for (const x of line.carets) {
+            if (!finite(x) || x < 0 || x > reference.width || (carets.length && x <= carets[carets.length - 1]))
+                return null;
+            carets.push(x);
+        }
+        end = line.from + carets.length - 1;
+        bottom = line.bottom;
+        if (end > MAX_NOTES_INK_CHARACTER_PROOF_LENGTH)
+            return null;
+        lines.push({ from: line.from, top: line.top, bottom: line.bottom, carets });
+    }
+    return { version: 1, lines };
+}
 function validCharacterLines(snapshot) {
     if (!snapshot.characters || snapshot.body.length > MAX_NOTES_INK_CHARACTER_PROOF_LENGTH ||
         !isNotesInkAppendProse(snapshot.body))
@@ -213,6 +252,62 @@ export function translateNotesInkCharacterStrokes(previous, current, strokes, wi
     }
     return projected.every((stroke, index) => stroke === strokes[index]) ? strokes : projected;
 }
+function responsiveLineForStroke(lines, stroke) {
+    if (!stroke.points.length || !Number.isFinite(stroke.size) || stroke.size <= 0)
+        return undefined;
+    const pad = stroke.size / 2;
+    return lines.find((line) => stroke.points.every(([x, y, p]) => Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(p) &&
+        x >= line.carets[0] && x <= line.carets[line.carets.length - 1] &&
+        y - pad >= line.top && y + pad <= line.bottom));
+}
+export function captureNotesInkResponsiveGeometry(snapshot, layout, strokes) {
+    if (layout.revision !== NOTES_INK_LAYOUT_REVISION || !strokes.length ||
+        notesInkContentFingerprint(snapshot.body) !== layout.contentFingerprint)
+        return null;
+    const lines = validCharacterLines(snapshot);
+    if (!lines)
+        return null;
+    const used = new Set();
+    for (const stroke of strokes) {
+        const line = responsiveLineForStroke(lines, stroke);
+        if (!line)
+            return null;
+        used.add(line);
+    }
+    return inspectNotesInkResponsiveGeometry({ version: 1, lines: [...used].sort((a, b) => a.from - b.from) }, layout.reference);
+}
+export function projectNotesInkResponsiveGeometry(layout, current, strokes, reference) {
+    if (!layout.responsive || layout.revision !== NOTES_INK_LAYOUT_REVISION || !strokes.length ||
+        notesInkContentFingerprint(current.body) !== layout.contentFingerprint ||
+        !Number.isFinite(reference.width) || !Number.isFinite(reference.height) ||
+        reference.width <= 0 || reference.height <= 0 ||
+        reference.width > MAX_NOTES_INK_DIMENSION || reference.height > MAX_NOTES_INK_DIMENSION ||
+        reference.lineCount !== layout.reference.lineCount)
+        return null;
+    const proof = inspectNotesInkResponsiveGeometry(layout.responsive, layout.reference);
+    const lines = validCharacterLines(current);
+    if (!proof || !lines)
+        return null;
+    const projected = [];
+    for (const stroke of strokes) {
+        const old = responsiveLineForStroke(proof.lines, stroke);
+        if (!old)
+            return null;
+        const next = lines.find((line) => line.from === old.from && line.carets.length === old.carets.length);
+        if (!next || Math.abs(next.bottom - next.top - (old.bottom - old.top)) > 0.125)
+            return null;
+        const dx = next.carets[0] - old.carets[0];
+        const dy = next.top - old.top;
+        if (old.carets.some((x, index) => Math.abs(next.carets[index] - x - dx) > 0.125))
+            return null;
+        const points = stroke.points.map(([x, y, p]) => [x + dx, y + dy, p]);
+        if (points.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y) ||
+            x < 0 || x > reference.width || y < 0 || y > reference.height))
+            return null;
+        projected.push(dx === 0 && dy === 0 ? stroke : { ...stroke, points });
+    }
+    return projected.every((stroke, index) => stroke === strokes[index]) ? strokes : projected;
+}
 export function notesInkContentFingerprint(text) {
     // CodeMirror normalizes its state to LF. Normalize server/original input the same way so the
     // layout identity remains stable across mixed-line-ending round trips.
@@ -255,6 +350,7 @@ export function cloneNotesInkDocument(document) {
             revision: document.layout.revision,
             contentFingerprint: document.layout.contentFingerprint,
             reference: { ...document.layout.reference },
+            ...(document.layout.responsive ? { responsive: cloneNotesInkResponsiveGeometry(document.layout.responsive) } : {}),
         },
         strokes: cloneStrokes(document.strokes),
     };

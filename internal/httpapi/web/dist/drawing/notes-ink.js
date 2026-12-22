@@ -6,7 +6,7 @@ import { DRAWING_COLORS, DRAWING_SIZES } from "./drawing-palette.js";
 import { bindDrawingPointer } from "./drawing-pointer.js";
 import { createLucideIcon, createStrokeElement, SVG_NS, updatePreviewPath } from "./drawing-svg.js";
 import { HIGHLIGHTER_OPACITY, MAX_NOTES_INK_BYTES, MAX_NOTES_INK_STROKES, newStrokeId, PEN_OPACITY, stripScreenKept, } from "./drawing-types.js";
-import { cloneNotesInkDocument, canPreserveNotesInkAppend, translateNotesInkLineStrokes, translateNotesInkCharacterStrokes, isNotesInkIdentity, } from "./notes-ink-document.js";
+import { cloneNotesInkDocument, cloneNotesInkResponsiveGeometry, canPreserveNotesInkAppend, translateNotesInkLineStrokes, translateNotesInkCharacterStrokes, isNotesInkIdentity, } from "./notes-ink-document.js";
 export const NOTES_INK_EXTEND_PX = 48;
 export const NOTES_INK_REFLOW_TOLERANCE_PX = 24;
 function label(key, fallback) {
@@ -62,6 +62,7 @@ export function buildNotesInkV2Document(strokes, layout, copy = cloneStrokes) {
         version: 2,
         layout: {
             ...layout,
+            ...(layout.responsive ? { responsive: cloneNotesInkResponsiveGeometry(layout.responsive) } : {}),
             reference: {
                 ...layout.reference,
                 height: Math.max(layout.reference.height, Math.ceil(maxY + 1)),
@@ -194,7 +195,7 @@ export function mountNotesInk(host) {
             return null;
         if (strokes.length === 0)
             return {
-                layout: { ...layout, contentFingerprint: context.contentFingerprint, reference: measured.reference },
+                layout: { kind: layout.kind, revision: layout.revision, contentFingerprint: context.contentFingerprint, reference: measured.reference },
                 strokes,
             };
         if (!appendProof)

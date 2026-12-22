@@ -275,6 +275,7 @@ func planImportDrawingsTx(ctx context.Context, tx *sql.Tx, projectID int64, todo
 			}
 			if doc.Version == 2 && doc.Layout != nil && out[i].NotesInkMatchedOriginalBody && doc.Layout.ContentFingerprint != NotesInkContentFingerprint(out[i].Body) {
 				doc.Layout.ContentFingerprint = NotesInkContentFingerprint(out[i].Body)
+				doc.Layout.Responsive = nil
 				canonical, err = json.Marshal(doc)
 				if err != nil {
 					return nil, plan, fmt.Errorf("encode imported notes ink: %w", err)

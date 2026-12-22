@@ -285,6 +285,52 @@ func TestNotesInkV2RejectsUnknownMetadataAndInvalidGeometry(t *testing.T) {
 	}
 }
 
+func TestNotesInkResponsiveGeometryRoundTrip(t *testing.T) {
+	st, db, ctx, p := setupDrawingStore(t)
+	body := "Text"
+	raw := json.RawMessage(fmt.Sprintf(`{"version":2,"layout":{"kind":"live-markdown","revision":5,"contentFingerprint":%q,"reference":{"width":640,"height":1200,"lineCount":1,"geometryFingerprint":"fnv1a64:0123456789abcdef"},"responsive":{"version":1,"lines":[{"from":0,"top":10,"bottom":30,"carets":[10,20,30,40,50]}]}},"strokes":[{"id":"a","tool":"pen","color":"#112233","size":3,"opacity":1,"points":[[12,20,0.5],[40,20,0.5]],"createdAt":1}]}`, NotesInkContentFingerprint(body)))
+	doc, canonical, err := ParseNotesInkDocument(raw)
+	if err != nil || doc.Layout == nil || doc.Layout.Responsive == nil || len(doc.Layout.Responsive.Lines) != 1 {
+		t.Fatalf("responsive geometry rejected: %v", err)
+	}
+	for _, bad := range []string{
+		strings.Replace(string(raw), `"version":1,"lines"`, `"version":2,"lines"`, 1),
+		strings.Replace(string(raw), `"from":0,`, "", 1),
+		strings.Replace(string(raw), `[10,20,30,40,50]`, `[10,null,30,40,50]`, 1),
+		strings.Replace(string(raw), `[10,20,30,40,50]`, `[10,10,30,40,50]`, 1),
+		strings.Replace(string(raw), `"revision":5`, `"revision":4`, 1),
+	} {
+		if _, _, err := ParseNotesInkDocument([]byte(bad)); err == nil {
+			t.Fatalf("invalid responsive geometry accepted: %s", bad)
+		}
+	}
+	if err := validateNotesInkBody(doc, body); err != nil {
+		t.Fatal(err)
+	}
+	doc.Layout.ContentFingerprint = NotesInkContentFingerprint("Other")
+	if err := validateNotesInkBody(doc, "Other"); err == nil {
+		t.Fatal("geometry for a different line length accepted")
+	}
+	todo, err := st.CreateTodo(ctx, p.ID, CreateTodoInput{Title: "Responsive archive", Body: body, ColumnKey: DefaultColumnBacklog, NotesInk: setInk(raw)}, ModeFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored, _, ok := inkRow(t, st, todo.ID); !ok || stored != string(canonical) {
+		t.Fatal("stored geometry differs from canonical document")
+	}
+	data := exportArchive(t, st, ctx)
+	if _, err := st.ImportProjectsWithAssets(ctx, data, ModeFull, "copy", &ImportAssetPlan{}); err != nil {
+		t.Fatal(err)
+	}
+	var copyID int64
+	if err := db.QueryRow(`SELECT id FROM todos WHERE title = 'Responsive archive' AND id != ?`, todo.ID).Scan(&copyID); err != nil {
+		t.Fatal(err)
+	}
+	if stored, _, ok := inkRow(t, st, copyID); !ok || stored != string(canonical) {
+		t.Fatal("archive copy changed responsive geometry")
+	}
+}
+
 func TestNotesInkV2EnforcesCanonicalByteLimit(t *testing.T) {
 	point := `[12345.678,12345.678,0.555]`
 	points := strings.TrimSuffix(strings.Repeat(point+",", MaxDrawingStrokePoints), ",")

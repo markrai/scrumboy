@@ -16,6 +16,7 @@ import {
 } from "./drawing-types.js";
 import {
   isNotesInkFingerprint,
+  inspectNotesInkResponsiveGeometry,
   NOTES_INK_LAYOUT_REVISION,
   type NotesInkDocument,
   type NotesInkDocumentV2,
@@ -79,7 +80,8 @@ function sanitizeNotesInkV2(raw: Record<string, unknown>): NotesInkDocumentV2 | 
   const layout = raw.layout;
   if (!layout || typeof layout !== "object" || Array.isArray(layout)) return null;
   const l = layout as Record<string, unknown>;
-  if (!exactKeys(l, ["contentFingerprint", "kind", "reference", "revision"])) return null;
+  const hasResponsive = Object.prototype.hasOwnProperty.call(l, "responsive");
+  if (!exactKeys(l, ["contentFingerprint", "kind", "reference", "revision", ...(hasResponsive ? ["responsive"] : [])])) return null;
   if (l.kind !== "live-markdown" && l.kind !== "plain-text") return null;
   if (typeof l.revision !== "number" || !Number.isInteger(l.revision) || l.revision < 1 || l.revision > NOTES_INK_LAYOUT_REVISION || !isNotesInkFingerprint(l.contentFingerprint)) return null;
   const reference = l.reference;
@@ -106,6 +108,11 @@ function sanitizeNotesInkV2(raw: Record<string, unknown>): NotesInkDocumentV2 | 
     seen.add(stroke.id);
     strokes.push(stroke);
   }
+  const responsive = hasResponsive && l.revision === NOTES_INK_LAYOUT_REVISION
+    ? inspectNotesInkResponsiveGeometry(l.responsive, {
+      width: r.width, height: r.height, lineCount: r.lineCount as number, geometryFingerprint: r.geometryFingerprint,
+    }) : null;
+  if (hasResponsive && !responsive) return null;
   const document: NotesInkDocumentV2 = {
     version: 2,
     layout: {
@@ -118,6 +125,7 @@ function sanitizeNotesInkV2(raw: Record<string, unknown>): NotesInkDocumentV2 | 
         lineCount: r.lineCount as number,
         geometryFingerprint: r.geometryFingerprint,
       },
+      ...(responsive ? { responsive } : {}),
     },
     strokes,
   };

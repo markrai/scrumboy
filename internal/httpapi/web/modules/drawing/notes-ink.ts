@@ -20,6 +20,7 @@ import {
 } from "./drawing-types.js";
 import {
   cloneNotesInkDocument,
+  cloneNotesInkResponsiveGeometry,
   canPreserveNotesInkAppend,
   translateNotesInkLineStrokes,
   translateNotesInkCharacterStrokes,
@@ -131,6 +132,7 @@ export function buildNotesInkV2Document(strokes: readonly DrawingStroke[], layou
 	version: 2,
 	layout: {
 	  ...layout,
+      ...(layout.responsive ? { responsive: cloneNotesInkResponsiveGeometry(layout.responsive) } : {}),
 	  reference: {
 		...layout.reference,
 		height: Math.max(layout.reference.height, Math.ceil(maxY + 1)),
@@ -270,7 +272,7 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
     }
     if (!editable || layout.revision !== context.revision) return null;
     if (strokes.length === 0) return {
-      layout: { ...layout, contentFingerprint: context.contentFingerprint, reference: measured.reference },
+      layout: { kind: layout.kind, revision: layout.revision, contentFingerprint: context.contentFingerprint, reference: measured.reference },
       strokes,
     };
     if (!appendProof) return null;

@@ -1,5 +1,5 @@
 import { MAX_DRAWING_DIMENSION, MAX_NOTES_INK_BYTES, MAX_NOTES_INK_DIMENSION, MAX_NOTES_INK_STROKES, MAX_STROKE_POINTS, MAX_STROKE_SIZE, MAX_TODO_DRAWING_BYTES, MAX_TODO_DRAWING_STROKES, MAX_WORLD_COORDINATE, STROKE_COLOR_RE, STROKE_ID_RE, } from "./drawing-types.js";
-import { isNotesInkFingerprint, NOTES_INK_LAYOUT_REVISION, } from "./notes-ink-document.js";
+import { isNotesInkFingerprint, inspectNotesInkResponsiveGeometry, NOTES_INK_LAYOUT_REVISION, } from "./notes-ink-document.js";
 function finite(v) {
     return typeof v === "number" && Number.isFinite(v);
 }
@@ -63,7 +63,8 @@ function sanitizeNotesInkV2(raw) {
     if (!layout || typeof layout !== "object" || Array.isArray(layout))
         return null;
     const l = layout;
-    if (!exactKeys(l, ["contentFingerprint", "kind", "reference", "revision"]))
+    const hasResponsive = Object.prototype.hasOwnProperty.call(l, "responsive");
+    if (!exactKeys(l, ["contentFingerprint", "kind", "reference", "revision", ...(hasResponsive ? ["responsive"] : [])]))
         return null;
     if (l.kind !== "live-markdown" && l.kind !== "plain-text")
         return null;
@@ -105,6 +106,12 @@ function sanitizeNotesInkV2(raw) {
         seen.add(stroke.id);
         strokes.push(stroke);
     }
+    const responsive = hasResponsive && l.revision === NOTES_INK_LAYOUT_REVISION
+        ? inspectNotesInkResponsiveGeometry(l.responsive, {
+            width: r.width, height: r.height, lineCount: r.lineCount, geometryFingerprint: r.geometryFingerprint,
+        }) : null;
+    if (hasResponsive && !responsive)
+        return null;
     const document = {
         version: 2,
         layout: {
@@ -117,6 +124,7 @@ function sanitizeNotesInkV2(raw) {
                 lineCount: r.lineCount,
                 geometryFingerprint: r.geometryFingerprint,
             },
+            ...(responsive ? { responsive } : {}),
         },
         strokes,
     };
