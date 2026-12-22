@@ -1567,6 +1567,37 @@ test("14d. Mermaid renders in Live, gates pending Draw, and preserves qualified 
     await gate;
     await route.continue();
   });
+  const captureGeometry = () => page.evaluate(() => {
+      const CM = (window as any).ScrumboyCodeMirror;
+      const editor = document.querySelector("#todoBodyEditor .cm-editor");
+      const view = editor && CM?.EditorView.findFromDOM(editor);
+      const wrapper = document.querySelector(".cm-live-mermaid");
+      if (!wrapper) return null;
+      const bounds = wrapper.getBoundingClientRect();
+      const svg = wrapper.querySelector("svg");
+      if (!svg) return null;
+      const parts = Array.from(svg.querySelectorAll("g, path, rect, circle, ellipse, line, polyline, polygon, text, foreignObject, image")).filter((el) => !el.closest("defs"));
+      return {
+        contentHeight: view?.contentHeight,
+        editorWidth: view?.scrollDOM.clientWidth,
+        lineBlocks: view ? Array.from({ length: view.state.doc.lines }, (_, i) => {
+          const line = view.state.doc.line(i + 1);
+          const block = view.lineBlockAt(line.from);
+          return [block.top, block.height];
+        }) : [],
+        wrapper: { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height },
+        viewBox: svg.getAttribute("viewBox"),
+        parts: parts.map((el) => {
+          const box = el.getBoundingClientRect();
+          return { tag: el.localName, layoutBoxes: el.getClientRects().length, display: getComputedStyle(el).display,
+            x: box.left - bounds.left, y: box.top - bounds.top, width: box.width, height: box.height,
+            transform: el.getAttribute("transform"), path: el.getAttribute("d") };
+        }),
+        notice: document.querySelector(".notes-ink-notice")?.textContent,
+      };
+    }).catch(() => null);
+  let beforeStroke: Awaited<ReturnType<typeof captureGeometry>> = null;
+  let afterStroke: Awaited<ReturnType<typeof captureGeometry>> = null;
   try {
     await signIn(page);
     const body = "Intro\n\n```mermaid\ngraph TD\nA-->B\n```\n\nAfter";
@@ -1590,9 +1621,18 @@ test("14d. Mermaid renders in Live, gates pending Draw, and preserves qualified 
     await expect(diagram.locator(".todo-mermaid-host--ready svg")).toBeVisible({ timeout: 30_000 });
     await page.locator("#todoBodyDrawTab").click();
     await expect(page.locator(NOTES_INK)).toHaveClass(/notes-ink-layer--drawing/, { timeout: 30_000 });
+    beforeStroke = await captureGeometry();
     const box = (await diagram.boundingBox())!;
     await line(page, box.x + 12, box.y + 12, box.x + 80, box.y + 30);
-    await expect(inkPaths(page)).toHaveCount(1);
+    afterStroke = await captureGeometry();
+    await expectInkDisplayed(page, 1);
+    await expect(page.locator(".notes-ink-notice")).toBeHidden();
+    await page.locator("#todoBodyLiveTab").click();
+    await expectInkDisplayed(page, 1);
+    await expect(page.locator(".notes-ink-notice")).toBeHidden();
+    await page.locator("#todoBodyDrawTab").click();
+    await expect(page.locator(NOTES_INK)).toHaveClass(/notes-ink-layer--drawing/, { timeout: 30_000 });
+    await expectInkDisplayed(page, 1);
     await saveStory(page);
     expect(await storyBody(title)).toBe(body);
     const stored = inkFor(title)!.data;
@@ -1600,10 +1640,15 @@ test("14d. Mermaid renders in Live, gates pending Draw, and preserves qualified 
     await openStory(page, main, title);
     await expect(diagram.locator(".todo-mermaid-host--ready svg")).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(".notes-ink-notice")).toBeHidden({ timeout: 30_000 });
+    await expectInkDisplayed(page, 1);
     await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
     await expect(inkPaths(page)).toHaveCount(1);
     await page.locator("#closeTodoBtn").click();
     expect(inkFor(title)!.data).toBe(stored);
+  } catch (error) {
+    const geometry = await captureGeometry();
+    console.error("Mermaid failure geometry:", JSON.stringify({ beforeStroke, afterStroke, atFailure: geometry }));
+    throw error;
   } finally {
     release();
     await context.close();

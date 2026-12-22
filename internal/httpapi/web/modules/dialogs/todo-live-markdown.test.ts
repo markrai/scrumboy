@@ -2,7 +2,7 @@
 import createDOMPurify from "dompurify";
 import MarkdownIt from "markdown-it";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createLiveMarkdownController, liveRenderingChangedSince, type NotesEditorConfiguration } from "./todo-live-markdown.js";
+import { createLiveMarkdownController, liveRenderingChangedSince, measureMermaidGeometryPart, type NotesEditorConfiguration } from "./todo-live-markdown.js";
 
 const CONTEXTUAL: NotesEditorConfiguration = { interaction: "edit", presentation: "formatted", syntax: "contextual" };
 const STABLE: NotesEditorConfiguration = { interaction: "draw", presentation: "formatted", syntax: "stable" };
@@ -94,6 +94,29 @@ describe("live Markdown rendering revisions", () => {
 describe("live Mermaid decorations", () => {
   const fence = "```mermaid\ngraph TD\nA-->B\n```";
   const widgets = (state: any) => decorations(state).filter((value) => value.includes("::```mermaid"));
+
+  it("ignores screen coordinates of unrendered SVG parts without accepting visibility or geometry changes", () => {
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M 0 0 L 40 0");
+    const rects = vi.spyOn(path, "getClientRects").mockReturnValue({ length: 0 } as DOMRectList);
+    const bounds = vi.spyOn(path, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 0, 0));
+    const hidden = measureMermaidGeometryPart(path, { left: 40, top: 100 });
+    expect(hidden).toEqual(["path", null, null, 0, 0, "", "M 0 0 L 40 0"]);
+    expect(measureMermaidGeometryPart(path, { left: 80, top: 200 })).toEqual(hidden);
+    expect(bounds).not.toHaveBeenCalled();
+    rects.mockReturnValue({ length: 1 } as DOMRectList);
+    bounds.mockReturnValue(new DOMRect(42, 110, 40, 0));
+    const visible = measureMermaidGeometryPart(path, { left: 40, top: 100 });
+    expect(visible).toEqual(["path", 2, 10, 40, 0, "", "M 0 0 L 40 0"]);
+    expect(visible).not.toEqual(hidden);
+    bounds.mockReturnValue(new DOMRect(82, 210, 40, 0));
+    expect(measureMermaidGeometryPart(path, { left: 80, top: 200 })).toEqual(visible);
+    bounds.mockReturnValue(new DOMRect(82, 211, 40, 0));
+    expect(measureMermaidGeometryPart(path, { left: 80, top: 200 })).not.toEqual(visible);
+    path.setAttribute("d", "M 0 0 L 41 0");
+    bounds.mockReturnValue(new DOMRect(82, 210, 40, 0));
+    expect(measureMermaidGeometryPart(path, { left: 80, top: 200 })).not.toEqual(visible);
+  });
 
   it("renders only eligible fences, preserving source and the whole-note budget", () => {
     holdClock();

@@ -110,6 +110,15 @@ function rangeExcluded(from, to, excluded) {
  * Creates one modular extension instance for one notes editor. The exclusion callback protects
  * Scrumboy's existing atomic image/drawing replacements from overlapping Markdown decorations.
  */
+export function measureMermaidGeometryPart(el, origin) {
+    const transform = el.getAttribute("transform") ?? "";
+    const path = el.getAttribute("d") ?? "";
+    if (el.getClientRects().length === 0)
+        return [el.localName, null, null, 0, 0, transform, path];
+    const box = el.getBoundingClientRect();
+    const q = (n) => Math.round(n * 4) / 4;
+    return [el.localName, q(box.left - origin.left), q(box.top - origin.top), q(box.width), q(box.height), transform, path];
+}
 export function createLiveMarkdownController(CM, excludedRanges, options = {}) {
     const { Decoration, EditorView, StateEffect, StateField, WidgetType } = CM;
     const setPresentation = StateEffect.define();
@@ -673,10 +682,7 @@ export function createLiveMarkdownController(CM, excludedRanges, options = {}) {
             const parts = svg ? Array.from(svg.querySelectorAll("g, path, rect, circle, ellipse, line, polyline, polygon, text, foreignObject, image")).filter((el) => !el.closest("defs")) : [];
             if (parts.length > 4096)
                 return null;
-            const dimensions = parts.map((el) => {
-                const box = el.getBoundingClientRect();
-                return [el.localName, q(box.left - bounds.left), q(box.top - bounds.top), q(box.width), q(box.height), el.getAttribute("transform") ?? "", el.getAttribute("d") ?? ""];
-            });
+            const dimensions = parts.map((el) => measureMermaidGeometryPart(el, bounds));
             const from = view.posAtDOM(wrapper);
             measured.set(from, JSON.stringify([status, themeKey(), q(bounds.left - origin.left), q(bounds.top - origin.top), q(bounds.width), q(bounds.height), svg?.getAttribute("viewBox") ?? "", status === "fallback" ? wrapper.textContent : parts.filter((el) => el.localName === "text" || el.localName === "foreignObject").map((el) => el.textContent), dimensions]));
         }
