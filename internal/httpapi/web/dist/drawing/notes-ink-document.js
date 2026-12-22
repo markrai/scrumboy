@@ -20,6 +20,60 @@ export function canPreserveNotesInkAppend(previous, current, strokes) {
         return false;
     return strokes.length > 0 && strokes.every((stroke) => stroke.points.every((point) => point[1] + stroke.size <= boundary));
 }
+export function resolveNotesInkLineAnchors(previous, current, strokes) {
+    if (previous.styleKey !== current.styleKey || !strokes.length ||
+        previous.body.length > 8192 || current.body.length > 8192 ||
+        !isNotesInkAppendProse(previous.body) || !isNotesInkAppendProse(current.body))
+        return null;
+    const before = previous.body.split("\n");
+    const after = current.body.split("\n");
+    const validBlocks = (lines, blocks) => lines.length <= 256 && lines.length === blocks.length && blocks.every(({ top, height }, index) => Number.isFinite(top) && Number.isFinite(height) && height > 0 &&
+        (index === 0 || blocks[index - 1].top + blocks[index - 1].height <= top));
+    if (!validBlocks(before, previous.blocks) || !validBlocks(after, current.blocks))
+        return null;
+    const uniqueLines = (lines) => {
+        const indices = new Map();
+        lines.forEach((line, index) => {
+            if (line.trim())
+                indices.set(line, indices.has(line) ? -1 : index);
+        });
+        return indices;
+    };
+    const beforeIndices = uniqueLines(before);
+    const afterIndices = uniqueLines(after);
+    const seen = new Set();
+    const anchors = [];
+    for (const stroke of strokes) {
+        if (!stroke.id || seen.has(stroke.id) || !Number.isFinite(stroke.size) || stroke.size <= 0 || !stroke.points.length)
+            return null;
+        seen.add(stroke.id);
+        let min = Infinity;
+        let max = -Infinity;
+        for (const point of stroke.points) {
+            if (!point.every(Number.isFinite))
+                return null;
+            min = Math.min(min, point[1] - stroke.size);
+            max = Math.max(max, point[1] + stroke.size);
+        }
+        const index = previous.blocks.findIndex(({ top, height }) => min >= top && max <= top + height);
+        if (index < 0)
+            return null;
+        const line = before[index];
+        const next = afterIndices.get(line);
+        if (beforeIndices.get(line) !== index || next === undefined || next < 0)
+            return null;
+        const oldBlock = previous.blocks[index];
+        const newBlock = current.blocks[next];
+        if (oldBlock.height !== newBlock.height)
+            return null;
+        anchors.push({ strokeId: stroke.id, line, beforeIndex: index, afterIndex: next, deltaY: newBlock.top - oldBlock.top });
+    }
+    return anchors;
+}
+export function canPreserveNotesInkStationaryLines(previous, current, strokes) {
+    const anchors = resolveNotesInkLineAnchors(previous, current, strokes);
+    return anchors !== null && anchors.every((anchor) => anchor.deltaY === 0);
+}
 export function notesInkContentFingerprint(text) {
     // CodeMirror normalizes its state to LF. Normalize server/original input the same way so the
     // layout identity remains stable across mixed-line-ending round trips.

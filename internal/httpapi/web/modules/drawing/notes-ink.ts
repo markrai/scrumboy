@@ -21,6 +21,7 @@ import {
 import {
   cloneNotesInkDocument,
   canPreserveNotesInkAppend,
+  canPreserveNotesInkStationaryLines,
   type NotesInkAppendSnapshot,
   isNotesInkIdentity,
   type NotesInkDocument,
@@ -238,7 +239,7 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
     }
     if (!editable || layout.revision !== context.revision || !appendProof) return null;
     const current = context.appendSnapshot?.();
-    if (!current || !canPreserveNotesInkAppend(appendProof, current, strokes)) return null;
+    if (!current || !(canPreserveNotesInkAppend(appendProof, current, strokes) || canPreserveNotesInkStationaryLines(appendProof, current, strokes))) return null;
     return {
       kind: layout.kind,
       revision: layout.revision,

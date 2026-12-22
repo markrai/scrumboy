@@ -6,7 +6,7 @@ import { DRAWING_COLORS, DRAWING_SIZES } from "./drawing-palette.js";
 import { bindDrawingPointer } from "./drawing-pointer.js";
 import { createLucideIcon, createStrokeElement, SVG_NS, updatePreviewPath } from "./drawing-svg.js";
 import { HIGHLIGHTER_OPACITY, MAX_NOTES_INK_BYTES, MAX_NOTES_INK_STROKES, newStrokeId, PEN_OPACITY, stripScreenKept, } from "./drawing-types.js";
-import { cloneNotesInkDocument, canPreserveNotesInkAppend, isNotesInkIdentity, } from "./notes-ink-document.js";
+import { cloneNotesInkDocument, canPreserveNotesInkAppend, canPreserveNotesInkStationaryLines, isNotesInkIdentity, } from "./notes-ink-document.js";
 export const NOTES_INK_EXTEND_PX = 48;
 export const NOTES_INK_REFLOW_TOLERANCE_PX = 24;
 function label(key, fallback) {
@@ -164,7 +164,7 @@ export function mountNotesInk(host) {
         if (!editable || layout.revision !== context.revision || !appendProof)
             return null;
         const current = context.appendSnapshot?.();
-        if (!current || !canPreserveNotesInkAppend(appendProof, current, strokes))
+        if (!current || !(canPreserveNotesInkAppend(appendProof, current, strokes) || canPreserveNotesInkStationaryLines(appendProof, current, strokes)))
             return null;
         return {
             kind: layout.kind,

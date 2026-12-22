@@ -5,7 +5,7 @@ import { installAppRuntime, resetAppRuntimeForTests, type AppRuntime } from "../
 import type { AcquiredServerResource, ServerTransport } from "../platform/server-transport.js";
 import { mountNotesInk, type NotesInkController } from "./notes-ink.js";
 import { MAX_NOTES_INK_BYTES, type DrawingDocument } from "./drawing-types.js";
-import { notesInkContentFingerprint, type NotesInkDocument, type NotesInkDocumentV2, type NotesInkSaveValue } from "./notes-ink-document.js";
+import { canPreserveNotesInkStationaryLines, resolveNotesInkLineAnchors, notesInkContentFingerprint, type NotesInkDocument, type NotesInkDocumentV2, type NotesInkSaveValue } from "./notes-ink-document.js";
 
 const flush = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
@@ -72,6 +72,44 @@ describe("notes ink content fingerprint", () => {
     }
     const mixed = "one\r\ntwo\rthree\n".repeat(400);
     expect(notesInkContentFingerprint(mixed)).toBe(reference(mixed));
+  });
+});
+
+describe("conservative line anchors", () => {
+  const snapshot = (body: string, tops?: number[], styleKey = "measured") => ({
+    body, styleKey, blocks: body.split("\n").map((_line, index) => ({ top: tops?.[index] ?? index * 40, height: 40 })),
+  });
+  const before = snapshot("First line\nAnnotated line\nLast line");
+  const stroke = { ...inkDoc().strokes[0], points: [[10, 55, 0.5], [30, 60, 0.5]] as [number, number, number][] };
+
+  it("proves unchanged coordinates when other lines are edited", () => {
+    const after = snapshot("First changed\nAnnotated line\nNew last line");
+    expect(resolveNotesInkLineAnchors(before, after, [stroke])).toEqual([
+      { strokeId: stroke.id, line: "Annotated line", beforeIndex: 1, afterIndex: 1, deltaY: 0 },
+    ]);
+    expect(canPreserveNotesInkStationaryLines(before, after, [stroke])).toBe(true);
+  });
+
+  it("identifies rigid vertical displacement without authorizing it for stationary saves", () => {
+    const after = snapshot("Inserted\nFirst line\nAnnotated line\nLast line");
+    expect(resolveNotesInkLineAnchors(before, after, [stroke])?.[0].deltaY).toBe(40);
+    expect(canPreserveNotesInkStationaryLines(before, after, [stroke])).toBe(false);
+  });
+
+  it("fails closed on changed, duplicate, deleted, rich or differently styled text", () => {
+    for (const after of [
+      snapshot("First line\nEdited annotation\nLast line"),
+      snapshot("Annotated line\nAnnotated line\nLast line"),
+      snapshot("First line\nLast line"),
+      snapshot("First line\nAnnotated line\n---"),
+      snapshot(before.body, undefined, "other"),
+      snapshot(before.body, [0, 30, 80]),
+      { ...before, blocks: [{ top: 0, height: 40 }, { top: 40, height: 41 }, { top: 81, height: 40 }] },
+    ]) expect(resolveNotesInkLineAnchors(before, after, [stroke])).toBeNull();
+    expect(resolveNotesInkLineAnchors(snapshot("Annotated line\nAnnotated line"), before, [stroke])).toBeNull();
+    expect(resolveNotesInkLineAnchors(before, before, [{ ...stroke, points: [[10, 41, 0.5], [30, 60, 0.5]] }])).toBeNull();
+    expect(resolveNotesInkLineAnchors(before, before, [stroke, stroke])).toBeNull();
+    expect(resolveNotesInkLineAnchors(before, before, [{ ...stroke, points: [[10, NaN, 0.5]] }])).toBeNull();
   });
 });
 
@@ -379,6 +417,18 @@ describe("notes ink surface", () => {
     const replacement = savedDocument(value) as NotesInkDocumentV2;
     expect(replacement.strokes).toEqual(original.strokes);
     expect(replacement.layout.contentFingerprint).not.toBe(original.layout.contentFingerprint);
+    await append("Line one\nChanged second line");
+    expect(ink.layoutState()).toBe("compatible");
+    expect(ink.isDirty()).toBe(true);
+    const stationary = savedDocument(ink.saveValue()) as NotesInkDocumentV2;
+    expect(stationary.strokes).toEqual(original.strokes);
+    expect(stationary.layout.contentFingerprint).toBe(notesInkContentFingerprint("Line one\nChanged second line"));
+    await append("Changed annotated line\nLine two");
+    expect(ink.layoutState()).toBe("incompatible");
+    expect(ink.saveValue()).toBeUndefined();
+    await append("Inserted\n" + originalBody);
+    expect(ink.layoutState()).toBe("incompatible");
+    expect(ink.saveValue()).toBeUndefined();
     await append(originalBody + "\n---");
     expect(ink.layoutState()).toBe("incompatible");
     expect(ink.saveValue()).toBeUndefined();
