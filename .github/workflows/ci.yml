@@ -181,3 +181,15 @@ jobs:
         run: |
           git diff --exit-code -- internal/httpapi/web/dist internal/httpapi/web/vendor
           test -z "$(git status --porcelain internal/httpapi/web/dist internal/httpapi/web/vendor)"
+
+      - name: Test Notes and Wall drawing end-to-end
+        working-directory: internal/httpapi/web
+        run: npm run test:drawing -- --workers=1 --retries=0
+
+      - name: Build and verify Capacitor web release artifact
+        working-directory: internal/httpapi/web
+        run: |
+          version="$(sed -n 's/^const Version = "\([^"]*\)"$/\1/p' ../../version/version.go)"
+          test -n "$version"
+          npm run build:capacitor-web -- --version "$version"
+          npm run verify:capacitor-web
