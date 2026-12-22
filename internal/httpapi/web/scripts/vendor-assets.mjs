@@ -19,7 +19,13 @@ export const mermaidMetadataPath = "vendor/mermaid.meta.json";
 const mermaidLegalComments = "eof";
 export const codemirrorBundlePath = "vendor/codemirror.min.js";
 export const codemirrorMetadataPath = "vendor/codemirror.meta.json";
-const codemirrorPackages = ["@codemirror/commands", "@codemirror/state", "@codemirror/view"];
+const codemirrorPackages = [
+  "@codemirror/commands",
+  "@codemirror/language",
+  "@codemirror/state",
+  "@codemirror/view",
+  "@lezer/markdown",
+];
 export const generatedVendorFiles = Object.freeze([
   mermaidBundlePath,
   mermaidMetadataPath,

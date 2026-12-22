@@ -38,6 +38,11 @@ const flush = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
 };
 
+const settleLayout = async () => {
+  await flush();
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+};
+
 beforeAll(async () => {
   // jsdom has no layout; CodeMirror only needs these to exist.
   const rects = () => Object.assign([], { item: () => null }) as unknown as DOMRectList;
@@ -81,6 +86,27 @@ describe("visual notes editor", () => {
     content.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
   };
 
+  it("retains source editing with an older CodeMirror vendor lacking Live support", async () => {
+    const original = (window as any).ScrumboyCodeMirror;
+    const { notesMarkdownLanguage, syntaxTree, ...older } = original;
+    (window as any).ScrumboyCodeMirror = older;
+    try {
+      const { notesLiveMarkdownAvailable } = await import("./todo-notes-editor.js");
+      expect(notesLiveMarkdownAvailable()).toBe(false);
+      const ed = await editor("**source**");
+      ed.configure({ interaction: "edit", presentation: "formatted", syntax: "contextual" });
+      expect(ed.getValue()).toBe("**source**");
+      expect(ed.dom.dataset.notesMode).toBe("markdown");
+      ed.configure({ interaction: "draw", presentation: "formatted", syntax: "stable" });
+      expect(view().state.readOnly).toBe(true);
+      ed.configure({ interaction: "edit", presentation: "source", syntax: "contextual" });
+      expect(view().state.readOnly).toBe(false);
+      ed.destroy();
+    } finally {
+      (window as any).ScrumboyCodeMirror = original;
+    }
+  });
+
   it("shows image references as images and leaves code as text", async () => {
     await editor(`Intro\n\n${img(U1)}\n\n\`${img(U2)}\`\n\n\`\`\`\n${img(U2)}\n\`\`\``);
     expect(widgets().map((w) => w.dataset.path)).toEqual([`/api/assets/${U1}`]);
@@ -94,6 +120,195 @@ describe("visual notes editor", () => {
       expect(ed.getValue()).toBe(body);
       ed.destroy();
     }
+  });
+
+  it("qualifies measured layout revisions with actual blocks, typography, width, and display scale", async () => {
+    const ed = await editor("one\ntwo\nthree");
+    const v = view();
+    Object.defineProperty(v.scrollDOM, "clientWidth", { configurable: true, value: 600 });
+    let blockHeight = 20;
+    Object.defineProperty(v, "lineBlockAt", {
+      configurable: true,
+      value: (position: number) => ({ from: position, length: 1, top: position + 10, height: blockHeight, type: 0 }),
+    });
+    await settleLayout();
+    const originalDpr = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+    try {
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
+      const initial = ed.layoutContext("live-markdown");
+      expect(initial.revision).toBe(5);
+      expect(initial.stable).toBe(true);
+      const initialGeometry = initial.geometryFingerprint;
+      const revision2Geometry = initial.revision2GeometryFingerprint;
+      const revision3Geometry = initial.revision3GeometryFingerprint;
+      const revision4Geometry = initial.revision4GeometryFingerprint;
+      expect(new Set([initialGeometry, revision2Geometry, revision3Geometry, revision4Geometry]).size).toBe(4);
+      const legacyGeometry = initial.legacyGeometryFingerprint;
+
+      blockHeight = 24;
+      expect(ed.layoutContext("live-markdown").geometryFingerprint).not.toBe(initialGeometry);
+      expect(ed.layoutContext("live-markdown").revision2GeometryFingerprint).not.toBe(revision2Geometry);
+      expect(ed.layoutContext("live-markdown").revision3GeometryFingerprint).not.toBe(revision3Geometry);
+      expect(ed.layoutContext("live-markdown").revision4GeometryFingerprint).not.toBe(revision4Geometry);
+      expect(ed.layoutContext("live-markdown").legacyGeometryFingerprint).toBe(legacyGeometry);
+
+      blockHeight = 20;
+      (v.contentDOM as HTMLElement).style.fontSize = "19px";
+      const typographyGeometry = ed.layoutContext("live-markdown").geometryFingerprint;
+      expect(typographyGeometry).not.toBe(initialGeometry);
+
+      (v.contentDOM as HTMLElement).style.fontSize = "";
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 2 });
+      expect(ed.layoutContext("live-markdown").geometryFingerprint).not.toBe(initialGeometry);
+
+      Object.defineProperty(v.scrollDOM, "clientWidth", { configurable: true, value: 520 });
+      expect(ed.layoutContext("live-markdown").geometryFingerprint).not.toBe(initialGeometry);
+    } finally {
+      if (originalDpr) Object.defineProperty(window, "devicePixelRatio", originalDpr);
+      else delete (window as Window & { devicePixelRatio?: number }).devicePixelRatio;
+      ed.destroy();
+    }
+  });
+
+  it("waits for fonts and media, distinguishes load errors, and retains measured offscreen media identity", async () => {
+    const ed = await editor(img(U1));
+    const originalFonts = Object.getOwnPropertyDescriptor(document, "fonts");
+    try {
+      Object.defineProperty(document, "fonts", { configurable: true, value: { status: "loading" } });
+      expect(ed.layoutContext("live-markdown").stable).toBe(false);
+
+      Object.defineProperty(document, "fonts", { configurable: true, value: { status: "loaded" } });
+      const wrapper = widgets()[0];
+      const image = wrapper.querySelector<HTMLImageElement>("img")!;
+      Object.defineProperty(image, "naturalWidth", { configurable: true, value: 640 });
+      Object.defineProperty(image, "naturalHeight", { configurable: true, value: 480 });
+      image.dispatchEvent(new Event("load"));
+      await settleLayout();
+      const loaded = ed.layoutContext("live-markdown");
+      expect(loaded.stable).toBe(true);
+      const loadedGeometry = loaded.geometryFingerprint;
+
+      wrapper.remove();
+      const offscreen = ed.layoutContext("live-markdown");
+      expect(offscreen.stable).toBe(true);
+      expect(offscreen.geometryFingerprint).toBe(loadedGeometry);
+
+      parent.querySelector(".cm-content")!.append(wrapper);
+      wrapper.classList.add("todo-notes-image--unavailable");
+      const failed = ed.layoutContext("live-markdown");
+      expect(failed.stable).toBe(true);
+      expect(failed.geometryFingerprint).not.toBe(loadedGeometry);
+    } finally {
+      if (originalFonts) Object.defineProperty(document, "fonts", originalFonts);
+      else delete (document as Document & { fonts?: unknown }).fonts;
+      ed.destroy();
+    }
+  });
+
+  it("preserves revision 3 geometry across image resource remapping while retaining revision 2 identity", async () => {
+    const ed = await editor(img(U1));
+    const measureImage = async () => {
+      const image = widgets()[0].querySelector<HTMLImageElement>("img")!;
+      Object.defineProperty(image, "naturalWidth", { configurable: true, value: 640 });
+      Object.defineProperty(image, "naturalHeight", { configurable: true, value: 480 });
+      image.dispatchEvent(new Event("load"));
+      await settleLayout();
+      const context = ed.layoutContext("live-markdown");
+      expect(context.stable).toBe(true);
+      return { geometry: context.geometryFingerprint, previous: context.revision2GeometryFingerprint, content: context.contentFingerprint };
+    };
+    const original = await measureImage();
+    ed.setValue(img(U2));
+    await flush();
+    const remapped = await measureImage();
+    expect(remapped.geometry).toBe(original.geometry);
+    expect(remapped.previous).not.toBe(original.previous);
+    expect(remapped.content).not.toBe(original.content);
+    ed.destroy();
+  });
+
+  it("updates the measurement key when CodeMirror reuses an image widget", async () => {
+    const ed = await editor(img(U1));
+    const before = widgets()[0].dataset.layoutKey;
+    const v = view();
+    v.dispatch({ changes: { from: 0, insert: "prefix\n" } });
+    await settleLayout();
+    const wrapper = widgets()[0];
+    expect(wrapper.dataset.layoutKey).not.toBe(before);
+    expect(wrapper.dataset.layoutKey).toMatch(/^7:/);
+    ed.destroy();
+  });
+
+  it("reports several edits in one frame as a single layout change", async () => {
+    const { createNotesEditor } = await import("./todo-notes-editor.js");
+    let layouts = 0;
+    const ed = createNotesEditor({ parent, maxLength: 20000, onLayoutChange: () => (layouts += 1) });
+    ed.setValue("text");
+    await settleLayout();
+    layouts = 0;
+    const v = view();
+    for (const insert of ["a", "b", "c", "d"]) v.dispatch({ changes: { from: 0, insert } });
+    expect(ed.layoutContext("live-markdown").stable).toBe(false);
+    await settleLayout();
+    expect(layouts).toBe(1);
+    expect(ed.layoutContext("live-markdown").stable).toBe(true);
+    ed.destroy();
+  });
+
+  it("notifies geometry consumers outside the CodeMirror update phase and ignores superseded layouts", async () => {
+    const { createNotesEditor } = await import("./todo-notes-editor.js");
+    const readings: string[] = [];
+    const errors: unknown[] = [];
+    const ed = createNotesEditor({
+      parent, maxLength: 20000,
+      onLayoutChange: () => {
+        try {
+          const v = view();
+          const context = ed.layoutContext("live-markdown");
+          if (!context.stable) throw new Error("Notification published an unmeasured layout");
+          v.lineBlockAt(0);
+          const height = v.contentHeight;
+          if (!Number.isFinite(height)) throw new Error("Invalid measured height");
+          readings.push(ed.getValue());
+          void context.geometryFingerprint;
+        } catch (error) {
+          errors.push(error);
+        }
+      },
+    });
+    try {
+      ed.setValue("Old note");
+      ed.configure({ interaction: "draw", presentation: "formatted", syntax: "stable" });
+      ed.setValue("Current note");
+      ed.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
+      await settleLayout();
+      expect(errors).toEqual([]);
+      expect(readings.length).toBeGreaterThan(0);
+      expect(readings.every((value) => value === "Current note")).toBe(true);
+      readings.length = 0;
+      view().dispatch({ changes: { from: 0, insert: "Edited " } });
+      await settleLayout();
+      expect(errors).toEqual([]);
+      expect(readings).toEqual(["Edited Current note"]);
+      readings.length = 0;
+      ed.setValue("Discarded");
+    } finally {
+      ed.destroy();
+    }
+    await settleLayout();
+    expect(readings).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("shows an image typed into a note without media and drops it again", async () => {
+    const ed = await editor("plain");
+    const v = view();
+    v.dispatch({ changes: { from: 5, insert: `\n${img(U1)}` } });
+    expect(widgets().map((w) => w.dataset.path)).toEqual([`/api/assets/${U1}`]);
+    v.dispatch({ changes: { from: 5, to: v.state.doc.length } });
+    expect(widgets()).toHaveLength(0);
+    expect(ed.getValue()).toBe("plain");
+    ed.destroy();
   });
 
   it("keeps CRLF line endings after an edit of a CRLF note", async () => {
@@ -470,6 +685,163 @@ describe("visual notes editor", () => {
     key("Backspace");
     expect(ed.getValue()).toBe(`a ${img(U1)}`);
     expect(ed.uploadTarget.isReadOnly()).toBe(true);
+  });
+
+  describe("Live Markdown modes", () => {
+    const liveBody = [
+      "# Heading",
+      "",
+      "**bold** and _italic_ and ~~strike~~ and `code` and [link](https://example.test)",
+      "",
+      "- item",
+      "- [x] task",
+      "1. ordered",
+      "> quote",
+      "",
+      "```ts",
+      "const answer = 42",
+      "```",
+    ].join("\n");
+
+    it("formats supported syntax from the Lezer tree without changing Markdown", async () => {
+      const ed = await editor(liveBody);
+      ed.configure({ interaction: "edit", presentation: "formatted", syntax: "contextual" });
+      await flush();
+      const content = parent.querySelector(".cm-content")!;
+      expect(ed.getValue()).toBe(liveBody);
+      expect(content.querySelector(".cm-live-heading-1")).not.toBeNull();
+      expect(content.querySelector(".cm-live-strong")).not.toBeNull();
+      expect(content.querySelector(".cm-live-emphasis")).not.toBeNull();
+      expect(content.querySelector(".cm-live-strikethrough")).not.toBeNull();
+      expect(content.querySelector(".cm-live-inline-code")).not.toBeNull();
+      expect(content.querySelector(".cm-live-link")).not.toBeNull();
+      expect(content.querySelector(".cm-live-task-marker")?.textContent).toBe("☑");
+      expect(content.querySelectorAll(".cm-live-codeblock-line").length).toBeGreaterThanOrEqual(3);
+      expect(content.textContent).not.toContain("https://example.test");
+    });
+
+    it("reveals syntax for every selected region in Live and hides it again outside", async () => {
+      const body = "**first** and **second** and \\*escaped\\*";
+      const ed = await editor(body);
+      const v = view();
+      const { EditorSelection } = (window as any).ScrumboyCodeMirror;
+      ed.configure({ interaction: "edit", presentation: "formatted", syntax: "contextual" });
+      v.dispatch({ selection: EditorSelection.create([
+        EditorSelection.cursor(body.indexOf("first") + 2),
+        EditorSelection.cursor(body.indexOf("second") + 2),
+      ]) });
+      await flush();
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("**first**");
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("**second**");
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("and *escaped*");
+
+      v.dispatch({ selection: EditorSelection.cursor(body.indexOf("escaped")) });
+      await flush();
+      expect(parent.querySelector(".cm-content")?.textContent).not.toContain("**first**");
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("\\*escaped*");
+      expect(ed.getValue()).toBe(body);
+    });
+
+	it("keeps annotated Live syntax hidden while the selection moves", async () => {
+	  const body = "# Heading\n\n**bold** and _italic_";
+	  const ed = await editor(body);
+	  const v = view();
+	  const { EditorSelection } = (window as any).ScrumboyCodeMirror;
+	  ed.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
+	  v.dispatch({ selection: EditorSelection.cursor(body.indexOf("bold") + 2) });
+	  await flush();
+	  expect(parent.querySelector(".cm-content")?.textContent).not.toContain("**bold**");
+	  expect(ed.dom.dataset.stableSyntax).toBe("true");
+	  v.dispatch({ selection: EditorSelection.cursor(body.indexOf("italic") + 2) });
+	  await flush();
+	  expect(parent.querySelector(".cm-content")?.textContent).not.toContain("_italic_");
+	  expect(ed.getValue()).toBe(body);
+	});
+
+    it("keeps one editor and text history across every mode while Draw rejects ordinary input", async () => {
+      const ed = await editor("start");
+      const dom = ed.dom;
+      const v = view();
+      v.dispatch({ changes: { from: 5, insert: " edited" }, userEvent: "input.type" });
+      ed.configure({ interaction: "edit", presentation: "formatted", syntax: "contextual" });
+      ed.configure({ interaction: "draw", presentation: "formatted", syntax: "stable" });
+      expect(ed.dom).toBe(dom);
+      expect(v.state.readOnly).toBe(true);
+      expect(v.contentDOM.getAttribute("contenteditable")).toBe("false");
+      v.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true, cancelable: true }));
+      expect(ed.getValue()).toBe("start edited");
+      ed.configure({ interaction: "edit", presentation: "source", syntax: "contextual" });
+      expect(v.state.readOnly).toBe(false);
+      expect((window as any).ScrumboyCodeMirror.undo(v)).toBe(true);
+      expect(ed.getValue()).toBe("start");
+    });
+
+    it("uses a stable source layout in Draw so version 1 ink remains reopen-compatible", async () => {
+      const body = "**bold**";
+      const ed = await editor(body);
+      const v = view();
+      const { EditorSelection } = (window as any).ScrumboyCodeMirror;
+      v.dispatch({ selection: EditorSelection.cursor(3) });
+      ed.configure({ interaction: "edit", presentation: "formatted", syntax: "contextual" });
+      await flush();
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("**bold**");
+      ed.configure({ interaction: "draw", presentation: "source", syntax: "stable" });
+      await flush();
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("**bold**");
+      expect(parent.querySelector(".cm-live-strong")).toBeNull();
+      expect(ed.getValue()).toBe(body);
+    });
+
+    it("preserves atomic image behavior without overlapping Live decorations", async () => {
+      const body = `**before** ${img(U1)} _after_`;
+      const ed = await editor(body);
+      ed.configure({ interaction: "edit", presentation: "formatted", syntax: "contextual" });
+      await flush();
+      expect(widgets()).toHaveLength(1);
+      expect(parent.querySelector(".cm-live-strong")).not.toBeNull();
+      expect(parent.querySelector(".cm-live-emphasis")).not.toBeNull();
+      widgets()[0].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      key("Delete");
+      expect(ed.getValue()).toBe("**before**  _after_");
+      expect((window as any).ScrumboyCodeMirror.undo(view())).toBe(true);
+      expect(ed.getValue()).toBe(body);
+    });
+
+    it("can keep Draw read-only on the legacy source layout", async () => {
+      const ed = await editor("# Legacy\n\n**ink anchor**");
+      ed.configure({ interaction: "draw", presentation: "source", syntax: "stable" });
+      await flush();
+      expect(view().state.readOnly).toBe(true);
+      expect(parent.querySelector(".cm-live-heading")).toBeNull();
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("# Legacy");
+    });
+
+    it("keeps source-layout Draw read-only across insertion, paste, drop, IME, history, and late uploads", async () => {
+      const ed = await editor("source");
+      const v = view();
+      const reservation = { batch: "batch", index: 0, length: 64 };
+      expect(ed.uploadTarget.begin("late", reservation)).toBe(true);
+      ed.configure({ interaction: "draw", presentation: "source", syntax: "stable" });
+      expect(v.state.readOnly).toBe(true);
+      expect(v.contentDOM.getAttribute("contenteditable")).toBe("false");
+      expect(ed.insertText("blocked")).toBe(false);
+      expect(ed.insertStandaloneDrawing("drw_abcdef", "blocked")).toBe(false);
+      v.contentDOM.dispatchEvent(new Event("paste", { bubbles: true, cancelable: true }));
+      v.contentDOM.dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+      v.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { data: "文", bubbles: true }));
+      v.contentDOM.dispatchEvent(new InputEvent("beforeinput", { data: "文", inputType: "insertCompositionText", bubbles: true, cancelable: true }));
+      v.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { data: "文", bubbles: true }));
+      v.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+      v.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "y", ctrlKey: true, bubbles: true, cancelable: true }));
+      expect(ed.uploadTarget.finish("late", "![late](/api/assets/00000000-0000-4000-8000-000000000000)")).toBe(true);
+      expect(ed.getValue()).toBe("source");
+	  expect(ed.hasPendingUploads()).toBe(true);
+      expect(ed.dom.dataset.notesInteraction).toBe("draw");
+      expect(ed.dom.dataset.notesPresentation).toBe("source");
+	  ed.configure({ interaction: "edit", presentation: "source", syntax: "contextual" });
+	  expect(ed.getValue()).toContain("![late](/api/assets/00000000-0000-4000-8000-000000000000)");
+	  expect(ed.hasPendingUploads()).toBe(false);
+    });
   });
 
   it("acquires each image once and releases everything on clear", async () => {

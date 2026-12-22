@@ -2,6 +2,25 @@
 
 > **Upgrades:** No breaking changes for **3.7.0 ≤ v ≤ 3.42.x** unless noted below. Notable upgrade impact: **3.22.0** (MCP/OAuth), **3.24.0** (MCP tool names), **3.26.0** (MCP project tags), **3.29.0** (MCP JSON-RPC error/`board_get` identity), **3.30.0** (reversible per-project sprint capability), **3.31.0** (per-project priority tiers), **3.33.0** (Agenda ICS feeds need `SCRUMBOY_ENCRYPTION_KEY`), **3.33.12** (webhook destinations must be publicly routable), **3.35.0** (backup format 1.2; Trello closed-card titles), **3.41.0** (`.sbz` archive format 1.4; older versions cannot import new archives) - see those releases.
 
+## [3.49.0] - 2026-12-21
+
+### Added
+
+- **Live Story Notes (PR #411)** - Replace the separate Markdown and Preview modes with a persistent Live | Draw editor. Headings, lists, tasks, links, code, tables, inline media and eligible Mermaid diagrams render directly in Notes; unannotated Live content reveals its editable source contextually. Draw shares the settled layout, with handwriting visible in both modes. Markdown-disabled instances retain Text | Draw when drawing is enabled; instances without drawing omit the mode selector.
+- **Responsive handwriting** - Layout-bound Notes ink retains its association with eligible unchanged prose lines and character ranges during verified edits. New handwriting can store measured responsive geometry to preserve alignment across compatible viewport changes and reopenings without saving a resize. Ambiguous edits, wrapped annotated lines, unsupported rich-content reflows and unmeasured geometry retain the original strokes rather than guessing their new positions.
+- **Handwriting recovery and concurrency protection** - Preserve legacy ink and keep Draw available on measured layouts even when alignment cannot be verified. Existing handwriting remains visible at its original coordinates until an intentional edit adopts the current layout. Clear is available in the normal drawing toolbar; saved ink is conditionally replaced or cleared using its loaded identity. Text-only saves do not discard retained handwriting; stale ink mutations cannot overwrite a newer document.
+
+### Improved
+
+- **Notes editing and drawing performance** - Incremental Markdown decorations, lazy layout measurement, bounded rendering, immutable stroke history and incremental SVG updates reduce unnecessary work. Drawing controls use Lucide tool cursors, selected-color brush previews and stable Live/Draw transitions. On mobile, the Notes drawing toolbar fits into two independently sized rows: tools and brush sizes above, colors and history/clear actions below; desktop controls retain their existing arrangement.
+- **Mermaid rendering lifecycle** - Reuse the existing strict renderer, shared per-note limits, lazy loading and theme configuration. Cancel obsolete queued renders, reject diagram configuration frontmatter and defer drawing activation until eligible diagrams have settled.
+- **Compatibility and release checks** - Retain Notes ink through supported backup/archive operations, normalize cached editor controls, and qualify drawing, responsive recovery and mobile web artifacts alongside existing regression tests.
+
+### Upgrade notes
+
+- **Legacy Notes handwriting:** The old v1 handwriting format introduced in 3.41.0 no longer forces the Notes editor into Text mode. Live Markdown and inline images follow the server's feature configuration for all stories. Existing strokes remain visible at their original coordinates; alignment may differ when text reflows. Opening a story or saving text alone does not convert its handwriting. Adding or partially erasing handwriting adopts the current measured v2 layout without discarding surviving strokes, using a conditional replacement of the loaded document. A change between plain-text and Live Markdown presentation uses the same adoption behavior. If text is edited after an intentional drawing edit and precise alignment cannot be verified, Save retains the displayed stroke coordinates against the current measured layout rather than requiring the user to discard handwriting. Responsive anchoring remains conservative for unsupported rich-content or multi-line reflow.
+- Newly saved layout-bound Notes ink uses document version 2, with optional responsive geometry. Older servers and clients may not understand this data, including ink in otherwise supported backup archives. Keep a complete pre-upgrade backup and use a compatible release to restore newer archives. The database schema and backup manifest format versions are unchanged.
+
 ## [3.48.2] - 2026-12-17
 
 ### Security

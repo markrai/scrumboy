@@ -14,8 +14,10 @@ function installTodoDom(): void {
         <input id="todoTitle" />
         <div id="todoBodyToggle" hidden>
           <button id="todoBodyWriteTab" type="button"></button>
-          <button id="todoBodyPreviewTab" type="button"></button>
+          <button id="todoBodyLiveTab" type="button"></button>
+          <button id="todoBodyDrawTab" type="button"></button>
         </div>
+        <button id="todoBodyPreviewButton" type="button" hidden></button>
         <textarea id="todoBody"></textarea>
         <div id="todoBodyPreview" hidden></div>
         <input id="todoTags" />
@@ -124,115 +126,7 @@ function mockTodoModule(markdownNotesEnabled: boolean, mermaidNotesEnabled = fal
   }));
 }
 
-describe("todo markdown preview", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    installTodoDom();
-    installDialogStubs();
-    installMarkdownVendors();
-  });
-
-  afterEach(() => {
-    HTMLDialogElement.prototype.showModal = originalShowModal;
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-    document.body.innerHTML = "";
-  });
-
-  it("keeps the notes field textarea-only when the feature flag is off", async () => {
-    mockTodoModule(false);
-    const { openTodoDialog } = await import("./todo.js");
-
-    await openTodoDialog({ mode: "create", role: "maintainer" });
-
-    expect((document.getElementById("todoBodyToggle") as HTMLElement).hidden).toBe(true);
-    expect((document.getElementById("todoBody") as HTMLTextAreaElement).hidden).toBe(false);
-    expect((document.getElementById("todoBodyPreview") as HTMLElement).hidden).toBe(true);
-  });
-
-  it("shows the markdown/preview toggle and empty preview state when enabled", async () => {
-    mockTodoModule(true);
-    const { openTodoDialog } = await import("./todo.js");
-
-    await openTodoDialog({ mode: "create", role: "maintainer" });
-
-    const toggle = document.getElementById("todoBodyToggle") as HTMLElement;
-    const body = document.getElementById("todoBody") as HTMLTextAreaElement;
-    const previewTab = document.getElementById("todoBodyPreviewTab") as HTMLButtonElement;
-    const preview = document.getElementById("todoBodyPreview") as HTMLElement;
-
-    expect(toggle.hidden).toBe(false);
-    previewTab.click();
-
-    expect(body.hidden).toBe(true);
-    expect(preview.hidden).toBe(false);
-    expect(preview.classList.contains("todo-markdown-preview--empty")).toBe(true);
-  });
-
-  describe("theme change rerender", () => {
-    afterEach(() => {
-      vi.doUnmock("../markdown-preview.js");
-      vi.resetModules();
-    });
-
-    it("re-renders mermaid preview when the app theme changes while preview is active", async () => {
-      const renderSpy = vi.fn().mockResolvedValue(undefined);
-      vi.doMock("../markdown-preview.js", () => ({
-        renderMarkdownPreviewInto: renderSpy,
-        releaseMarkdownPreviewResources: vi.fn(),
-      }));
-      mockTodoModule(true, true);
-      const { openTodoDialog } = await import("./todo.js");
-      const { applyTheme } = await import("../theme.js");
-
-      await openTodoDialog({ mode: "create", role: "maintainer" });
-      (document.getElementById("todoBodyPreviewTab") as HTMLButtonElement).click();
-      expect(renderSpy).toHaveBeenCalledTimes(1);
-
-      applyTheme("light");
-
-      expect(renderSpy).toHaveBeenCalledTimes(2);
-    });
-  });
-
-  it("renders preview without mutating the textarea value and preserves raw markdown in edit mode", async () => {
-    mockTodoModule(true);
-    const { openTodoDialog } = await import("./todo.js");
-
-    const rawTitle = "**plain title**";
-    const rawBody = "# Heading\n\n- item\n\n**bold**";
-    await openTodoDialog({
-      mode: "edit",
-      role: "maintainer",
-      todo: {
-        title: rawTitle,
-        body: rawBody,
-        columnKey: "backlog",
-        tags: [],
-      },
-    });
-
-    const title = document.getElementById("todoTitle") as HTMLInputElement;
-    const body = document.getElementById("todoBody") as HTMLTextAreaElement;
-    const previewTab = document.getElementById("todoBodyPreviewTab") as HTMLButtonElement;
-    const markdownTab = document.getElementById("todoBodyWriteTab") as HTMLButtonElement;
-    const preview = document.getElementById("todoBodyPreview") as HTMLElement;
-
-    expect(title.value).toBe(rawTitle);
-    expect(body.value).toBe(rawBody);
-
-    previewTab.click();
-    expect(body.value).toBe(rawBody);
-    expect(preview.innerHTML).toContain("<h1>Heading</h1>");
-    expect(preview.innerHTML).toContain("<strong>bold</strong>");
-
-    markdownTab.click();
-    expect(body.hidden).toBe(false);
-    expect(body.value).toBe(rawBody);
-  });
-});
-
-describe("todo markdown preview resource lifecycle", () => {
+describe("todo notes modes and cached preview controls", () => {
   beforeEach(() => {
     vi.resetModules();
     installTodoDom();
@@ -249,30 +143,65 @@ describe("todo markdown preview resource lifecycle", () => {
     document.body.innerHTML = "";
   });
 
-  it("releases preview resources on write switch, dialog close, and reopen", async () => {
-    const releaseSpy = vi.fn();
-    vi.doMock("../markdown-preview.js", () => ({
-      renderMarkdownPreviewInto: vi.fn().mockResolvedValue(undefined),
-      releaseMarkdownPreviewResources: releaseSpy,
-    }));
+  it.each([false, true])("keeps textarea fallback editable without a third mode (Markdown enabled: %s)", async (markdownEnabled) => {
+    mockTodoModule(markdownEnabled);
+    const { openTodoDialog } = await import("./todo.js");
+    await openTodoDialog({ mode: "create", role: "maintainer" });
+    expect((document.getElementById("todoBodyToggle") as HTMLElement).hidden).toBe(true);
+    expect(document.getElementById("todoBodyLiveTab")?.hasAttribute("data-i18n-text")).toBe(false);
+    expect((document.getElementById("todoBody") as HTMLTextAreaElement).hidden).toBe(false);
+    expect(document.getElementById("todoBodyWriteTab")).toBeNull();
+    expect(document.getElementById("todoBodyPreviewButton")).toBeNull();
+    expect(document.getElementById("todoBodyPreview")).toBeNull();
+  });
+
+  it("normalizes pre-Live cached shells to exactly two controls without resurrecting Preview", async () => {
+    const toggle = document.getElementById("todoBodyToggle")!;
+    toggle.setAttribute("role", "tablist");
+    toggle.innerHTML = '<button id="todoBodyWriteTab" role="tab">markdown</button><button id="todoBodyPreviewTab" role="tab">preview</button>';
     mockTodoModule(true);
     const { openTodoDialog } = await import("./todo.js");
-    const preview = document.getElementById("todoBodyPreview") as HTMLElement;
-
     await openTodoDialog({ mode: "create", role: "maintainer" });
-    const opened = releaseSpy.mock.calls.length;
-    expect(opened).toBeGreaterThanOrEqual(1);
-
-    (document.getElementById("todoBodyPreviewTab") as HTMLButtonElement).click();
-    (document.getElementById("todoBodyWriteTab") as HTMLButtonElement).click();
-    expect(releaseSpy.mock.calls.length).toBe(opened + 1);
-    expect(releaseSpy).toHaveBeenLastCalledWith(preview);
-
-    const dialog = document.getElementById("todoDialog") as HTMLDialogElement;
-    dialog.dispatchEvent(new Event("close"));
-    expect(releaseSpy.mock.calls.length).toBe(opened + 2);
-
+    expect(toggle.getAttribute("role")).toBe("group");
+    expect(Array.from(toggle.querySelectorAll("button")).map((button) => button.id)).toEqual(["todoBodyLiveTab", "todoBodyDrawTab"]);
+    expect(toggle.querySelector('[role="tab"]')).toBeNull();
+    expect(toggle.hidden).toBe(true);
+    expect(document.getElementById("todoBodyPreviewButton")).toBeNull();
+    expect(document.getElementById("todoBodyPreview")).toBeNull();
+    expect((document.getElementById("todoBody") as HTMLTextAreaElement).hidden).toBe(false);
     await openTodoDialog({ mode: "create", role: "maintainer" });
-    expect(releaseSpy.mock.calls.length).toBeGreaterThan(opened + 2);
+    expect(toggle.querySelectorAll("button")).toHaveLength(2);
+  });
+
+  it("retains exact title and Markdown source, including rich content, without CodeMirror", async () => {
+    mockTodoModule(true, true);
+    const { openTodoDialog, getTodoNotesValue } = await import("./todo.js");
+    const rawTitle = "**plain title**";
+    const rawBody = "# Heading\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```mermaid\ngraph TD\nA-->B\n```";
+    await openTodoDialog({ mode: "edit", role: "maintainer", todo: { title: rawTitle, body: rawBody, columnKey: "backlog", tags: [] } });
+    expect((document.getElementById("todoTitle") as HTMLInputElement).value).toBe(rawTitle);
+    expect(getTodoNotesValue()).toBe(rawBody);
+    expect(document.getElementById("todoBodyPreviewButton")).toBeNull();
+    expect(document.getElementById("todoBodyPreview")).toBeNull();
+  });
+
+  it("releases cached preview resources once and never recreates the preview surface", async () => {
+    const releaseSpy = vi.fn();
+    const renderSpy = vi.fn().mockResolvedValue(undefined);
+    vi.doMock("../markdown-preview.js", () => ({
+      releaseMarkdownPreviewResources: releaseSpy,
+      renderMarkdownPreviewInto: renderSpy,
+    }));
+    mockTodoModule(true, true);
+    const preview = document.getElementById("todoBodyPreview");
+    const { openTodoDialog } = await import("./todo.js");
+    await openTodoDialog({ mode: "create", role: "maintainer" });
+    expect(releaseSpy).toHaveBeenCalledTimes(1);
+    expect(releaseSpy).toHaveBeenCalledWith(preview);
+    (document.getElementById("todoDialog") as HTMLDialogElement).dispatchEvent(new Event("close"));
+    await openTodoDialog({ mode: "create", role: "maintainer" });
+    expect(releaseSpy).toHaveBeenCalledTimes(1);
+    expect(renderSpy).not.toHaveBeenCalled();
+    expect(document.getElementById("todoBodyPreview")).toBeNull();
   });
 });

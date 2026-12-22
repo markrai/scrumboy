@@ -122,7 +122,11 @@ func (s *Server) handleBoardDrawingRoutes(w http.ResponseWriter, r *http.Request
 			return true
 		}
 		w.Header().Set("Cache-Control", "private, no-cache")
-		writeJSON(w, http.StatusOK, drawingsWithInkJSON(drawings, ink))
+		payload := drawingsWithInkJSON(drawings, ink)
+		if len(ink) > 0 {
+			payload["notesInkIdentity"] = store.NotesInkIdentity(ink)
+		}
+		writeJSON(w, http.StatusOK, payload)
 		return true
 	}
 	raw, err := s.store.GetProjectDrawing(ctx, project.ID, rest[2], true)

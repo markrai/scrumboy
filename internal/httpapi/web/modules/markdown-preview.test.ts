@@ -109,6 +109,76 @@ describe("markdown preview rendering", () => {
     expect(html).toContain("<br>");
   });
 
+  it("renders strikethrough, task items, and aligned tables through the shared sanitizer", async () => {
+    const { renderMarkdownToSafeHtml } = await import("./markdown-preview.js");
+
+    const html = renderMarkdownToSafeHtml(
+      [
+        "~~gone~~",
+        "",
+        "- [x] done",
+        "- [ ] open",
+        "- plain [x] text",
+        "",
+        "1. [X] numbered",
+        "",
+        "- [x] loose",
+        "",
+        "  second paragraph",
+        "",
+        "| Left | Centre | Right | Plain |",
+        "|:-----|:------:|------:|-------|",
+        "| *a* | **b** | `c` | [d](https://example.com) |",
+      ].join("\n"),
+    );
+
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const root = template.content;
+    expect(root.querySelector("s")?.textContent).toBe("gone");
+    const tasks = Array.from(root.querySelectorAll("li.todo-markdown-task-item")).map((item) => item.textContent?.trim().split("\n")[0]);
+    expect(tasks).toEqual(["☑ done", "☐ open", "☑ numbered", "☑ loose"]);
+    expect(root.querySelectorAll("li").length).toBe(5);
+    expect(html).toContain("plain [x] text");
+    expect(Array.from(root.querySelectorAll("thead th")).map((cell) => [cell.textContent, cell.getAttribute("align")])).toEqual([
+      ["Left", "left"],
+      ["Centre", "center"],
+      ["Right", "right"],
+      ["Plain", null],
+    ]);
+    const cells = root.querySelectorAll("tbody td");
+    expect(cells[0].innerHTML).toBe("<em>a</em>");
+    expect(cells[1].innerHTML).toBe("<strong>b</strong>");
+    expect(cells[2].innerHTML).toBe("<code>c</code>");
+    expect(cells[3].querySelector("a")?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(root.querySelector("[style]")).toBeNull();
+  });
+
+  it("neutralizes hostile content inside tables", async () => {
+    const { renderMarkdownToSafeHtml } = await import("./markdown-preview.js");
+
+    const html = renderMarkdownToSafeHtml(
+      [
+        "| <script>alert(1)</script> | <img src=x onerror=alert(1)> |",
+        "|---|---|",
+        "| [x](javascript:alert(1)) | ![i](https://example.com/x.png) |",
+        "| <td style=\"color:red\" align=\"javascript:x\" onclick=\"x()\">raw</td> | `<b>code</b>` |",
+      ].join("\n"),
+    );
+
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const root = template.content;
+    expect(root.querySelectorAll("table").length).toBe(1);
+    expect(root.querySelectorAll("tbody tr").length).toBe(2);
+    expect(root.querySelector("script, img, b, [onerror], [onclick], [style]")).toBeNull();
+    expect(root.querySelector("a")).toBeNull();
+    expect(Array.from(root.querySelectorAll("[align]")).length).toBe(0);
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain("![i](https://example.com/x.png)");
+    expect(html).toContain("&lt;td style=");
+  });
+
   it("allows safe root-relative links but rejects protocol-relative and non-web schemes", async () => {
     const { renderMarkdownToSafeHtml } = await import("./markdown-preview.js");
 
@@ -514,6 +584,83 @@ describe("markdown preview rendering", () => {
         }),
       }),
     );
+  });
+
+  it("plans whole-note Mermaid budgets and rejects configuration frontmatter", async () => {
+    const { planMermaidFences, renderMarkdownPreviewInto } = await import("./markdown-preview.js");
+    const mermaid = installMermaidStub();
+    const diagram = "```mermaid\ngraph TD\nA-->B\n```";
+    const frontmatter = "```mermaid\n---\nconfig:\n  securityLevel: loose\n---\ngraph TD\nA-->B\n```";
+    const note = [frontmatter, diagram, diagram, diagram, diagram].join("\n\n");
+    const plan = planMermaidFences(note);
+    expect(plan).toHaveLength(5);
+    expect(plan.map((block) => !!block.warningMessage)).toEqual([true, false, false, false, true]);
+    expect(plan[0].startLine).toBe(0);
+    expect(plan[0].endLine).toBe(8);
+    const container = document.createElement("div");
+    document.body.append(container);
+    await renderMarkdownPreviewInto(container, note, { mermaidEnabled: true });
+    expect(mermaid.run).toHaveBeenCalledTimes(3);
+    expect(container.querySelectorAll(".todo-mermaid-host--fallback")).toHaveLength(2);
+  });
+
+  it("serializes Mermaid renders across containers before changing global theme", async () => {
+    const pending: Array<() => void> = [];
+    const mermaid = installMermaidStub(() => new Promise<void>((resolve) => pending.push(resolve)));
+    const { renderMarkdownPreviewInto } = await import("./markdown-preview.js");
+    const first = document.createElement("div");
+    const second = document.createElement("div");
+    document.body.append(first, second);
+    const diagram = "```mermaid\ngraph TD\nA-->B\n```";
+    const a = renderMarkdownPreviewInto(first, diagram, { mermaidEnabled: true });
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    document.documentElement.setAttribute("data-theme", "light");
+    const b = renderMarkdownPreviewInto(second, diagram, { mermaidEnabled: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mermaid.initialize).toHaveBeenCalledTimes(1);
+    expect(pending).toHaveLength(1);
+    pending[0]();
+    await a;
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    expect(mermaid.initialize).toHaveBeenCalledTimes(2);
+    pending[1]();
+    await b;
+  });
+
+  it("drops queued renders when their containers are disposed", async () => {
+    const pending: Array<() => void> = [];
+    const mermaid = installMermaidStub(() => new Promise<void>((resolve) => pending.push(resolve)));
+    const { renderMarkdownPreviewInto, releaseMarkdownPreviewResources } = await import("./markdown-preview.js");
+    const active = document.createElement("div");
+    const queued = document.createElement("div");
+    document.body.append(active, queued);
+    const diagram = "```mermaid\ngraph TD\nA-->B\n```";
+    const first = renderMarkdownPreviewInto(active, diagram, { mermaidEnabled: true });
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    const second = renderMarkdownPreviewInto(queued, diagram, { mermaidEnabled: true });
+    releaseMarkdownPreviewResources(queued);
+    queued.remove();
+    await second;
+    expect(mermaid.run).toHaveBeenCalledTimes(1);
+    pending[0]();
+    await first;
+    expect(mermaid.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("settles failed lazy loads into source fallback and allows a retry", async () => {
+    const { renderMarkdownPreviewInto } = await import("./markdown-preview.js");
+    const container = document.createElement("div");
+    document.body.append(container);
+    const diagram = "```mermaid\ngraph TD\nA-->B\n```";
+    const render = renderMarkdownPreviewInto(container, diagram, { mermaidEnabled: true });
+    await vi.waitFor(() => expect(document.querySelector('script[src="/vendor/mermaid.min.js"]')).not.toBeNull());
+    document.querySelector('script[src="/vendor/mermaid.min.js"]')!.dispatchEvent(new Event("error"));
+    await render;
+    expect(container.querySelector(".todo-mermaid-host--fallback code")?.textContent).toContain("A-->B");
+    expect(document.querySelector('script[src="/vendor/mermaid.min.js"]')).toBeNull();
+    installMermaidStub((node) => { node.innerHTML = "<svg></svg>"; });
+    await renderMarkdownPreviewInto(container, diagram, { mermaidEnabled: true });
+    expect(container.querySelector(".todo-mermaid-host--ready svg")).not.toBeNull();
   });
 
   it("reconfigures mermaid when preview theme changes between renders", async () => {

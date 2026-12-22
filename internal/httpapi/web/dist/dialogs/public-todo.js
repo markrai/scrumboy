@@ -10,7 +10,7 @@ import { releaseMarkdownPreviewResources, renderMarkdownPreviewInto } from '../m
 import { sanitizeHexColor } from '../utils.js';
 import { sanitizeDrawingDocument, sanitizeNotesInk } from '../drawing/drawing-validate.js';
 import { mountNotesInk } from '../drawing/notes-ink.js';
-import { createNotesEditor, notesEditorAvailable } from './todo-notes-editor.js';
+import { createNotesEditor, notesEditorAvailable, notesLiveMarkdownAvailable } from './todo-notes-editor.js';
 import { t } from '../i18n/index.js';
 import { readableTagTextColor } from '../tag-text-color.js';
 export const PUBLIC_TODO_DIALOG_ID = 'publicTodoDialog';
@@ -108,7 +108,7 @@ function chip(text, colorValue, className, accentText = true) {
 }
 const publicNotesSurfaces = new WeakMap();
 function publicDrawingsEnabled(ctx) {
-    return !!ctx.drawingEnabled && !!ctx.inlineImagesEnabled;
+    return !!ctx.drawingEnabled;
 }
 function sanitizedDrawings(payload) {
     const out = new Map();
@@ -119,10 +119,17 @@ function sanitizedDrawings(payload) {
     }
     return out;
 }
-function renderPublicNotesSurface(container, body, ink, drawings) {
+function renderPublicNotesSurface(container, body, ink, drawings, inlineImagesEnabled, markdownEnabled, mermaidEnabled) {
     container.className = 'public-todo__notes public-todo__notes--surface';
     container.replaceChildren();
-    const editor = createNotesEditor({ parent: container, maxLength: Math.max(20000, body.length) });
+    let inkController;
+    const editor = createNotesEditor({
+        parent: container,
+        maxLength: Math.max(20000, body.length),
+        inlineImagesEnabled,
+        mermaidEnabled: markdownEnabled && mermaidEnabled,
+        onLayoutChange: () => inkController?.layout(),
+    });
     editor.setDrawingHost({
         canEdit: () => false,
         slug: () => null,
@@ -135,10 +142,23 @@ function renderPublicNotesSurface(container, body, ink, drawings) {
     });
     editor.setReadOnly(true);
     editor.setValue(body);
+    let presentationKind = "plain-text";
+    if (markdownEnabled && notesLiveMarkdownAvailable()) {
+        presentationKind = "live-markdown";
+        editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
+    }
+    else {
+        editor.configure({ interaction: "edit", presentation: "source", syntax: "stable" });
+    }
     const noticeHost = document.createElement('div');
     noticeHost.className = 'notes-ink-tools-host notes-ink-tools-host--readonly';
     container.append(noticeHost);
-    const inkController = mountNotesInk({ scroller: editor.scroller, content: editor.content, noticeHost });
+    inkController = mountNotesInk({
+        scroller: editor.scroller,
+        content: editor.content,
+        noticeHost,
+        getLayoutContext: () => editor.layoutContext(presentationKind),
+    });
     inkController.setEditable(false);
     inkController.setDocument(ink);
     publicNotesSurfaces.set(container, { editor, ink: inkController });
@@ -148,9 +168,9 @@ async function renderBody(container, body, ctx, localId) {
     const payload = publicDrawingsEnabled(ctx) ? await fetchPublicTodoDrawings(ctx.slug, localId).catch(() => null) : null;
     const drawings = sanitizedDrawings(payload);
     const ink = sanitizeNotesInk(payload?.notesInk ?? null);
-    if (ink && ink.strokes.length > 0 && ctx.markdownEnabled && notesEditorAvailable()) {
+    if (ink && ink.strokes.length > 0 && notesEditorAvailable()) {
         try {
-            renderPublicNotesSurface(container, body, ink, drawings);
+            renderPublicNotesSurface(container, body, ink, drawings, !!ctx.inlineImagesEnabled, !!ctx.markdownEnabled, !!ctx.mermaidEnabled);
             return;
         }
         catch {

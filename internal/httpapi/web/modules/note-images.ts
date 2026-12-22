@@ -136,6 +136,12 @@ function codeSpanRanges(text: string): Array<[number, number]> {
   return spans;
 }
 
+const EDITABLE_MEDIA_MARKER = "](/api/";
+
+export function mayContainNoteImageRefs(text: string): boolean {
+  return text.includes(EDITABLE_MEDIA_MARKER);
+}
+
 function lineStarts(text: string): number[] {
   const starts = [0];
   for (let i = 0; i < text.length; i += 1) {

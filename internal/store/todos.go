@@ -318,7 +318,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			_ = tx.Rollback()
 			return Todo{}, err
 		}
-		if err := s.syncTodoNotesInkTx(ctx, tx, projectID, todoID, in.NotesInk, nowMs); err != nil {
+		if err := s.syncTodoNotesInkTx(ctx, tx, projectID, todoID, in.Body, in.NotesInk, nowMs); err != nil {
 			_ = tx.Rollback()
 			return Todo{}, err
 		}
@@ -645,7 +645,7 @@ func (s *Store) UpdateTodo(ctx context.Context, todoID int64, in UpdateTodoInput
 			if err := s.syncTodoDrawingsTx(ctx, tx, existing.ProjectID, todoID, in.Body, in.Drawings, nowMs); err != nil {
 				return Todo{}, err
 			}
-			if err := s.syncTodoNotesInkTx(ctx, tx, existing.ProjectID, todoID, in.NotesInk, nowMs); err != nil {
+			if err := s.syncTodoNotesInkTx(ctx, tx, existing.ProjectID, todoID, in.Body, in.NotesInk, nowMs); err != nil {
 				return Todo{}, err
 			}
 			if err := touchProject(ctx, tx, existing.ProjectID, nowMs); err != nil {
@@ -909,7 +909,7 @@ func (s *Store) UpdateTodo(ctx context.Context, todoID int64, in UpdateTodoInput
 	if err := s.syncTodoDrawingsTx(ctx, tx, existing.ProjectID, todoID, in.Body, in.Drawings, nowMs); err != nil {
 		return Todo{}, err
 	}
-	if err := s.syncTodoNotesInkTx(ctx, tx, existing.ProjectID, todoID, in.NotesInk, nowMs); err != nil {
+	if err := s.syncTodoNotesInkTx(ctx, tx, existing.ProjectID, todoID, in.Body, in.NotesInk, nowMs); err != nil {
 		return Todo{}, err
 	}
 

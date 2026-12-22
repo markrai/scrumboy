@@ -931,7 +931,7 @@ func NewServer(st storeAPI, opts Options) *Server {
 		attachmentBlobs:   opts.AttachmentBlobs,
 		attachmentPending: opts.AttachmentPending,
 	}
-	server.drawingEnabled = opts.DrawingEnabled && server.inlineImagesEnabled
+	server.drawingEnabled = opts.DrawingEnabled && mode == "full"
 	attachmentsConfigured := opts.AttachmentsEnabled && mode == "full" && opts.AttachmentBlobs != nil && opts.AttachmentPending != nil
 	if opts.AssetBlobs != nil && opts.AssetPending != nil {
 		server.assetService = assetapp.NewService(assetapp.ServiceOptions{

@@ -10,7 +10,7 @@ declare global {
   ) => string;
 
   type MarkdownItInstance = {
-    render(markdown: string): string;
+    render(markdown: string, env?: Record<string, unknown>): string;
     parse(markdown: string, env: Record<string, unknown>): any[];
     renderer: {
       rules: Record<string, MarkdownItRendererRule | undefined>;

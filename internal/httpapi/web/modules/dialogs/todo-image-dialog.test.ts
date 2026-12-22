@@ -241,13 +241,15 @@ describe("todo dialog visual notes editor", () => {
     expect(editor().querySelector(".cm-content")?.getAttribute("aria-labelledby")).toBe("todoBodyLabel");
   });
 
-  it("keeps the textarea when inline images are off, and is read-only for viewers", async () => {
+  it("keeps image Markdown as source when inline images are off, and is read-only for viewers", async () => {
     mockTodoModule({ inlineImages: false });
     let mod = await import("./todo.js");
     await mod.openTodoDialog({ mode: "edit", todo: { ...editTodo, body }, role: "maintainer" });
-    expect(editor().hidden).toBe(true);
-    expect(textarea().hidden).toBe(false);
-    expect(mod.getTodoNotesValue()).toBe(body.replace(/\r\n/g, "\n"));
+    expect(editor().hidden).toBe(false);
+    expect(textarea().hidden).toBe(true);
+    expect(editor().querySelector(".todo-notes-image[data-path]")).toBeNull();
+    expect(editor().querySelector(".cm-content")?.textContent).toContain(`![shot|240](/api/assets/${U1})`);
+    expect(mod.getTodoNotesValue()).toBe(body);
 
     vi.resetModules();
     installTodoDom();

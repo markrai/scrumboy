@@ -7,7 +7,11 @@ const todoTitle = document.getElementById("todoTitle");
 const todoBody = document.getElementById("todoBody");
 const todoBodyToggle = document.getElementById("todoBodyToggle");
 const todoBodyWriteTab = document.getElementById("todoBodyWriteTab");
-const todoBodyPreviewTab = document.getElementById("todoBodyPreviewTab");
+const todoBodyLiveTab = document.getElementById("todoBodyLiveTab");
+const todoBodyDrawTab = document.getElementById("todoBodyDrawTab");
+// The legacy id fallback keeps isolated dialog fixtures and cached HTML shells safe while the
+// application index moves Preview outside the three-state editor controller.
+const todoBodyPreviewButton = document.getElementById("todoBodyPreviewButton") ?? document.getElementById("todoBodyPreviewTab");
 const todoBodyPreview = document.getElementById("todoBodyPreview");
 const todoTags = document.getElementById("todoTags");
 const addTagBtn = document.getElementById("addTagBtn");
@@ -31,4 +35,4 @@ const bulkEditBar = document.getElementById("bulkEditBar");
 const bulkEditBarBtn = document.getElementById("bulkEditBarBtn");
 const bulkEditDialog = document.getElementById("bulkEditDialog");
 const bulkEditForm = document.getElementById("bulkEditForm");
-export { app, toast, todoDialog, todoForm, todoDialogTitle, todoTitle, todoBody, todoBodyToggle, todoBodyWriteTab, todoBodyPreviewTab, todoBodyPreview, todoTags, addTagBtn, todoStatus, todoEstimationField, todoEstimationPoints, todoPriority, todoDueAt, deleteTodoBtn, archiveTodoBtn, restoreTodoBtn, closeTodoBtn, shareTodoBtn, settingsDialog, closeSettingsBtn, wallDialog, wallSurface, closeWallBtn, wallTrash, bulkEditBar, bulkEditBarBtn, bulkEditDialog, bulkEditForm, };
+export { app, toast, todoDialog, todoForm, todoDialogTitle, todoTitle, todoBody, todoBodyToggle, todoBodyWriteTab, todoBodyLiveTab, todoBodyDrawTab, todoBodyPreviewButton, todoBodyPreview, todoTags, addTagBtn, todoStatus, todoEstimationField, todoEstimationPoints, todoPriority, todoDueAt, deleteTodoBtn, archiveTodoBtn, restoreTodoBtn, closeTodoBtn, shareTodoBtn, settingsDialog, closeSettingsBtn, wallDialog, wallSurface, closeWallBtn, wallTrash, bulkEditBar, bulkEditBarBtn, bulkEditDialog, bulkEditForm, };

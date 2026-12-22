@@ -168,6 +168,9 @@ type TodoExport struct {
 	DrawingsPresent    bool                `json:"-"`
 	NotesInk           json.RawMessage     `json:"notesInk,omitempty"`
 	NotesInkPresent    bool                `json:"-"`
+	// NotesInkMatchedOriginalBody is derived during archive validation before any
+	// asset, attachment, or drawing URL remapping. It is never trusted from JSON.
+	NotesInkMatchedOriginalBody bool `json:"-"`
 }
 
 func supportedExportVersion(v string) bool { return v == "1.1" || v == "1.2" }

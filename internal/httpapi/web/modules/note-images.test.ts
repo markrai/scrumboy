@@ -9,6 +9,7 @@ import {
   clampImageWidth,
   findNoteImageRefs,
   formatImageAlt,
+  mayContainNoteImageRefs,
   parseImageAlt,
 } from "./note-images.js";
 
@@ -20,6 +21,23 @@ const img = (uuid: string, alt = "shot") => `![${alt}](/api/assets/${uuid})`;
 const md = new MarkdownIt("default", { html: false, breaks: true, linkify: false });
 const refs = (text: string) => findNoteImageRefs(text, md.parse(text, {}));
 const spans = (text: string) => refs(text).map((r) => text.slice(r.from, r.to));
+
+describe("media reference precheck", () => {
+  it("never rules out text that holds a reported reference", () => {
+    const drawing = "![sketch](/api/board/my-board/drawings/drw_abcdef12)";
+    for (const text of [img(U1), `a\n\n${img(U2, "x|240")}\n\nb`, drawing, `| ${drawing} | b |\n| - | - |`]) {
+      expect(refs(text).length).toBeGreaterThan(0);
+      expect(mayContainNoteImageRefs(text)).toBe(true);
+    }
+  });
+
+  it("rules out prose, links, and external images", () => {
+    for (const text of ["", "plain /api/assets/ text", "[link](https://example.test)", "![x](https://example.test/a.png)"]) {
+      expect(refs(text)).toEqual([]);
+      expect(mayContainNoteImageRefs(text)).toBe(false);
+    }
+  });
+});
 
 describe("image display width in alt text", () => {
   it.each([

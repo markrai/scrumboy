@@ -9,6 +9,7 @@ import { CANONICAL_ASSET_PATH_RE, MAX_NOTE_IMAGES, parseDrawingPath, parseImageA
 import { attachImageOverlay, createStandaloneSvg, detachImageOverlay, renderDocumentIntoSvg } from "./drawing/drawing-overlay.js";
 import { STANDALONE_DEFAULT_HEIGHT, STANDALONE_DEFAULT_WIDTH, type DrawingDocument } from "./drawing/drawing-types.js";
 import type { AcquiredServerResource } from "./platform/server-transport.js";
+import { isSafeLinkHref } from "./markdown-links.js";
 import { escapeHTML } from "./utils.js";
 
 const SAFE_TAGS = [
@@ -28,11 +29,20 @@ const SAFE_TAGS = [
   "ol",
   "p",
   "pre",
+  "s",
   "strong",
+  "table",
+  "tbody",
+  "td",
+  "th",
+  "thead",
+  "tr",
   "ul",
 ];
 
 const SAFE_ATTRS = ["href", "rel", "target"];
+const CELL_ALIGNMENTS = new Set(["left", "center", "right"]);
+const TASK_PREFIX_RE = /^\[([ xX])\][ \t]/;
 const MERMAID_PLACEHOLDER_PREFIX = "__SCRUMBOY_MERMAID_BLOCK__";
 const MERMAID_SCRIPT_SRC = "/vendor/mermaid.min.js";
 const MERMAID_MAX_TEXT_SIZE = 50_000;
@@ -92,6 +102,43 @@ type MermaidPreviewThemeKey = "light" | "dark";
 let markdownRenderer: MarkdownItInstance | null = null;
 let mermaidConfiguredThemeKey: MermaidPreviewThemeKey | null = null;
 let mermaidLoadPromise: Promise<MermaidInstance> | null = null;
+type MermaidRenderJob = { work: () => Promise<void>; resolve: () => void; reject: (error: unknown) => void };
+const pendingMermaidJobs = new Map<HTMLElement, MermaidRenderJob>();
+let mermaidRendering = false;
+
+function cancelPendingMermaidRender(container: HTMLElement): void {
+  const pending = pendingMermaidJobs.get(container);
+  if (!pending) return;
+  pendingMermaidJobs.delete(container);
+  pending.resolve();
+}
+
+async function drainMermaidQueue(): Promise<void> {
+  if (mermaidRendering) return;
+  mermaidRendering = true;
+  try {
+    while (pendingMermaidJobs.size > 0) {
+      const [container, job] = pendingMermaidJobs.entries().next().value as [HTMLElement, MermaidRenderJob];
+      pendingMermaidJobs.delete(container);
+      try {
+        await job.work();
+        job.resolve();
+      } catch (error) {
+        job.reject(error);
+      }
+    }
+  } finally {
+    mermaidRendering = false;
+  }
+}
+
+function scheduleMermaidRender(container: HTMLElement, work: () => Promise<void>): Promise<void> {
+  cancelPendingMermaidRender(container);
+  return new Promise<void>((resolve, reject) => {
+    pendingMermaidJobs.set(container, { work, resolve, reject });
+    void drainMermaidQueue();
+  });
+}
 const renderEpochByContainer = new WeakMap<HTMLElement, number>();
 const previewResourcesByContainer = new WeakMap<HTMLElement, PreviewResources>();
 
@@ -137,6 +184,15 @@ function getMarkdownRenderer(): MarkdownItInstance {
   });
 
   renderer.renderer.rules.image = (tokens, idx) => renderImageTokenAsText(tokens[idx]);
+  const renderAlignedCell: MarkdownItRendererRule = (tokens, idx, options, env, self) => {
+    const token = tokens[idx];
+    const alignment = /^text-align:(left|center|right)$/.exec(token.attrGet?.("style") ?? "")?.[1] ?? null;
+    if (Array.isArray(env?.cellAlignments)) env.cellAlignments.push(alignment);
+    token.attrs = null;
+    return self.renderToken(tokens, idx, options);
+  };
+  renderer.renderer.rules.th_open = renderAlignedCell;
+  renderer.renderer.rules.td_open = renderAlignedCell;
   markdownRenderer = renderer;
   return renderer;
 }
@@ -184,6 +240,9 @@ function getMermaidWarningMessage(
       "This Mermaid block contains only ignored Mermaid directives. Showing source instead.",
     );
   }
+  if (/^---(?:\r?\n|$)/.test(renderSource)) {
+    return previewText("todo.markdownPreview.renderFailed", "Could not render Mermaid diagram. Showing source instead.");
+  }
   if (blockIndex >= MERMAID_MAX_BLOCKS_PER_PREVIEW) {
     return previewText(
       "todo.markdownPreview.tooManyDiagrams",
@@ -208,21 +267,45 @@ function getMermaidWarningMessage(
   return undefined;
 }
 
+function createMermaidBudget() {
+  let index = 0;
+  let total = 0;
+  return (displaySource: string) => {
+    const renderSource = stripUnsupportedMermaidDirectives(displaySource);
+    const warningMessage = getMermaidWarningMessage(index++, displaySource, renderSource, total);
+    if (!warningMessage) total += displaySource.length;
+    return { displaySource, renderSource, warningMessage };
+  };
+}
+
+export type MermaidFencePlan = { startLine: number; endLine: number; displaySource: string; renderSource: string; warningMessage?: string };
+
+export function planMermaidFences(markdown: string): MermaidFencePlan[] {
+  if (!/mermaid/i.test(markdown)) return [];
+  const budget = createMermaidBudget();
+  return getMarkdownRenderer().parse(markdown, {}).flatMap((token) => {
+    if (token.type !== "fence" || getFenceLanguage(token.info) !== "mermaid" || !Array.isArray(token.map)) return [];
+    return [{ startLine: token.map[0], endLine: token.map[1], ...budget(token.content ?? "") }];
+  });
+}
+
 function renderMarkdownHtml(
   markdown: string,
   mermaidEnabled: boolean,
   inlineImagesEnabled = false,
   drawingsEnabled = false,
-): { html: string; mermaidBlocks: MermaidBlock[]; images: PreviewImage[] } {
+): { html: string; mermaidBlocks: MermaidBlock[]; images: PreviewImage[]; cellAlignments: (string | null)[] } {
   const renderer = getMarkdownRenderer();
   const images: PreviewImage[] = [];
+  const cellAlignments: (string | null)[] = [];
+  const env = { cellAlignments };
   if (!mermaidEnabled && !inlineImagesEnabled) {
-    return { html: renderer.render(markdown || ""), mermaidBlocks: [], images };
+    return { html: renderer.render(markdown || "", env), mermaidBlocks: [], images, cellAlignments };
   }
 
   const mermaidBlocks: MermaidBlock[] = [];
   const placeholderNonce = createMermaidPlaceholderNonce();
-  let totalMermaidChars = 0;
+  const mermaidBudget = createMermaidBudget();
   const originalFence = renderer.renderer.rules.fence;
   const originalImage = renderer.renderer.rules.image;
 
@@ -257,7 +340,7 @@ function renderMarkdownHtml(
 
   if (!mermaidEnabled) {
     try {
-      return { html: renderer.render(markdown || ""), mermaidBlocks, images };
+      return { html: renderer.render(markdown || "", env), mermaidBlocks, images, cellAlignments };
     } finally {
       renderer.renderer.rules.image = originalImage;
     }
@@ -269,27 +352,17 @@ function renderMarkdownHtml(
       return renderFenceToken(token);
     }
 
-    const displaySource = token?.content ?? "";
-    const renderSource = stripUnsupportedMermaidDirectives(displaySource);
     const placeholder = buildMermaidPlaceholder(placeholderNonce, mermaidBlocks.length);
-    const warningMessage = getMermaidWarningMessage(
-      mermaidBlocks.length,
-      displaySource,
-      renderSource,
-      totalMermaidChars,
-    );
-    if (!warningMessage) {
-      totalMermaidChars += displaySource.length;
-    }
-    mermaidBlocks.push({ placeholder, displaySource, renderSource, warningMessage });
+    mermaidBlocks.push({ placeholder, ...mermaidBudget(token?.content ?? "") });
     return `<pre><code>${escapeHTML(placeholder)}</code></pre>\n`;
   };
 
   try {
     return {
-      html: renderer.render(markdown || ""),
+      html: renderer.render(markdown || "", env),
       mermaidBlocks,
       images,
+      cellAlignments,
     };
   } finally {
     renderer.renderer.rules.fence = originalFence;
@@ -297,40 +370,12 @@ function renderMarkdownHtml(
   }
 }
 
-function isSafeLinkHref(href: string): boolean {
-  const value = href.trim();
-  if (!value) {
-    return false;
-  }
-  if (
-    value.startsWith("#") ||
-    value.startsWith("?") ||
-    (value.startsWith("/") && !value.startsWith("//")) ||
-    value.startsWith("./") ||
-    value.startsWith("../")
-  ) {
-    return true;
-  }
-  if (value.startsWith("//")) {
-    return false;
-  }
-
-  const normalized = value.replace(/[\u0000-\u001f\u007f\s]+/g, "");
-  const schemeMatch = normalized.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
-  if (!schemeMatch) {
-    return true;
-  }
-
-  const scheme = schemeMatch[1].toLowerCase();
-  return scheme === "http" || scheme === "https";
-}
-
 function isExternalHref(href: string): boolean {
   const value = href.trim().toLowerCase();
   return value.startsWith("http://") || value.startsWith("https://");
 }
 
-function sanitizeMarkdownHtml(markdownHtml: string): string {
+function sanitizeMarkdownHtml(markdownHtml: string, cellAlignments: readonly (string | null)[] = []): string {
   const sanitized = getDOMPurify().sanitize(markdownHtml, {
     ALLOWED_TAGS: SAFE_TAGS,
     ALLOWED_ATTR: SAFE_ATTRS,
@@ -343,6 +388,24 @@ function sanitizeMarkdownHtml(markdownHtml: string): string {
 
   for (const element of Array.from(template.content.querySelectorAll("img, iframe, object, embed, script, svg"))) {
     element.remove();
+  }
+
+  const cells = template.content.querySelectorAll("th, td");
+  if (cells.length === cellAlignments.length) {
+    cells.forEach((cell, index) => {
+      const alignment = cellAlignments[index];
+      if (alignment && CELL_ALIGNMENTS.has(alignment)) cell.setAttribute("align", alignment);
+    });
+  }
+
+  for (const item of Array.from(template.content.querySelectorAll("li"))) {
+    const leading = Array.from(item.childNodes).find((node) => node.nodeType !== Node.TEXT_NODE || node.textContent?.trim());
+    const first = leading?.nodeName === "P" ? leading.firstChild : leading;
+    if (first?.nodeType !== Node.TEXT_NODE) continue;
+    const match = TASK_PREFIX_RE.exec(first.textContent ?? "");
+    if (!match) continue;
+    first.textContent = `${match[1] === " " ? "☐" : "☑"} ${(first.textContent ?? "").slice(match[0].length)}`;
+    item.classList.add("todo-markdown-task-item");
   }
 
   for (const link of Array.from(template.content.querySelectorAll("a"))) {
@@ -365,6 +428,7 @@ function sanitizeMarkdownHtml(markdownHtml: string): string {
 }
 
 function beginRenderEpoch(container: HTMLElement): number {
+  cancelPendingMermaidRender(container);
   const nextEpoch = (renderEpochByContainer.get(container) || 0) + 1;
   renderEpochByContainer.set(container, nextEpoch);
   return nextEpoch;
@@ -521,31 +585,36 @@ function loadMermaid(): Promise<MermaidInstance> {
 
   mermaidLoadPromise = new Promise<MermaidInstance>((resolve, reject) => {
     const existingScript = document.querySelector(`script[src="${MERMAID_SCRIPT_SRC}"]`) as HTMLScriptElement | null;
-    const handleLoad = () => {
-      try {
-        resolve(getMermaidGlobal());
-      } catch (err) {
-        mermaidLoadPromise = null;
-        reject(err instanceof Error ? err : new Error(String(err)));
-      }
+    const script = existingScript ?? document.createElement("script");
+    let timeout = 0;
+    const cleanup = () => {
+      window.clearTimeout(timeout);
+      script.removeEventListener("load", handleLoad);
+      script.removeEventListener("error", handleError);
     };
     const handleError = () => {
+      cleanup();
       mermaidLoadPromise = null;
+      script.remove();
       reject(new Error("Markdown preview is unavailable: missing /vendor/mermaid.min.js"));
     };
-
-    if (existingScript) {
-      existingScript.addEventListener("load", handleLoad, { once: true });
-      existingScript.addEventListener("error", handleError, { once: true });
-      return;
-    }
-
-    const script = document.createElement("script");
-    script.src = MERMAID_SCRIPT_SRC;
-    script.async = true;
+    const handleLoad = () => {
+      try {
+        const mermaid = getMermaidGlobal();
+        cleanup();
+        resolve(mermaid);
+      } catch {
+        handleError();
+      }
+    };
     script.addEventListener("load", handleLoad, { once: true });
     script.addEventListener("error", handleError, { once: true });
-    document.head.appendChild(script);
+    timeout = window.setTimeout(handleError, 30_000);
+    if (!existingScript) {
+      script.src = MERMAID_SCRIPT_SRC;
+      script.async = true;
+      document.head.appendChild(script);
+    }
   });
 
   return mermaidLoadPromise;
@@ -557,8 +626,8 @@ export function parseNoteMarkdownTokens(markdown: string): MarkdownBlockToken[] 
 }
 
 export function renderMarkdownToSafeHtml(markdown: string): string {
-  const { html } = renderMarkdownHtml(markdown, false);
-  return sanitizeMarkdownHtml(html);
+  const { html, cellAlignments } = renderMarkdownHtml(markdown, false);
+  return sanitizeMarkdownHtml(html, cellAlignments);
 }
 
 function safeRelease(resource: AcquiredServerResource): void {
@@ -783,12 +852,12 @@ export async function renderMarkdownPreviewInto(
   const mermaidEnabled = !!options.mermaidEnabled;
   const inlineImagesEnabled = !!options.inlineImagesEnabled;
   const resolveDrawing = inlineImagesEnabled ? options.resolveDrawing : undefined;
-  const { html, mermaidBlocks, images } = renderMarkdownHtml(markdown, mermaidEnabled, inlineImagesEnabled, !!resolveDrawing);
+  const { html, mermaidBlocks, images, cellAlignments } = renderMarkdownHtml(markdown, mermaidEnabled, inlineImagesEnabled, !!resolveDrawing);
   if (!isActiveRender(container, renderEpoch)) {
     return;
   }
 
-  container.innerHTML = sanitizeMarkdownHtml(html);
+  container.innerHTML = sanitizeMarkdownHtml(html, cellAlignments);
   const imageLoad =
     images.length > 0
       ? loadPreviewImages(container, renderEpoch, materializeImagePlaceholders(container, images))
@@ -830,33 +899,37 @@ async function renderMermaidHosts(
     return;
   }
 
-  const themeKey = getMermaidPreviewThemeKey();
-  const semanticEdgeConfig = await loadMermaidSemanticEdgeConfig();
-  const mermaid = await loadMermaid();
-  if (!isActiveRender(container, renderEpoch)) {
-    return;
-  }
-
-  configureMermaidPreview(mermaid, themeKey);
-  for (const { block, canvas, host } of renderableHosts) {
-    if (!isActiveRender(container, renderEpoch) || !host.isConnected) {
+  await scheduleMermaidRender(container, async () => {
+    const active = () => isActiveRender(container, renderEpoch) && container.isConnected;
+    if (!active()) return;
+    let mermaid: MermaidInstance;
+    let semanticEdgeConfig: Awaited<ReturnType<typeof loadMermaidSemanticEdgeConfig>>;
+    try {
+      semanticEdgeConfig = await loadMermaidSemanticEdgeConfig();
+      if (!active()) return;
+      mermaid = await loadMermaid();
+      if (!active()) return;
+      configureMermaidPreview(mermaid, getMermaidPreviewThemeKey());
+    } catch {
+      if (active()) {
+        for (const { host, block } of renderableHosts) setMermaidErrorState(host, block.displaySource);
+      }
       return;
     }
 
-    try {
-      const labelColors = buildMermaidSemanticLabelColors(block.renderSource, semanticEdgeConfig);
-      canvas.textContent = block.renderSource;
-      await mermaid.run({ nodes: [canvas] });
-      if (!isActiveRender(container, renderEpoch) || !host.isConnected) {
-        return;
+    for (const { block, canvas, host } of renderableHosts) {
+      if (!active() || !host.isConnected) return;
+      try {
+        const labelColors = buildMermaidSemanticLabelColors(block.renderSource, semanticEdgeConfig);
+        canvas.textContent = block.renderSource;
+        await mermaid.run({ nodes: [canvas] });
+        if (!active() || !host.isConnected) return;
+        paintMermaidSemanticLabelBackgrounds(canvas, labelColors);
+        setMermaidSuccessState(host);
+      } catch {
+        if (!active() || !host.isConnected) return;
+        setMermaidErrorState(host, block.displaySource);
       }
-      paintMermaidSemanticLabelBackgrounds(canvas, labelColors);
-      setMermaidSuccessState(host);
-    } catch {
-      if (!isActiveRender(container, renderEpoch) || !host.isConnected) {
-        return;
-      }
-      setMermaidErrorState(host, block.displaySource);
     }
-  }
+  });
 }

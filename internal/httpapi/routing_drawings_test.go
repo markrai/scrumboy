@@ -393,3 +393,145 @@ func TestNotesInkArchiveRoundTripThroughRealManifest(t *testing.T) {
 		})
 	}
 }
+
+func TestNotesInkV2HTTPIdentityAndStaleArchive(t *testing.T) {
+	src := newDrawingFixture(t, true)
+	body := "# notes"
+	doc := func(text string, count int) map[string]any {
+		return map[string]any{
+			"version": 2,
+			"layout": map[string]any{
+				"kind": "live-markdown", "revision": 2, "contentFingerprint": store.NotesInkContentFingerprint(text),
+				"reference": map[string]any{"width": 600, "height": 900, "lineCount": 1, "geometryFingerprint": "fnv1a64:0123456789abcdef"},
+			},
+			"strokes": notesInkJSON(count)["strokes"],
+		}
+	}
+	path := "/api/board/" + src.project.Slug + "/todos"
+	status, _, raw := src.drawReq(t, "maintainer", http.MethodPost, path, map[string]any{"title": "V2 archive", "body": body, "notesInk": doc(body, 1)}, "")
+	if status != http.StatusCreated {
+		t.Fatalf("create status=%d body=%s", status, raw)
+	}
+	var created struct {
+		LocalID int64 `json:"localId"`
+	}
+	if err := json.Unmarshal(raw, &created); err != nil {
+		t.Fatal(err)
+	}
+	patchPath := fmt.Sprintf("%s/%d", path, created.LocalID)
+	status, _, raw = src.drawReq(t, "maintainer", http.MethodGet, patchPath+"/drawings", nil, "")
+	var hydrated struct {
+		NotesInk         json.RawMessage `json:"notesInk"`
+		NotesInkIdentity string          `json:"notesInkIdentity"`
+	}
+	if err := json.Unmarshal(raw, &hydrated); status != http.StatusOK || err != nil || hydrated.NotesInkIdentity != store.NotesInkIdentity(hydrated.NotesInk) {
+		t.Fatalf("hydrate status=%d identity=%q err=%v", status, hydrated.NotesInkIdentity, err)
+	}
+	update := map[string]any{"title": "V2 archive", "body": body, "tags": []string{}, "assigneeUserId": nil, "notesInk": map[string]any{"replace": map[string]any{"expected": hydrated.NotesInkIdentity, "document": doc(body, 2)}}}
+	if status, _, raw := src.drawReq(t, "maintainer", http.MethodPatch, patchPath, update, ""); status != http.StatusOK {
+		t.Fatalf("replace status=%d body=%s", status, raw)
+	}
+	if status, _, raw := src.drawReq(t, "maintainer", http.MethodPatch, patchPath, update, ""); status != http.StatusConflict {
+		t.Fatalf("stale replace status=%d body=%s", status, raw)
+	}
+	delete(update, "notesInk")
+	update["body"] = body + " changed"
+	if status, _, raw := src.drawReq(t, "maintainer", http.MethodPatch, patchPath, update, ""); status != http.StatusOK {
+		t.Fatalf("text-only update status=%d body=%s", status, raw)
+	}
+	var stored string
+	if err := src.sqlDB.QueryRow("SELECT i.data FROM todo_notes_ink i JOIN todos t ON t.id = i.todo_id WHERE t.title = 'V2 archive'").Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	resp, archive, err := src.export(t, "maintainer", "")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("export failed: %v", err)
+	}
+	for _, mode := range []string{"copy", "merge", "replace"} {
+		t.Run(mode, func(t *testing.T) {
+			dst := newDrawingFixture(t, true)
+			confirm := ""
+			if mode == "replace" {
+				confirm = "REPLACE"
+			}
+			if res := dst.postArchive(t, "maintainer", "import", mode, confirm, archive); res.status != http.StatusOK {
+				t.Fatalf("import: %d %s", res.status, res.raw)
+			}
+			var data, restoredBody string
+			if err := dst.sqlDB.QueryRow("SELECT i.data, t.body FROM todo_notes_ink i JOIN todos t ON t.id = i.todo_id WHERE t.title = 'V2 archive'").Scan(&data, &restoredBody); err != nil {
+				t.Fatal(err)
+			}
+			if data != stored || restoredBody != body+" changed" {
+				t.Fatal("archive changed the retained handwriting or story body")
+			}
+		})
+	}
+}
+
+func TestNotesInkV2CompactReplacementFitsDefaultRequestBudget(t *testing.T) {
+	f := newAssetHTTPFixture(t, assetFixtureOptions{configure: func(o *Options) {
+		o.DrawingEnabled = true
+		o.MaxRequestBody = 1 << 20
+	}})
+	body := strings.Repeat("a", 18000)
+	makeDoc := func(color string) map[string]any {
+		strokes := notesInkJSON(83)["strokes"].([]any)
+		for _, entry := range strokes {
+			stroke := entry.(map[string]any)
+			stroke["color"] = color
+			points := make([][]float64, 512)
+			for i := range points {
+				points[i] = []float64{float64(10 + i%2), 20, 0.5}
+			}
+			stroke["points"] = points
+		}
+		return map[string]any{
+			"version": 2,
+			"layout": map[string]any{
+				"kind": "live-markdown", "revision": 2, "contentFingerprint": store.NotesInkContentFingerprint(body),
+				"reference": map[string]any{"width": 600, "height": 900, "lineCount": 1, "geometryFingerprint": "fnv1a64:0123456789abcdef"},
+			},
+			"strokes": strokes,
+		}
+	}
+	original, replacement := makeDoc("#2563eb"), makeDoc("#112233")
+	originalRaw, err := json.Marshal(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.ParseNotesInkDocument(originalRaw); err != nil || len(originalRaw) < store.MaxNotesInkBytes*98/100 {
+		t.Fatalf("fixture must be valid and near the ink limit: size=%d err=%v", len(originalRaw), err)
+	}
+	path := "/api/board/" + f.project.Slug + "/todos"
+	status, _, raw := f.drawReq(t, "maintainer", http.MethodPost, path, map[string]any{"title": "Large ink", "body": body, "notesInk": original}, "")
+	if status != http.StatusCreated {
+		t.Fatalf("create status=%d body=%s", status, raw)
+	}
+	var created struct {
+		LocalID int64 `json:"localId"`
+	}
+	if err := json.Unmarshal(raw, &created); err != nil {
+		t.Fatal(err)
+	}
+	patchPath := fmt.Sprintf("%s/%d", path, created.LocalID)
+	status, _, raw = f.drawReq(t, "maintainer", http.MethodGet, patchPath+"/drawings", nil, "")
+	var hydrated struct {
+		NotesInkIdentity string `json:"notesInkIdentity"`
+	}
+	if err := json.Unmarshal(raw, &hydrated); status != http.StatusOK || err != nil || hydrated.NotesInkIdentity == "" {
+		t.Fatalf("hydrate status=%d err=%v", status, err)
+	}
+	update := map[string]any{"title": "Large ink", "body": body, "tags": []string{}, "assigneeUserId": nil, "notesInk": map[string]any{"replace": map[string]any{"expected": original, "document": replacement}}}
+	fullPayload, err := json.Marshal(update)
+	if err != nil || len(fullPayload) <= 1<<20 {
+		t.Fatalf("full comparison fixture must exceed the default request budget: size=%d err=%v", len(fullPayload), err)
+	}
+	update["notesInk"] = map[string]any{"replace": map[string]any{"expected": hydrated.NotesInkIdentity, "document": replacement}}
+	compactPayload, err := json.Marshal(update)
+	if err != nil || len(compactPayload) >= 1<<20 {
+		t.Fatalf("compact payload exceeds request budget: size=%d err=%v", len(compactPayload), err)
+	}
+	if status, _, raw := f.drawReq(t, "maintainer", http.MethodPatch, patchPath, update, ""); status != http.StatusOK {
+		t.Fatalf("compact replacement status=%d body=%s", status, raw)
+	}
+}
