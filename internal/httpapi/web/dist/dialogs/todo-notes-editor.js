@@ -193,14 +193,35 @@ export function createNotesEditor(opts) {
     const { Decoration, EditorSelection, EditorState, EditorView, StateEffect, StateField, WidgetType } = CM;
     let view;
     let measuredDocument = null;
+    let layoutGeneration = 0;
+    let measuredGeneration = -1;
+    let layoutNotificationQueued = false;
+    let layoutDestroyed = false;
+    const notifyMeasuredLayout = () => {
+        if (layoutNotificationQueued || layoutDestroyed || !opts.onLayoutChange)
+            return;
+        layoutNotificationQueued = true;
+        queueMicrotask(() => {
+            layoutNotificationQueued = false;
+            if (!layoutDestroyed && measuredGeneration === layoutGeneration && measuredDocument === view.state.doc) {
+                opts.onLayoutChange?.();
+            }
+        });
+    };
     const layoutMeasurement = {
-        read: () => null,
-        write: () => {
-            measuredDocument = view.state.doc;
-            opts.onLayoutChange?.();
+        read: () => ({ doc: view.state.doc, generation: layoutGeneration }),
+        write: (measurement) => {
+            if (layoutDestroyed || measurement.generation !== layoutGeneration || measurement.doc !== view.state.doc)
+                return;
+            measuredDocument = measurement.doc;
+            measuredGeneration = measurement.generation;
+            notifyMeasuredLayout();
         },
     };
     const requestLayoutMeasurement = () => {
+        if (layoutDestroyed)
+            return;
+        layoutGeneration += 1;
         measuredDocument = null;
         if (view)
             view.requestMeasure(layoutMeasurement);
@@ -961,7 +982,7 @@ export function createNotesEditor(opts) {
             const top = view.scrollDOM.scrollTop;
             const left = view.scrollDOM.scrollLeft;
             configuration = resolved;
-            measuredDocument = null;
+            requestLayoutMeasurement();
             view.dispatch({
                 effects: [editorAccessEffect(), ...(liveMarkdown ? [liveMarkdown.configure(view, configuration)] : [])],
             });
@@ -986,15 +1007,18 @@ export function createNotesEditor(opts) {
             // user to another part of a long note.
             view.scrollDOM.scrollTop = top;
             view.scrollDOM.scrollLeft = left;
+            const configuredDocument = view.state.doc;
+            const configuredPresentation = configuration;
             view.requestMeasure({
                 read: () => ({ top, left }),
                 write: (scroll) => {
+                    if (layoutDestroyed || view.state.doc !== configuredDocument || configuration !== configuredPresentation)
+                        return;
                     view.scrollDOM.scrollTop = scroll.top;
                     view.scrollDOM.scrollLeft = scroll.left;
-                    measuredDocument = view.state.doc;
-                    opts.onLayoutChange?.();
                 },
             });
+            requestLayoutMeasurement();
             return true;
         },
         layoutContext(kind) {
@@ -1046,7 +1070,7 @@ export function createNotesEditor(opts) {
                 const legacyStable = uploads.pending.length === 0 && (refs.length === 0 || !view.contentDOM.querySelector(".todo-notes-image--loading, .todo-notes-image--uploading"));
                 const fonts = document.fonts;
                 const diagrams = kind === "live-markdown" ? liveMarkdown?.diagramGeometry(view) ?? (liveMarkdown ? null : []) : [];
-                const stable = legacyStable && diagrams !== null && measuredDocument === doc &&
+                const stable = legacyStable && diagrams !== null && measuredDocument === doc && measuredGeneration === layoutGeneration &&
                     (!fonts || fonts.status === "loaded") && media.every(([, value]) => value !== undefined);
                 stability = { style, width, viewportScale, refs, media, diagrams, stable, legacyStable };
                 return stability;
@@ -1235,6 +1259,8 @@ export function createNotesEditor(opts) {
             pool.releaseAll();
         },
         destroy() {
+            layoutDestroyed = true;
+            measuredDocument = null;
             fontSet?.removeEventListener?.("loadingdone", requestLayoutMeasurement);
             fontSet?.removeEventListener?.("loadingerror", requestLayoutMeasurement);
             pool.releaseAll();

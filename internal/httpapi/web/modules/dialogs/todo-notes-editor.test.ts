@@ -255,6 +255,51 @@ describe("visual notes editor", () => {
     ed.destroy();
   });
 
+  it("notifies geometry consumers outside the CodeMirror update phase and ignores superseded layouts", async () => {
+    const { createNotesEditor } = await import("./todo-notes-editor.js");
+    const readings: string[] = [];
+    const errors: unknown[] = [];
+    const ed = createNotesEditor({
+      parent, maxLength: 20000,
+      onLayoutChange: () => {
+        try {
+          const v = view();
+          const context = ed.layoutContext("live-markdown");
+          if (!context.stable) throw new Error("Notification published an unmeasured layout");
+          v.lineBlockAt(0);
+          const height = v.contentHeight;
+          if (!Number.isFinite(height)) throw new Error("Invalid measured height");
+          readings.push(ed.getValue());
+          void context.geometryFingerprint;
+        } catch (error) {
+          errors.push(error);
+        }
+      },
+    });
+    try {
+      ed.setValue("Old note");
+      ed.configure({ interaction: "draw", presentation: "formatted", syntax: "stable" });
+      ed.setValue("Current note");
+      ed.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
+      await settleLayout();
+      expect(errors).toEqual([]);
+      expect(readings.length).toBeGreaterThan(0);
+      expect(readings.every((value) => value === "Current note")).toBe(true);
+      readings.length = 0;
+      view().dispatch({ changes: { from: 0, insert: "Edited " } });
+      await settleLayout();
+      expect(errors).toEqual([]);
+      expect(readings).toEqual(["Edited Current note"]);
+      readings.length = 0;
+      ed.setValue("Discarded");
+    } finally {
+      ed.destroy();
+    }
+    await settleLayout();
+    expect(readings).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
   it("shows an image typed into a note without media and drops it again", async () => {
     const ed = await editor("plain");
     const v = view();

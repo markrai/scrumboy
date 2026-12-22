@@ -175,8 +175,30 @@ async function drawStroke(page: Page, selector: string, from: [number, number], 
 }
 
 async function saveStory(page: Page): Promise<void> {
-  await page.locator("#saveTodoBtn").click();
-  await expect(page.locator("#todoDialog")).toBeHidden();
+  const responses: string[] = [];
+  const record = (response: import("@playwright/test").Response) => {
+    if (["POST", "PATCH"].includes(response.request().method()) && response.url().includes("/todos")) {
+      responses.push(`${response.request().method()} ${response.status()}`);
+    }
+  };
+  page.on("response", record);
+  try {
+    await page.locator("#saveTodoBtn").click();
+    await expect(page.locator("#todoDialog")).toBeHidden();
+  } catch (error) {
+    const details = await page.evaluate(() => ({
+      notice: document.querySelector(".notes-ink-notice")?.textContent,
+      noticeHidden: (document.querySelector(".notes-ink-notice") as HTMLElement | null)?.hidden,
+      alerts: Array.from(document.querySelectorAll('[role="alert"], .toast, #toast, #toastMessage')).map((node) => node.textContent),
+      editor: (document.querySelector("#todoBodyEditor .cm-editor") as HTMLElement | null)?.dataset.notesInteraction,
+      groupDisplay: document.querySelector("#todoBodyEditor g.drawing-strokes")
+        ? getComputedStyle(document.querySelector("#todoBodyEditor g.drawing-strokes")!).display : null,
+    })).catch(() => null);
+    console.error("Drawing save diagnostics:", JSON.stringify({ responses, details }));
+    throw error;
+  } finally {
+    page.off("response", record);
+  }
 }
 
 test.describe.configure({ mode: "default" });
@@ -190,6 +212,9 @@ test.beforeAll(async () => {
 
 test.beforeEach(async ({ page }) => {
   page.on("pageerror", (error) => console.error("drawing browser error:", error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error" || message.type() === "warning") console.error("drawing browser console:", message.text());
+  });
   main = await startInstance({});
   owner = apiClient(main.url);
   await owner.json("POST", "/api/auth/bootstrap", OWNER);
@@ -900,6 +925,8 @@ test("8. archive export and import restore Notes ink on the imported stories", a
 	expect(importedImageDoc.layout.contentFingerprint).toBe(fnvFingerprint(importedImageRow.body));
 	expect(importedImageDoc.layout.revision).toBe(5);
 	expect(importedImageDoc.layout.reference.geometryFingerprint).toMatch(/^fnv1a64:[0-9a-f]{16}$/);
+	await expectInkDisplayed(page, 1);
+	await expect(page.locator(".notes-ink-notice")).toBeHidden();
 	const importedInkGeometry = await page.evaluate(() => {
 	  const svg = document.querySelector<SVGSVGElement>("#todoBodyEditor svg.notes-ink-layer")!;
 	  const group = svg.querySelector<SVGGElement>("g.drawing-strokes")!;
@@ -1528,6 +1555,10 @@ test("14c. narrow displays wrap wide Live tables without widening the Notes moda
 test("14d. Mermaid renders in Live, gates pending Draw, and preserves qualified handwriting", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
   const page = await context.newPage();
+  page.on("pageerror", (error) => console.error("Mermaid browser error:", error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error" || message.type() === "warning") console.error("Mermaid browser console:", message.text());
+  });
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   let requested = false;
