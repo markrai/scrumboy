@@ -703,6 +703,7 @@ test("7. read-only members and public visitors see the ink without drawing contr
   await openStory(viewerPage, main, "Shared ink");
   await expect(viewerPage.locator(`${NOTES_INK} g.drawing-strokes path`)).toHaveCount(1);
   await expect(viewerPage.locator("#todoBodyDrawTab")).toBeDisabled();
+  await expect(viewerPage.locator("#todoBodyToggle")).toBeHidden();
   await expect(viewerPage.locator(".notes-ink-tools")).toBeHidden();
   await expect(viewerPage.locator(".notes-ink-notice__inspect, .notes-ink-notice__clear").filter({ visible: true })).toHaveCount(0);
   await expect(viewerPage.locator(NOTES_INK)).not.toHaveClass(/notes-ink-layer--drawing/);
@@ -1312,6 +1313,7 @@ test("15. disabling drawing hides the UI but preserves every stored drawing and 
   await expect(widget.locator("svg")).toHaveCount(0);
   await expect(page.locator("#todoBodyEditor svg.notes-ink-layer g.drawing-strokes path")).toHaveCount(0);
   await expect(page.locator("#todoBodyDrawTab")).toBeDisabled();
+  await expect(page.locator("#todoBodyToggle")).toBeHidden();
   await expect(page.locator(".notes-ink-tools:visible")).toHaveCount(0);
   await expect(page.locator("#todoInsertDrawingBtn")).toHaveCount(0);
   await page.locator("#todoTitle").fill("Annotated renamed");
@@ -1361,6 +1363,28 @@ test("16. drawing remains available with Markdown and inline images disabled", a
   await openStory(page, main, "Plain text and ink");
   await expect(inkPaths(page)).toHaveCount(1);
   expect(await editorText(page)).toBe("**literal**");
+});
+
+test("17. disabling both Markdown and drawing leaves only the editable textarea", async ({ page }) => {
+  const dataDir = main.dataDir;
+  const inkBefore = query<{ todo_id: number; data: string }>(main, "SELECT todo_id, data FROM todo_notes_ink ORDER BY todo_id");
+  await stopInstance(main);
+  instances.splice(instances.indexOf(main), 1);
+  main = await startInstance({ SCRUMBOY_MARKDOWN_NOTES_ENABLED: "0", SCRUMBOY_DRAWING_ENABLED: "0", SCRUMBOY_INLINE_IMAGES_ENABLED: "0" }, dataDir);
+  owner = apiClient(main.url);
+  await owner.json("POST", "/api/auth/login", { email: OWNER.email, password: OWNER.password });
+  await signIn(page);
+  await openStory(page, main, "Plain text and ink");
+  await expect(page.locator("#todoBodyToggle")).toBeHidden();
+  await expect(page.locator("#todoBodyEditor")).toBeHidden();
+  await expect(page.locator("#todoBody")).toBeVisible();
+  await expect(page.locator("#todoBody")).toBeEditable();
+  await expect(page.locator("#todoBody")).toHaveValue("**literal**");
+  await expect(page.locator("#todoBodyPreviewButton, #todoBodyPreviewTab, #todoBodyPreview")).toHaveCount(0);
+  await page.locator("#todoBody").fill("**literal**\nPlain addition");
+  await saveStory(page);
+  expect(await storyBody("Plain text and ink")).toBe("**literal**\nPlain addition");
+  expect(query<{ todo_id: number; data: string }>(main, "SELECT todo_id, data FROM todo_notes_ink ORDER BY todo_id")).toEqual(inkBefore);
 });
 
 function toBrowserCookies(cookies: Cookie[]) {

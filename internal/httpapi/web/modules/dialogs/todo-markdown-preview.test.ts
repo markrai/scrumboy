@@ -155,6 +155,24 @@ describe("todo notes modes and cached preview controls", () => {
     expect(document.getElementById("todoBodyPreview")).toBeNull();
   });
 
+  it("normalizes pre-Live cached shells to exactly two controls without resurrecting Preview", async () => {
+    const toggle = document.getElementById("todoBodyToggle")!;
+    toggle.setAttribute("role", "tablist");
+    toggle.innerHTML = '<button id="todoBodyWriteTab" role="tab">markdown</button><button id="todoBodyPreviewTab" role="tab">preview</button>';
+    mockTodoModule(true);
+    const { openTodoDialog } = await import("./todo.js");
+    await openTodoDialog({ mode: "create", role: "maintainer" });
+    expect(toggle.getAttribute("role")).toBe("group");
+    expect(Array.from(toggle.querySelectorAll("button")).map((button) => button.id)).toEqual(["todoBodyLiveTab", "todoBodyDrawTab"]);
+    expect(toggle.querySelector('[role="tab"]')).toBeNull();
+    expect(toggle.hidden).toBe(true);
+    expect(document.getElementById("todoBodyPreviewButton")).toBeNull();
+    expect(document.getElementById("todoBodyPreview")).toBeNull();
+    expect((document.getElementById("todoBody") as HTMLTextAreaElement).hidden).toBe(false);
+    await openTodoDialog({ mode: "create", role: "maintainer" });
+    expect(toggle.querySelectorAll("button")).toHaveLength(2);
+  });
+
   it("retains exact title and Markdown source, including rich content, without CodeMirror", async () => {
     mockTodoModule(true, true);
     const { openTodoDialog, getTodoNotesValue } = await import("./todo.js");

@@ -6,12 +6,7 @@ import {
   restoreTodoBtn,
   shareTodoBtn,
   todoBody,
-  todoBodyDrawTab,
-  todoBodyLiveTab,
-  todoBodyPreview,
-  todoBodyPreviewButton,
   todoBodyToggle,
-  todoBodyWriteTab,
   todoDialog,
   todoDialogTitle,
   todoEstimationField,
@@ -108,6 +103,8 @@ type TodoDialogSnapshot = {
 
 let todoNotesMode: TodoNotesMode = "live";
 let todoNotesControlsBound = false;
+let todoBodyLiveTab: HTMLButtonElement | null = null;
+let todoBodyDrawTab: HTMLButtonElement | null = null;
 let todoImageUploader: TodoImageUploader | null = null;
 let todoImageContext: ImageUploadContext | null = null;
 // Visual notes editor (persistent CodeMirror with optional Live formatting and inline widgets),
@@ -462,16 +459,18 @@ function syncTodoNotesModeUI(): void {
   if (todoBody) (todoBody as HTMLTextAreaElement).hidden = todoNotesVisual;
   if (editorHost) editorHost.hidden = !todoNotesVisual;
   todoNotesInk?.layout();
-  const liveAvailable = editorModesEnabled;
-  const drawAvailable = editorModesEnabled && todoDrawModeAvailable && !isTodoImageUploadPending() && !!todoNotesInk && todoNotesInk.layoutState() !== "incompatible";
   const selectorVisible = editorModesEnabled && getDrawingEnabled() && todoDrawingsEditable;
+  const liveAvailable = selectorVisible;
+  const drawAvailable = selectorVisible && todoDrawModeAvailable && !isTodoImageUploadPending() && !!todoNotesInk && todoNotesInk.layoutState() !== "incompatible";
   if (todoBodyToggle) (todoBodyToggle as HTMLElement).hidden = !selectorVisible;
   if (todoBodyLiveTab && selectorVisible) {
-    const key = getMarkdownNotesEnabled() ? "todo.notes.live" : "todo.notes.text";
+    const key = todoNotesPresentation().liveFormatting ? "todo.notes.live" : "todo.notes.text";
     const liveTab = todoBodyLiveTab as HTMLElement;
     const liveLabel = t(key);
     if (liveTab.getAttribute("data-i18n-text") !== key) liveTab.setAttribute("data-i18n-text", key);
     if (liveTab.textContent !== liveLabel) liveTab.textContent = liveLabel;
+    const drawLabel = drawingText("todo.notes.draw", "draw");
+    if (todoBodyDrawTab && todoBodyDrawTab.textContent !== drawLabel) todoBodyDrawTab.textContent = drawLabel;
   }
   if (todoNotesMode === "draw" && !drawAvailable) todoNotesMode = "live";
   if (todoNotesMode !== "draw") todoNotesInk?.setDrawing(false);
@@ -576,11 +575,38 @@ function bindTodoNotesControls(): void {
   }
   todoNotesControlsBound = true;
 
-  todoBodyWriteTab?.remove();
-  todoBodyPreviewButton?.remove();
-  if (todoBodyPreview) {
-    releaseMarkdownPreviewResources(todoBodyPreview as HTMLElement);
-    todoBodyPreview.remove();
+  for (const id of ["todoBodyWriteTab", "todoBodyPreviewTab", "todoBodyPreviewButton"]) {
+    document.getElementById(id)?.remove();
+  }
+  const legacyPreview = document.getElementById("todoBodyPreview");
+  if (legacyPreview) {
+    releaseMarkdownPreviewResources(legacyPreview);
+    legacyPreview.remove();
+  }
+
+  if (todoBodyToggle) {
+    todoBodyToggle.setAttribute("role", "group");
+    if (!todoBodyToggle.hasAttribute("aria-label")) todoBodyToggle.setAttribute("aria-label", "Notes editor mode");
+    todoBodyToggle.setAttribute("data-i18n-aria-label", "todo.notes.modeLabel");
+    const ensureModeButton = (id: string, active: boolean): HTMLButtonElement => {
+      const existing = document.getElementById(id);
+      const button = existing instanceof HTMLButtonElement ? existing : document.createElement("button");
+      if (existing && existing !== button) existing.remove();
+      button.id = id;
+      button.type = "button";
+      button.classList.add("todo-notes-tab");
+      button.classList.toggle("is-active", active);
+      button.removeAttribute("role");
+      button.removeAttribute("aria-selected");
+      button.setAttribute("aria-pressed", String(active));
+      button.hidden = true;
+      todoBodyToggle.append(button);
+      return button;
+    };
+    todoBodyLiveTab = ensureModeButton("todoBodyLiveTab", true);
+    todoBodyDrawTab = ensureModeButton("todoBodyDrawTab", false);
+    if (!todoBodyDrawTab.textContent) todoBodyDrawTab.textContent = "draw";
+    todoBodyDrawTab.setAttribute("data-i18n-text", "todo.notes.draw");
   }
   if (todoBodyLiveTab) {
     (todoBodyLiveTab as HTMLButtonElement).addEventListener("click", () => {
