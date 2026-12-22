@@ -2,6 +2,12 @@
 
 > **Upgrades:** No breaking changes for **3.7.0 ≤ v ≤ 3.42.x** unless noted below. Notable upgrade impact: **3.22.0** (MCP/OAuth), **3.24.0** (MCP tool names), **3.26.0** (MCP project tags), **3.29.0** (MCP JSON-RPC error/`board_get` identity), **3.30.0** (reversible per-project sprint capability), **3.31.0** (per-project priority tiers), **3.33.0** (Agenda ICS feeds need `SCRUMBOY_ENCRYPTION_KEY`), **3.33.12** (webhook destinations must be publicly routable), **3.35.0** (backup format 1.2; Trello closed-card titles), **3.41.0** (`.sbz` archive format 1.4; older versions cannot import new archives) - see those releases.
 
+## [3.49.1] - 2026-12-22
+
+### Security
+
+- **npm dependency remediation** - Pin Mermaid's transitive `es-toolkit` dependency to `1.53.1` (GHSA-mc5p-3gj7-h877), the frontend test dependency `parse5` to `8.1.1` (GHSA-wp8c-jm64-5g84), and the Capacitor development-tool dependency `plist` to `5.1.2` (GHSA-rwwr-mcmf-whxp and CVE-2026-148718). The Capacitor workspace now declares the documented Android build Node.js requirement (`^22.13.0 || >=24.0.0`) to support CommonJS consumers of the ESM plist package.
+
 ## [3.49.0] - 2026-12-21
 
 ### Added
