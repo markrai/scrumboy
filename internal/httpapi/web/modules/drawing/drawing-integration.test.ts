@@ -175,6 +175,12 @@ describe("dialog drawing session", () => {
       .toEqual([[22, 60, 0.5], [50, 60, 0.7]]);
     expect(projectNotesInkResponsiveGeometry(valid.layout, { ...current, body: "Other" }, base.strokes, reference)).toBeNull();
     expect(projectNotesInkResponsiveGeometry(valid.layout, { ...current, characters: [] }, base.strokes, reference)).toBeNull();
+    for (const body of ["Text\n| A | B |\n| - | - |\n| C | D |", "Text\n```mermaid\ngraph TD\nA-->B\n```", "Text\n![image](/api/example)", "Text\n**Bold**"]) {
+      const rich = { ...snapshot, body };
+      const layout = { ...valid.layout, contentFingerprint: notesInkContentFingerprint(body) };
+      expect(captureNotesInkResponsiveGeometry(rich, layout, base.strokes)).toBeNull();
+      expect(projectNotesInkResponsiveGeometry(layout, rich, base.strokes, reference)).toBeNull();
+    }
     for (const responsive of [null, { ...proof, version: 2 }, { ...proof, extra: true },
       { ...proof, lines: [] }, { ...proof, lines: [{ ...proof.lines[0], carets: [10, null] }] },
       { ...proof, lines: [{ ...proof.lines[0], carets: [10, 10] }] },

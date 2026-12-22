@@ -600,6 +600,13 @@ export function mountNotesInk(host) {
         layout();
         host.onChange?.();
     };
+    const releaseEmptyLayout = () => {
+        if (strokes.length === 0 && sourceDocument?.version === 2) {
+            sourceDocument = null;
+            appendProof = null;
+            inspectRetained = false;
+        }
+    };
     const pushHistory = () => {
         past.push(snapshot());
         if (past.length > 100)
@@ -682,6 +689,7 @@ export function mountNotesInk(host) {
                 past.shift();
             future = [];
             eraseSnapshot = null;
+            releaseEmptyLayout();
             changed();
         },
         onEraseCancel: () => {
@@ -786,6 +794,7 @@ export function mountNotesInk(host) {
             return;
         pushHistory();
         strokes = [];
+        releaseEmptyLayout();
         changed();
     });
     const isDirty = () => {

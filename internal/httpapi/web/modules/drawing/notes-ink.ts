@@ -648,6 +648,14 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
     host.onChange?.();
   };
 
+  const releaseEmptyLayout = () => {
+    if (strokes.length === 0 && sourceDocument?.version === 2) {
+      sourceDocument = null;
+      appendProof = null;
+      inspectRetained = false;
+    }
+  };
+
   const pushHistory = () => {
     past.push(snapshot());
     if (past.length > 100) past.shift();
@@ -718,6 +726,7 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
       if (past.length > 100) past.shift();
       future = [];
       eraseSnapshot = null;
+      releaseEmptyLayout();
       changed();
     },
     onEraseCancel: () => {
@@ -817,6 +826,7 @@ export function mountNotesInk(host: NotesInkHost): NotesInkController {
     if (strokes.length === 0) return;
     pushHistory();
     strokes = [];
+    releaseEmptyLayout();
     changed();
   });
 
