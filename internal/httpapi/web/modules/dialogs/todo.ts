@@ -178,7 +178,6 @@ function ensureTodoNotesInk(): NotesInkController | null {
     scroller: todoNotesEditor.scroller,
     content: todoNotesEditor.content,
     toolsHost,
-    recoveryHost: todoBodyToggle?.parentElement ?? toolsHost,
     onChange: () => {
       syncTodoNotesModeUI();
     },
@@ -453,7 +452,7 @@ function syncTodoNotesModeUI(): void {
   todoNotesInk?.layout();
   const selectorVisible = editorModesEnabled && getDrawingEnabled() && todoDrawingsEditable;
   const liveAvailable = selectorVisible;
-  const drawAvailable = selectorVisible && todoDrawModeAvailable && !isTodoImageUploadPending() && !!todoNotesInk && todoNotesInk.layoutState() !== "incompatible";
+  const drawAvailable = selectorVisible && todoDrawModeAvailable && !isTodoImageUploadPending() && !!todoNotesInk;
   if (todoBodyToggle) (todoBodyToggle as HTMLElement).hidden = !selectorVisible;
   if (todoBodyLiveTab && selectorVisible) {
     const key = todoNotesPresentation().liveFormatting ? "todo.notes.live" : "todo.notes.text";

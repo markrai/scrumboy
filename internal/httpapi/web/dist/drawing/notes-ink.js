@@ -1,5 +1,4 @@
 import { hasI18nKey, t } from "../i18n/index.js";
-import { showConfirmDialog } from "../utils.js";
 import { findErasedStrokeIds } from "./drawing-eraser.js";
 import { freezeImageCapture } from "./drawing-math.js";
 import { DRAWING_COLORS, DRAWING_SIZES } from "./drawing-palette.js";
@@ -83,6 +82,7 @@ export function mountNotesInk(host) {
     let past = [];
     let future = [];
     let eraseSnapshot = null;
+    let eraseNeedsAdoption = false;
     let editable = false;
     let locked = false;
     let drawing = false;
@@ -284,25 +284,24 @@ export function mountNotesInk(host) {
         if (requiresLayoutAdoption(context))
             return context?.stable && measuredSurface(context) ? "legacy" : "unstable";
         if (sourceDocument?.version === 2) {
-            if (!context)
+            if (!context || !measuredSurface(context))
                 return "unstable";
+            const fallback = context.stable ? "incompatible" : "unstable";
             const layout = sourceDocument.layout;
             if (layout.kind !== context.kind || renderingChanged(context))
-                return "incompatible";
+                return fallback;
             const matchesContent = layout.contentFingerprint === context.contentFingerprint && layout.reference.lineCount === context.lineCount;
             if (!matchesContent && strokes.length > 0 && !appendProof)
-                return "incompatible";
-            if (!measuredSurface(context))
-                return "unstable";
+                return fallback;
             const resolved = resolveV2Ink(context);
             if (!resolved)
-                return "incompatible";
+                return fallback;
             onResolved?.(resolved);
             return "compatible";
         }
         return measuredSurface(context) ? "compatible" : "unstable";
     };
-    const acceptsInk = (state) => state === "legacy" || state === "compatible" || state === "empty";
+    const acceptsInk = (state) => state !== "unstable";
     const notifyLayoutState = () => {
         if (currentLayoutState === notifiedLayoutState)
             return;
@@ -423,12 +422,9 @@ export function mountNotesInk(host) {
     const redoBtn = makeButton(createLucideIcon("redo-2", 18), "notes-ink-tools__redo", redoLabel);
     const clearBtn = makeButton(createLucideIcon("trash-2", 18), "notes-ink-tools__clear", clearLabel);
     tools.append(undoBtn, redoBtn, clearBtn);
-    const clearRetainedBtn = makeButton(createLucideIcon("trash-2", 18), "notes-ink-notice__clear", clearLabel);
-    clearRetainedBtn.hidden = true;
     if (host.toolsHost)
         host.toolsHost.appendChild(tools);
     (host.noticeHost ?? host.toolsHost)?.appendChild(notice);
-    (host.recoveryHost ?? host.toolsHost)?.appendChild(clearRetainedBtn);
     const currentStyle = () => ({
         tool: tool === "highlighter" ? "highlighter" : "pen",
         color,
@@ -498,10 +494,6 @@ export function mountNotesInk(host) {
     const syncNotice = () => {
         if (svg.dataset.layoutState !== currentLayoutState)
             svg.dataset.layoutState = currentLayoutState;
-        const recoveryAvailable = strokes.length > 0 && sourceDocument?.version === 2 &&
-            currentLayoutState === "incompatible" && editable && !locked;
-        if (clearRetainedBtn.hidden === recoveryAvailable)
-            clearRetainedBtn.hidden = !recoveryAvailable;
         if (strokeGroup.style.display)
             strokeGroup.style.display = "";
         const reflowed = strokes.length > 0 && (sourceDocument?.version === 2
@@ -513,7 +505,7 @@ export function mountNotesInk(host) {
     };
     const syncDrawingState = (measurable) => {
         const compatible = acceptsInk(currentLayoutState);
-        if (!editable || locked || currentLayoutState === "incompatible")
+        if (!editable || locked)
             drawingRequested = false;
         const next = drawingRequested && measurable && compatible;
         if (drawing && !next && pointer.isActive())
@@ -598,9 +590,10 @@ export function mountNotesInk(host) {
         if (outcome.status !== "finished")
             return;
         const context = currentLayoutContext();
-        if (!drawing || !acceptsInk(computeLayoutState(context)))
+        const state = computeLayoutState(context);
+        if (!drawing || !acceptsInk(state))
             return;
-        const adopt = requiresLayoutAdoption(context);
+        const adopt = state === "incompatible" || requiresLayoutAdoption(context);
         const resolved = !adopt && sourceDocument?.version === 2 && context ? resolveV2Ink(context) : null;
         if (!adopt && sourceDocument?.version === 2 && !resolved)
             return;
@@ -652,14 +645,17 @@ export function mountNotesInk(host) {
         onOutcome,
         onErase: (x, y, rx, ry) => {
             const context = currentLayoutContext();
-            if (!drawing || !acceptsInk(computeLayoutState(context)))
+            const state = computeLayoutState(context);
+            if (!drawing || !acceptsInk(state))
                 return;
-            const display = visibleStrokes(context);
+            const display = state === "compatible" ? visibleStrokes(context) : strokes;
             const hits = findErasedStrokeIds(display, x, y, rx, ry);
             if (hits.length === 0)
                 return;
-            if (!eraseSnapshot)
+            if (!eraseSnapshot) {
                 eraseSnapshot = snapshot();
+                eraseNeedsAdoption = state === "incompatible" || requiresLayoutAdoption(context);
+            }
             const remove = new Set(hits);
             const projected = display !== strokes;
             strokes = strokes.filter((s) => !remove.has(s.id));
@@ -669,7 +665,7 @@ export function mountNotesInk(host) {
             if (!eraseSnapshot)
                 return;
             const context = currentLayoutContext();
-            if (strokes.length && requiresLayoutAdoption(context)) {
+            if (strokes.length && (eraseNeedsAdoption || requiresLayoutAdoption(context))) {
                 const proposed = buildCurrentDocument(strokes, context);
                 const document = proposed ? withResponsiveGeometry(proposed, context) : null;
                 if (!document || documentBytes(document) > MAX_NOTES_INK_BYTES) {
@@ -746,25 +742,6 @@ export function mountNotesInk(host) {
         drawingRequested = on && editable && !locked;
         layout();
     };
-    clearRetainedBtn.addEventListener("click", () => {
-        if (computeLayoutState() !== "incompatible" || sourceDocument?.version !== 2 || !editable || locked)
-            return;
-        const expected = sourceDocument;
-        const expectedRevision = rev;
-        clearRetainedBtn.disabled = true;
-        void showConfirmDialog(label("drawing.notesClearRetainedConfirm", "Clear the retained handwriting? This removes the strokes only when you save this story."), clearLabel, clearLabel, "danger").then((confirmed) => {
-            if (!confirmed || destroyed || !editable || locked || sourceDocument !== expected || rev !== expectedRevision)
-                return;
-            pushHistory();
-            sourceDocument = null;
-            appendProof = null;
-            strokes = [];
-            changed();
-        }).finally(() => {
-            if (!destroyed)
-                clearRetainedBtn.disabled = false;
-        });
-    });
     undoBtn.addEventListener("click", () => {
         const prev = past.pop();
         if (!prev)
@@ -877,7 +854,6 @@ export function mountNotesInk(host) {
             svg.remove();
             tools.remove();
             notice.remove();
-            clearRetainedBtn.remove();
             scroller.classList.remove("notes-ink-host", "notes-ink-host--drawing");
         },
     };

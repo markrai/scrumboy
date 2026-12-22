@@ -104,7 +104,6 @@ function ensureTodoNotesInk() {
         scroller: todoNotesEditor.scroller,
         content: todoNotesEditor.content,
         toolsHost,
-        recoveryHost: todoBodyToggle?.parentElement ?? toolsHost,
         onChange: () => {
             syncTodoNotesModeUI();
         },
@@ -372,7 +371,7 @@ function syncTodoNotesModeUI() {
     todoNotesInk?.layout();
     const selectorVisible = editorModesEnabled && getDrawingEnabled() && todoDrawingsEditable;
     const liveAvailable = selectorVisible;
-    const drawAvailable = selectorVisible && todoDrawModeAvailable && !isTodoImageUploadPending() && !!todoNotesInk && todoNotesInk.layoutState() !== "incompatible";
+    const drawAvailable = selectorVisible && todoDrawModeAvailable && !isTodoImageUploadPending() && !!todoNotesInk;
     if (todoBodyToggle)
         todoBodyToggle.hidden = !selectorVisible;
     if (todoBodyLiveTab && selectorVisible) {

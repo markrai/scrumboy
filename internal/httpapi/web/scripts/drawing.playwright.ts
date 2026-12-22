@@ -630,7 +630,7 @@ test("2. text stays visible under ink, modes switch without losing ink, and typi
   expect(await inkPaths(page).evaluateAll((paths) => paths.map((path) => path.getAttribute("d")))).toEqual(originalPaths);
   await expect.poll(painted).toBe(true);
   expect(Math.abs(await editorOffset() - initialOffset)).toBeLessThan(1);
-  await expect(page.locator("#todoBodyDrawTab")).toBeDisabled();
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
   await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
   expect(await editorText(page)).toBe("Alpha line\nBeta line\nGamma line");
   await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
@@ -697,7 +697,7 @@ test("2a. safe appended prose preserves saved strokes and rebinds the content id
   expect(await inkPaths(page).first().getAttribute("d")).toBe(originalPath);
 });
 
-test("2b. incompatible handwriting stays visible and can be deliberately cleared, cancelled, and safely redrawn", async ({ page }) => {
+test("2b. incompatible handwriting stays editable without clearing, and cancelled edits preserve stored ink", async ({ page }) => {
   await signIn(page);
   await owner.json("POST", `/api/board/${slug}/todos`, { title: "Recover retained ink", body: "Original geometry" });
   await openStory(page, main, "Recover retained ink");
@@ -719,28 +719,30 @@ test("2b. incompatible handwriting stays visible and can be deliberately cleared
   await expect(page.locator(NOTES_INK)).toHaveAttribute("data-layout-state", "incompatible");
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
   await expectInkDisplayed(page, 1);
-  await expect(page.locator(".notes-ink-notice__clear")).toBeVisible();
-  await page.locator(".notes-ink-notice__clear").click();
-  await page.locator("#confirmDialogCancel").click();
-  await expect(page.locator(".notes-ink-notice__clear")).toBeVisible();
-
-  await page.locator(".notes-ink-notice__clear").click();
-  await page.locator("#confirmDialogConfirm").click();
-  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
+  await expect(page.locator(".notes-ink-notice__clear")).toHaveCount(0);
+  await enableNotesInk(page);
+  await expect(page.locator(".notes-ink-tools")).toBeVisible();
+  await expectInkDisplayed(page, 1);
+  await page.locator(".notes-ink-tools__clear").click();
+  await expect(inkPaths(page)).toHaveCount(0);
+  await page.locator(".notes-ink-tools__undo").click();
+  await expectInkDisplayed(page, 1);
+  await drawStroke(page, NOTES_SCROLLER, [0.25, 0.35], [0.7, 0.45]);
+  await expectInkDisplayed(page, 2);
   await page.locator("#closeTodoBtn").click();
   await page.locator("#confirmDialogConfirm").click();
   await expect(page.locator("#todoDialog")).toBeHidden();
   expect(inkFor("Recover retained ink")!.data).toBe(originalInk);
 
   await openStory(page, main, "Recover retained ink");
-  await page.locator(".notes-ink-notice__clear").click();
-  await page.locator("#confirmDialogConfirm").click();
   await enableNotesInk(page);
   await drawStroke(page, NOTES_SCROLLER, [0.25, 0.35], [0.7, 0.45]);
+  await expectInkDisplayed(page, 2);
   await saveStory(page);
   const replacement = JSON.parse(inkFor("Recover retained ink")!.data);
   expect(replacement.version).toBe(2);
-  expect(replacement.strokes).toHaveLength(1);
+  expect(replacement.strokes).toHaveLength(2);
+  expect(replacement.strokes[0]).toEqual(JSON.parse(originalInk).strokes[0]);
   expect(replacement.layout.contentFingerprint).toBe(fnvFingerprint("Original geometry changed"));
 });
 
@@ -979,7 +981,8 @@ test("8. archive export and import restore Notes ink on the imported stories", a
 	await expect(page.locator(NOTES_INK)).toHaveAttribute("data-layout-state", "incompatible");
 	await expectInkDisplayed(page, 1);
 	await expect(page.locator(".notes-ink-notice")).toBeHidden();
-	await expect(page.locator(".notes-ink-notice__clear")).toBeVisible();
+	await expect(page.locator(".notes-ink-notice__clear")).toHaveCount(0);
+	await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
 	await page.goto(`${main.url}/${copy.slug}`);
 	await page.locator(".card[data-todo-local-id]", { hasText: "Image sketch" }).first().click();
 	const importedImage = page.locator("#todoBodyEditor .todo-notes-image img").first();
@@ -1104,7 +1107,14 @@ test("10. mobile viewport (simulated touch): Notes handwriting works with touch-
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   await context.addCookies(toBrowserCookies(owner.cookies()));
   const page = await context.newPage();
-  await owner.json("POST", `/api/board/${slug}/todos`, { title: "Phone notes", body: "Short" });
+  await owner.json("POST", `/api/board/${slug}/todos`, {
+    title: "Phone notes", body: "Short",
+    notesInk: { version: 2, layout: {
+      kind: "live-markdown", revision: 5, contentFingerprint: fnvFingerprint("Short"),
+      reference: { width: 685, height: 300, lineCount: 1, geometryFingerprint: "fnv1a64:0123456789abcdef" },
+    }, strokes: [inkStroke([[20, 20], [200, 40]])] },
+  });
+  const original = inkFor("Phone notes")!.data;
   await page.goto(`${main.url}/${slug}`);
   await page.locator(".card[data-todo-local-id]", { hasText: "Phone notes" }).first().click();
   await expect(page.locator("#todoDialog")).toBeVisible();
@@ -1112,10 +1122,31 @@ test("10. mobile viewport (simulated touch): Notes handwriting works with touch-
   await expect(toggle).toBeEnabled();
   const toggleBox = (await toggle.boundingBox())!;
   expect(toggleBox.width).toBeGreaterThanOrEqual(40);
+  await expect(page.locator(NOTES_INK)).toHaveAttribute("data-layout-state", "incompatible");
+  await expect(page.locator(".notes-ink-notice__clear")).toHaveCount(0);
+  await expectInkDisplayed(page, 1);
   await toggle.tap();
   await expect(page.locator(NOTES_INK)).toHaveClass(/notes-ink-layer--drawing/);
   await expect(page.locator(NOTES_INK)).toHaveCSS("touch-action", "none");
   const toolbar = page.locator(".notes-ink-tools");
+  await expect(toolbar).toHaveCSS("display", "grid");
+  await expect(toolbar.locator(".notes-ink-tools__tool--pen")).toBeEnabled();
+  await page.locator(NOTES_INK).evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const fire = (type: string, x: number, y: number) =>
+      el.dispatchEvent(new PointerEvent(type, { pointerId: 21, pointerType: "touch", isPrimary: true, clientX: r.left + x, clientY: r.top + y, bubbles: true, cancelable: true }));
+    fire("pointerdown", 30, 60);
+    for (let i = 1; i <= 10; i += 1) fire("pointermove", 30 + i * 15, 60 + i * 6);
+    fire("pointerup", 180, 120);
+  });
+  await expect(inkPaths(page)).toHaveCount(2);
+  await saveStory(page);
+  const stored = inkFor("Phone notes")!.data;
+  const saved = JSON.parse(stored);
+  expect(saved.strokes).toHaveLength(2);
+  expect(saved.strokes[0]).toEqual(JSON.parse(original).strokes[0]);
+  await openStory(page, main, "Phone notes");
+  await enableNotesInk(page);
   const primary = ["pen", "highlighter", "eraser", "2", "4", "8", "16"];
   const secondary = ["#e11d48", "#f59e0b", "#16a34a", "#2563eb", "#7c3aed", "#111827", "#ffffff", "undo", "redo", "clear"];
   for (const width of [320, 360, 390, 430, 767]) {
@@ -1158,18 +1189,10 @@ test("10. mobile viewport (simulated touch): Notes handwriting works with touch-
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(toolbar).toHaveCSS("display", "grid");
   await expect(page.locator(NOTES_INK)).toHaveClass(/notes-ink-layer--drawing/);
-  await page.locator(NOTES_INK).evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    const fire = (type: string, x: number, y: number) =>
-      el.dispatchEvent(new PointerEvent(type, { pointerId: 21, pointerType: "touch", isPrimary: true, clientX: r.left + x, clientY: r.top + y, bubbles: true, cancelable: true }));
-    fire("pointerdown", 30, 60);
-    for (let i = 1; i <= 10; i += 1) fire("pointermove", 30 + i * 15, 60 + i * 6);
-    fire("pointerup", 180, 120);
-  });
-  await expect(page.locator(`${NOTES_INK} g.drawing-strokes path`)).toHaveCount(1);
-  await page.locator("#saveTodoBtn").click();
+  await expectInkDisplayed(page, 2);
+  await page.locator("#closeTodoBtn").click();
   await expect(page.locator("#todoDialog")).toBeHidden();
-  expect(JSON.parse(inkFor("Phone notes")!.data).strokes).toHaveLength(1);
+  expect(inkFor("Phone notes")!.data).toBe(stored);
   await context.close();
 });
 
@@ -1634,7 +1657,7 @@ test("14a. Live tables render as rows and columns, edit as exact source, and kee
   await expect(page.locator(NOTES_INK)).toHaveAttribute("data-layout-state", "incompatible");
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
   await expectInkDisplayed(page, 1);
-  await expect(page.locator("#todoBodyDrawTab")).toBeDisabled();
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
   await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
@@ -1679,7 +1702,7 @@ test("14b. revision 3 handwriting over a table remains visible and is never rewr
   await expect(page.locator(NOTES_INK)).toHaveAttribute("data-layout-state", "incompatible");
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
   await expectInkDisplayed(page, 1);
-  await expect(page.locator("#todoBodyDrawTab")).toBeDisabled();
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
   await saveStory(page);
   expect(inkFor("Revision 3 table ink")!.data).toBe(original);
   expect(await storyBody("Revision 3 table ink")).toBe(body);

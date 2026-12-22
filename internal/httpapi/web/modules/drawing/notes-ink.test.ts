@@ -507,7 +507,7 @@ describe("notes ink surface", () => {
 	  await flush();
 	  ink.layout();
 	  expect(ink.layoutState()).toBe("incompatible");
-	  expect(ink.canDraw()).toBe(false);
+	  expect(ink.canDraw()).toBe(true);
 	  expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("");
 	  expect(toolsHost.querySelector<HTMLElement>(".notes-ink-notice")!.hidden).toBe(true);
       expect(svg().dataset.layoutState).toBe("incompatible");
@@ -843,7 +843,7 @@ describe("notes ink surface", () => {
     ink.setDocument(previous);
     ink.layout();
     expect(ink.layoutState()).toBe("incompatible");
-    expect(ink.canDraw()).toBe(false);
+    expect(ink.canDraw()).toBe(true);
     expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("");
     expect(toolsHost.querySelector<HTMLElement>(".notes-ink-notice")!.hidden).toBe(true);
     expect(svg().dataset.layoutState).toBe("incompatible");
@@ -852,57 +852,41 @@ describe("notes ink surface", () => {
     expect(ink.getDocument()).toEqual(previous);
   });
 
-  it("lets users view, cancel, clear, undo, and redraw incompatible retained ink", async () => {
+  it("allows drawing on incompatible retained ink without clearing it or rewriting an untouched document", async () => {
     ink.setDrawing(true);
     scrollTo(0);
     draw(60, 60, 160, 60);
     const original = ink.getDocument() as NotesInkDocumentV2;
     ink.setDocument(original);
-
+    ink.setDrawing(false);
     editor.setValue("Changed content with a new layout");
     editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
     await flush();
     ink.layout();
     expect(ink.layoutState()).toBe("incompatible");
-    expect(ink.canDraw()).toBe(false);
-
-    const clearRetained = toolsHost.querySelector<HTMLButtonElement>(".notes-ink-notice__clear")!;
-    expect(clearRetained.hidden).toBe(false);
-    expect(toolsHost.querySelector<HTMLElement>(".notes-ink-notice")!.hidden).toBe(true);
-    expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("");
-
-    clearRetained.click();
-    document.querySelector<HTMLButtonElement>("#confirmDialogCancel")!.click();
-    await flush();
-    expect(ink.hasInk()).toBe(true);
-    expect(ink.saveValue()).toBeUndefined();
-
-    clearRetained.click();
-    document.querySelector<HTMLButtonElement>("#confirmDialogConfirm")!.click();
-    await flush();
-    expect(ink.hasInk()).toBe(false);
     expect(ink.canDraw()).toBe(true);
-    expect(ink.saveValue()).toEqual({ clear: original });
-
-    toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__undo")!.click();
-    expect(ink.hasInk()).toBe(true);
-    expect(ink.layoutState()).toBe("incompatible");
     expect(ink.saveValue()).toBeUndefined();
-
-    clearRetained.click();
-    document.querySelector<HTMLButtonElement>("#confirmDialogConfirm")!.click();
-    await flush();
+    expect(toolsHost.querySelector(".notes-ink-notice__clear")).toBeNull();
     ink.setDrawing(true);
+    expect(ink.isDrawing()).toBe(true);
+    expect(toolsHost.querySelector<HTMLElement>(".notes-ink-tools")!.hidden).toBe(false);
+    expect(ink.saveValue()).toBeUndefined();
     scrollTo(0);
     draw(70, 80, 170, 80);
     const value = ink.saveValue();
     expect(value && "replace" in value ? value.replace.expected : null).toEqual(original);
-    const replacement = value && "replace" in value ? value.replace.document : null;
-    expect(replacement?.strokes).toHaveLength(1);
-    expect(replacement?.version).toBe(2);
-    if (replacement?.version !== 2) throw new Error("expected Notes Ink v2 replacement");
-    expect(replacement.layout.contentFingerprint).not.toBe(original.layout.contentFingerprint);
-
+    const replacement = savedDocument(value) as NotesInkDocumentV2;
+    expect(replacement.version).toBe(2);
+    expect(replacement.strokes).toHaveLength(2);
+    expect(replacement.strokes[0]).toEqual(original.strokes[0]);
+    expect(replacement.layout.contentFingerprint).toBe(notesInkContentFingerprint("Changed content with a new layout"));
+    toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__undo")!.click();
+    expect(ink.getDocument()).toEqual(original);
+    expect(ink.layoutState()).toBe("incompatible");
+    expect(ink.saveValue()).toBeUndefined();
+    expect(ink.isDrawing()).toBe(true);
+    toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__redo")!.click();
+    expect(ink.saveValue()).toEqual(value);
     toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__clear")!.click();
     expect(ink.saveValue()).toEqual({ clear: original });
     toolsHost.querySelector<HTMLButtonElement>(".notes-ink-tools__undo")!.click();

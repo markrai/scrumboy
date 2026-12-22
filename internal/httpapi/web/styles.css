@@ -8275,21 +8275,6 @@ button.omni-tag-pill:focus-visible {
   display: none;
 }
 
-.notes-ink-notice__clear {
-  min-height: 26px;
-  min-width: 26px;
-  border: 0;
-  color: var(--muted);
-}
-
-.notes-ink-notice__clear[hidden] {
-  display: none;
-}
-
-.notes-ink-notice__clear:hover {
-  color: var(--text);
-}
-
 .notes-ink-preview-hint {
   color: var(--muted);
   font-size: var(--fs-12);
