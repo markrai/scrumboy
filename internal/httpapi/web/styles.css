@@ -1280,6 +1280,24 @@ html[data-wallpaper-active] #settingsDialog.dialog {
   width: 100%;
 }
 
+.cm-live-mermaid {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding-block: 0.25em;
+  white-space: pre-wrap;
+}
+
+.cm-live-mermaid pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cm-live-mermaid .todo-mermaid-canvas svg {
+  height: auto;
+  max-width: 100%;
+}
+
 .cm-live-table {
   cursor: text;
   padding-block: 0.25em;
@@ -1543,7 +1561,8 @@ html[data-wallpaper-active] #settingsDialog.dialog {
 }
 
 #todoDialog .todo-markdown-preview .todo-mermaid-host,
-#publicTodoDialog .todo-markdown-preview .todo-mermaid-host {
+#publicTodoDialog .todo-markdown-preview .todo-mermaid-host,
+.cm-live-mermaid .todo-mermaid-host {
   margin: 0 0 var(--s-10);
 }
 
@@ -1588,24 +1607,28 @@ html[data-wallpaper-active] #settingsDialog.dialog {
 }
 
 #todoDialog .todo-markdown-preview .todo-mermaid-status,
-#publicTodoDialog .todo-markdown-preview .todo-mermaid-status {
+#publicTodoDialog .todo-markdown-preview .todo-mermaid-status,
+.cm-live-mermaid .todo-mermaid-status {
   color: var(--muted);
   font-size: var(--fs-12);
   margin: 0 0 var(--s-6);
 }
 
 #todoDialog .todo-markdown-preview .todo-mermaid-status--error,
-#publicTodoDialog .todo-markdown-preview .todo-mermaid-status--error {
+#publicTodoDialog .todo-markdown-preview .todo-mermaid-status--error,
+.cm-live-mermaid .todo-mermaid-status--error {
   color: #ffb4b4;
 }
 
 #todoDialog .todo-markdown-preview .todo-mermaid-status--warning,
-#publicTodoDialog .todo-markdown-preview .todo-mermaid-status--warning {
+#publicTodoDialog .todo-markdown-preview .todo-mermaid-status--warning,
+.cm-live-mermaid .todo-mermaid-status--warning {
   color: #f5c46b;
 }
 
 #todoDialog .todo-markdown-preview .todo-mermaid-canvas,
-#publicTodoDialog .todo-markdown-preview .todo-mermaid-canvas {
+#publicTodoDialog .todo-markdown-preview .todo-mermaid-canvas,
+.cm-live-mermaid .todo-mermaid-canvas {
   background: var(--panel2);
   border: 1px solid var(--border);
   border-radius: var(--radius-10);
@@ -1618,7 +1641,8 @@ html[data-wallpaper-active] #settingsDialog.dialog {
 }
 
 #todoDialog .todo-markdown-preview .todo-mermaid-host--ready .todo-mermaid-canvas,
-#publicTodoDialog .todo-markdown-preview .todo-mermaid-host--ready .todo-mermaid-canvas {
+#publicTodoDialog .todo-markdown-preview .todo-mermaid-host--ready .todo-mermaid-canvas,
+.cm-live-mermaid .todo-mermaid-host--ready .todo-mermaid-canvas {
   background: transparent;
   border: 0;
   font-family: inherit;
@@ -1631,7 +1655,8 @@ html[data-wallpaper-active] #settingsDialog.dialog {
 #todoDialog .todo-markdown-preview .todo-mermaid-host--ready .todo-mermaid-canvas > svg,
 #publicTodoDialog .todo-markdown-preview .todo-mermaid-host--ready .todo-mermaid-canvas > svg,
 #todoDialog .todo-markdown-preview .todo-mermaid-host--ready .todo-mermaid-canvas > iframe,
-#publicTodoDialog .todo-markdown-preview .todo-mermaid-host--ready .todo-mermaid-canvas > iframe {
+#publicTodoDialog .todo-markdown-preview .todo-mermaid-host--ready .todo-mermaid-canvas > iframe,
+.cm-live-mermaid .todo-mermaid-host--ready .todo-mermaid-canvas > iframe {
   background: transparent;
   border: 0;
   display: block;

@@ -160,7 +160,7 @@ function sanitizedDrawings(payload: PublicTodoDrawingPayload | null): Map<string
   return out;
 }
 
-function renderPublicNotesSurface(container: HTMLElement, body: string, ink: NotesInkDocument, drawings: Map<string, DrawingDocument>, inlineImagesEnabled: boolean, markdownEnabled: boolean): void {
+function renderPublicNotesSurface(container: HTMLElement, body: string, ink: NotesInkDocument, drawings: Map<string, DrawingDocument>, inlineImagesEnabled: boolean, markdownEnabled: boolean, mermaidEnabled: boolean): void {
   container.className = 'public-todo__notes public-todo__notes--surface';
   container.replaceChildren();
   let inkController: NotesInkController | undefined;
@@ -168,6 +168,7 @@ function renderPublicNotesSurface(container: HTMLElement, body: string, ink: Not
     parent: container,
     maxLength: Math.max(20000, body.length),
     inlineImagesEnabled,
+    mermaidEnabled: markdownEnabled && mermaidEnabled,
     onLayoutChange: () => inkController?.layout(),
   });
   editor.setDrawingHost({
@@ -210,7 +211,7 @@ async function renderBody(container: HTMLElement, body: string, ctx: PublicTodoD
   const ink = sanitizeNotesInk(payload?.notesInk ?? null);
   if (ink && ink.strokes.length > 0 && notesEditorAvailable()) {
     try {
-      renderPublicNotesSurface(container, body, ink, drawings, !!ctx.inlineImagesEnabled, !!ctx.markdownEnabled);
+      renderPublicNotesSurface(container, body, ink, drawings, !!ctx.inlineImagesEnabled, !!ctx.markdownEnabled, !!ctx.mermaidEnabled);
       return;
     } catch {
       container.className = 'todo-markdown-preview public-todo__notes';

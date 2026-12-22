@@ -33,8 +33,8 @@ const imageRanges = (state: any) => {
   return ranges;
 };
 
-function surface(doc: string, configuration: NotesEditorConfiguration, selection?: any) {
-  const controller = createLiveMarkdownController(CM, imageRanges);
+function surface(doc: string, configuration: NotesEditorConfiguration, selection?: any, mermaidEnabled = false) {
+  const controller = createLiveMarkdownController(CM, imageRanges, { mermaidEnabled });
   const created = CM.EditorState.create({
     doc,
     selection,
@@ -88,6 +88,43 @@ describe("live Markdown rendering revisions", () => {
     "> | a | b |\n> | - | - |", "- | a |\n  | - |",
   ])("report unchanged rendering for %j", (text) => {
     expect(liveRenderingChangedSince(CM, 3, text)).toBe(false);
+  });
+});
+
+describe("live Mermaid decorations", () => {
+  const fence = "```mermaid\ngraph TD\nA-->B\n```";
+  const widgets = (state: any) => decorations(state).filter((value) => value.includes("::```mermaid"));
+
+  it("renders only eligible fences, preserving source and the whole-note budget", () => {
+    holdClock();
+    const doc = [fence, fence, fence, fence, fence, "```js\nconst x = 1;\n```"].join("\n\n");
+    const { state } = surface(doc, STABLE, { anchor: doc.length }, true);
+    expect(widgets(state)).toHaveLength(4);
+    expect(state.doc.toString()).toBe(doc);
+    expect(widgets(surface(doc, STABLE, { anchor: doc.length }, false).state)).toEqual([]);
+    expect(widgets(surface(doc, SOURCE, { anchor: doc.length }, true).state)).toEqual([]);
+    expect(liveRenderingChangedSince(CM, 4, doc, true)).toBe(true);
+    expect(liveRenderingChangedSince(CM, 4, doc, false)).toBe(false);
+    expect(liveRenderingChangedSince(CM, 5, doc, true)).toBe(false);
+  });
+
+  it("reveals the selected fence and promotes a later diagram when the budget changes", () => {
+    holdClock();
+    const doc = Array.from({ length: 5 }, () => fence).join("\n\n") + "\n\nAfter";
+    let { state } = surface(doc, CONTEXTUAL, { anchor: doc.length }, true);
+    expect(widgets(state)).toHaveLength(4);
+    state = state.update({ selection: { anchor: 15 } }).state;
+    expect(widgets(state)).toHaveLength(3);
+    state = state.update({ changes: { from: 0, to: fence.length + 2 }, selection: { anchor: doc.length - fence.length - 2 } }).state;
+    expect(widgets(state)).toHaveLength(4);
+  });
+
+  it("keeps old ink rendering checks conservative and leaves unsupported fences as code", () => {
+    holdClock();
+    const unsafe = "```mermaid\n---\nconfig:\n  securityLevel: loose\n---\ngraph TD\nA-->B\n```";
+    expect(widgets(surface(unsafe, STABLE, { anchor: 0 }, true).state)).toEqual([]);
+    expect(widgets(surface(fence.slice(0, -3), STABLE, { anchor: 0 }, true).state)).toEqual([]);
+    expect(liveRenderingChangedSince(CM, 4, "The word mermaid", true)).toBe(false);
   });
 });
 

@@ -119,7 +119,7 @@ function sanitizedDrawings(payload) {
     }
     return out;
 }
-function renderPublicNotesSurface(container, body, ink, drawings, inlineImagesEnabled, markdownEnabled) {
+function renderPublicNotesSurface(container, body, ink, drawings, inlineImagesEnabled, markdownEnabled, mermaidEnabled) {
     container.className = 'public-todo__notes public-todo__notes--surface';
     container.replaceChildren();
     let inkController;
@@ -127,6 +127,7 @@ function renderPublicNotesSurface(container, body, ink, drawings, inlineImagesEn
         parent: container,
         maxLength: Math.max(20000, body.length),
         inlineImagesEnabled,
+        mermaidEnabled: markdownEnabled && mermaidEnabled,
         onLayoutChange: () => inkController?.layout(),
     });
     editor.setDrawingHost({
@@ -169,7 +170,7 @@ async function renderBody(container, body, ctx, localId) {
     const ink = sanitizeNotesInk(payload?.notesInk ?? null);
     if (ink && ink.strokes.length > 0 && notesEditorAvailable()) {
         try {
-            renderPublicNotesSurface(container, body, ink, drawings, !!ctx.inlineImagesEnabled, !!ctx.markdownEnabled);
+            renderPublicNotesSurface(container, body, ink, drawings, !!ctx.inlineImagesEnabled, !!ctx.markdownEnabled, !!ctx.mermaidEnabled);
             return;
         }
         catch {

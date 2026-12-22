@@ -401,7 +401,7 @@ export function createNotesEditor(opts) {
             EditorView.atomicRanges.of((view) => view.state.field(field).deco),
         ],
     });
-    const liveMarkdown = notesLiveMarkdownAvailable() ? createLiveMarkdownController(CM, (state) => state.field(imageField).refs.map(({ from, to }) => ({ from, to }))) : null;
+    const liveMarkdown = notesLiveMarkdownAvailable() ? createLiveMarkdownController(CM, (state) => state.field(imageField).refs.map(({ from, to }) => ({ from, to })), { mermaidEnabled: opts.mermaidEnabled, onLayoutChange: requestLayoutMeasurement }) : null;
     // ---- uploads in progress: shown at their insertion point, never written into the text ----
     const addPending = StateEffect.define();
     const removePending = StateEffect.define();
@@ -1045,9 +1045,10 @@ export function createNotesEditor(opts) {
                 });
                 const legacyStable = uploads.pending.length === 0 && (refs.length === 0 || !view.contentDOM.querySelector(".todo-notes-image--loading, .todo-notes-image--uploading"));
                 const fonts = document.fonts;
-                const stable = legacyStable && measuredDocument === doc &&
+                const diagrams = kind === "live-markdown" ? liveMarkdown?.diagramGeometry(view) ?? (liveMarkdown ? null : []) : [];
+                const stable = legacyStable && diagrams !== null && measuredDocument === doc &&
                     (!fonts || fonts.status === "loaded") && media.every(([, value]) => value !== undefined);
-                stability = { style, width, viewportScale, refs, media, stable, legacyStable };
+                stability = { style, width, viewportScale, refs, media, diagrams, stable, legacyStable };
                 return stability;
             };
             let lineBlocks = null;
@@ -1096,6 +1097,7 @@ export function createNotesEditor(opts) {
             let geometryFingerprint = null;
             let revision2GeometryFingerprint = null;
             let revision3GeometryFingerprint = null;
+            let revision4GeometryFingerprint = null;
             let legacyGeometryFingerprint = null;
             return {
                 kind,
@@ -1103,7 +1105,10 @@ export function createNotesEditor(opts) {
                 contentFingerprint: fingerprintValue,
                 lineCount: doc.lines,
                 get geometryFingerprint() {
-                    return geometryFingerprint ?? (geometryFingerprint = measuredFingerprint("notes-ink-layout-v4", ({ refs, media }) => JSON.stringify(refs.map((ref, index) => [ref.kind, ref.width ?? "auto", media[index][1]]))));
+                    return geometryFingerprint ?? (geometryFingerprint = measuredFingerprint("notes-ink-layout-v5", ({ refs, media, diagrams }) => JSON.stringify([refs.map((ref, index) => [ref.kind, ref.width ?? "auto", media[index][1]]), diagrams])));
+                },
+                get revision4GeometryFingerprint() {
+                    return revision4GeometryFingerprint ?? (revision4GeometryFingerprint = measuredFingerprint("notes-ink-layout-v4", ({ refs, media }) => JSON.stringify(refs.map((ref, index) => [ref.kind, ref.width ?? "auto", media[index][1]]))));
                 },
                 get revision3GeometryFingerprint() {
                     return revision3GeometryFingerprint ?? (revision3GeometryFingerprint = measuredFingerprint("notes-ink-layout-v3", ({ refs, media }) => JSON.stringify(refs.map((ref, index) => [ref.kind, ref.width ?? "auto", media[index][1]]))));
@@ -1116,7 +1121,7 @@ export function createNotesEditor(opts) {
                         renderingChanges.set(doc, byRevision = new Map());
                     let changed = byRevision.get(revision);
                     if (changed === undefined)
-                        byRevision.set(revision, changed = liveRenderingChangedSince(CM, revision, doc.toString()));
+                        byRevision.set(revision, changed = liveRenderingChangedSince(CM, revision, doc.toString(), !!opts.mermaidEnabled));
                     return changed;
                 },
                 get revision2GeometryFingerprint() {

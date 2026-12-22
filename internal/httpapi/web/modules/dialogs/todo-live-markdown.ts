@@ -4,7 +4,8 @@ import type * as CMLanguage from "@codemirror/language";
 import type * as CMState from "@codemirror/state";
 import type * as CMView from "@codemirror/view";
 import { isSafeLinkHref } from "../markdown-links.js";
-import { renderMarkdownToSafeHtml } from "../markdown-preview.js";
+import { planMermaidFences, releaseMarkdownPreviewResources, renderMarkdownPreviewInto, renderMarkdownToSafeHtml, type MermaidFencePlan } from "../markdown-preview.js";
+import { THEME_CHANGE_EVENT } from "../theme.js";
 
 export type NotesEditorInteraction = "edit" | "draw";
 export type NotesEditorPresentation = "source" | "formatted";
@@ -30,7 +31,14 @@ type ExcludedRange = { from: number; to: number };
 
 const REVISION_4_NODES = new Set(["SetextHeading1", "SetextHeading2", "HorizontalRule", "CodeBlock", "Autolink", "Escape"]);
 
-export function liveRenderingChangedSince(CM: Pick<LiveMarkdownCodeMirror, "notesMarkdownLanguage">, revision: number, text: string): boolean {
+export function liveRenderingChangedSince(CM: Pick<LiveMarkdownCodeMirror, "notesMarkdownLanguage">, revision: number, text: string, mermaidEnabled = false): boolean {
+  if (revision < 5 && mermaidEnabled && /mermaid/i.test(text)) {
+    try {
+      if (planMermaidFences(text).length > 0) return true;
+    } catch {
+      return true;
+    }
+  }
   if (revision >= 4) return false;
   let changed = false;
   CM.notesMarkdownLanguage.parser.parse(text).iterate({
@@ -47,6 +55,7 @@ export function liveRenderingChangedSince(CM: Pick<LiveMarkdownCodeMirror, "note
 export type LiveMarkdownController = {
   extension: CMState.Extension;
   keymap: readonly CMView.KeyBinding[];
+  diagramGeometry(view: CMView.EditorView): readonly string[] | null;
   configure(view: CMView.EditorView, configuration: NotesEditorConfiguration): CMState.StateEffect<unknown>;
 };
 
@@ -149,9 +158,27 @@ function rangeExcluded(from: number, to: number, excluded: readonly ExcludedRang
 export function createLiveMarkdownController(
   CM: LiveMarkdownCodeMirror,
   excludedRanges: (state: CMState.EditorState) => readonly ExcludedRange[],
+  options: { mermaidEnabled?: boolean; onLayoutChange?: () => void } = {},
 ): LiveMarkdownController {
   const { Decoration, EditorView, StateEffect, StateField, WidgetType } = CM;
   const setPresentation = StateEffect.define<NotesEditorConfiguration>();
+  const plans = new WeakMap<object, readonly MermaidFencePlan[]>();
+  const diagrams = (state: CMState.EditorState): readonly MermaidFencePlan[] => {
+    if (!options.mermaidEnabled) return [];
+    const doc = state.doc;
+    const cached = plans.get(doc);
+    if (cached) return cached;
+    let plan: readonly MermaidFencePlan[] = [];
+    try {
+      plan = planMermaidFences(doc.toString());
+    } catch {
+      plan = [];
+    }
+    plans.set(doc, plan);
+    return plan;
+  };
+  const themeKey = () => document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+  const disposeDiagrams = new WeakMap<HTMLElement, () => void>();
 
   const revealKey = (state: CMState.EditorState, configuration: NotesEditorConfiguration): string => {
     if (configuration.presentation === "source") return "source";
@@ -241,6 +268,67 @@ export function createLiveMarkdownController(
     ignoreEvent(): boolean {
       return true;
     }
+  }
+
+  class MermaidWidget extends WidgetType {
+    constructor(readonly text: string) { super(); }
+
+    eq(other: MermaidWidget): boolean { return other.text === this.text; }
+
+    toDOM(view: CMView.EditorView): HTMLElement {
+      const wrapper = document.createElement("div");
+      wrapper.className = "cm-live-mermaid";
+      let disposed = false;
+      let generation = 0;
+      const render = () => {
+        if (disposed) return;
+        const current = ++generation;
+        releaseMarkdownPreviewResources(wrapper);
+        wrapper.dataset.mermaidState = "pending";
+        wrapper.dataset.mermaidTheme = themeKey();
+        wrapper.textContent = this.text;
+        options.onLayoutChange?.();
+        void Promise.resolve().then(async () => {
+          if (disposed || current !== generation || !wrapper.isConnected) return;
+          try {
+            await renderMarkdownPreviewInto(wrapper, this.text, { mermaidEnabled: true });
+          } catch {
+            if (disposed || current !== generation) return;
+            wrapper.textContent = this.text;
+          }
+          if (disposed || current !== generation || !wrapper.isConnected) return;
+          wrapper.dataset.mermaidState = wrapper.querySelector(".todo-mermaid-host--ready svg") ? "ready" : "fallback";
+          if (wrapper.querySelector(".todo-mermaid-host--loading")) wrapper.textContent = this.text;
+          options.onLayoutChange?.();
+        });
+      };
+      wrapper.addEventListener("pointerdown", (event) => {
+        const config = view.state.field(field, false)?.configuration;
+        if (event.button !== 0 || view.state.readOnly || config?.interaction !== "edit" || config.syntax !== "contextual") return;
+        event.preventDefault();
+        view.dispatch({ selection: { anchor: view.posAtDOM(wrapper) }, scrollIntoView: true });
+        view.focus();
+      });
+      const themeChanged = () => {
+        if (wrapper.dataset.mermaidTheme !== themeKey()) render();
+      };
+      document.addEventListener(THEME_CHANGE_EVENT, themeChanged);
+      disposeDiagrams.set(wrapper, () => {
+        disposed = true;
+        generation += 1;
+        document.removeEventListener(THEME_CHANGE_EVENT, themeChanged);
+        releaseMarkdownPreviewResources(wrapper);
+      });
+      render();
+      return wrapper;
+    }
+
+    destroy(dom: HTMLElement): void {
+      disposeDiagrams.get(dom)?.();
+      disposeDiagrams.delete(dom);
+    }
+
+    ignoreEvent(): boolean { return true; }
   }
 
   const collect = (
@@ -363,6 +451,16 @@ export function createLiveMarkdownController(
             }
           }
         } else if (name === "FencedCode") {
+          if (parentName === "Document" && options.mermaidEnabled) {
+            const start = state.doc.lineAt(node.from);
+            const end = state.doc.lineAt(node.to);
+            const plan = diagrams(state).find((block) => block.startLine === start.number - 1 && block.endLine === end.number);
+            const complete = node.node.getChildren("CodeMark").length >= 2;
+            if (complete && plan && !plan.warningMessage && !rangeExcluded(start.from, end.to, excluded) && (state.readOnly || !revealed(start.from, end.to))) {
+              ranges.push(Decoration.replace({ widget: new MermaidWidget(state.doc.sliceString(start.from, end.to)), block: true }).range(start.from, end.to));
+              return false;
+            }
+          }
           for (let pos = state.doc.lineAt(node.from).from; pos <= node.to;) {
             addLine(pos, "cm-live-codeblock-line");
             const current = state.doc.lineAt(pos);
@@ -549,6 +647,7 @@ export function createLiveMarkdownController(
         configuration.syntax !== value.configuration.syntax
       ) return rebuild(transaction.state, configuration);
       if (configuration.presentation === "source") return value;
+      if (transaction.docChanged && (diagrams(transaction.startState).length > 0 || diagrams(transaction.state).length > 0)) return rebuild(transaction.state, configuration);
       if (transaction.docChanged || CM.syntaxTree(transaction.state) !== value.tree) return revise(value, transaction);
       if (!transaction.selection) return value;
       const previousKey = value.revealKey ?? revealKey(transaction.startState, configuration);
@@ -569,7 +668,7 @@ export function createLiveMarkdownController(
     const moved = view.moveVertically(selection.main, forward).head;
     let target = -1;
     value.decorations.between(Math.min(head, moved), Math.max(head, moved), (from, to, decoration) => {
-      if (!(decoration.spec.widget instanceof TableWidget)) return;
+      if (!(decoration.spec.widget instanceof TableWidget) && !(decoration.spec.widget instanceof MermaidWidget)) return;
       if (forward && from > head && to < moved && (target < 0 || from < target)) target = from;
       if (!forward && to < head && from > moved) target = Math.max(target, view.state.doc.lineAt(to).from);
     });
@@ -578,7 +677,44 @@ export function createLiveMarkdownController(
     return true;
   };
 
+  const diagramGeometry = (view: CMView.EditorView): readonly string[] | null => {
+    const state = view.state;
+    if (diagrams(state).length === 0) return [];
+    if (CM.syntaxTree(state).length !== state.doc.length) return null;
+    const value = state.field(field, false);
+    if (!value || value.configuration.presentation === "source") return [];
+    const expected: number[] = [];
+    for (let cursor = value.decorations.iter(); cursor.value; cursor.next()) {
+      if (cursor.value.spec.widget instanceof MermaidWidget) expected.push(cursor.from);
+    }
+    if (expected.length === 0) return [];
+    const wrappers = Array.from(view.contentDOM.querySelectorAll<HTMLElement>(".cm-live-mermaid"));
+    if (wrappers.length !== expected.length) return null;
+    const origin = view.contentDOM.getBoundingClientRect();
+    const q = (n: number) => Math.round(n * 4) / 4;
+    const measured = new Map<number, string>();
+    for (const wrapper of wrappers) {
+      const status = wrapper.dataset.mermaidState;
+      if ((status !== "ready" && status !== "fallback") || wrapper.dataset.mermaidTheme !== themeKey()) return null;
+      const bounds = wrapper.getBoundingClientRect();
+      if (!(bounds.width > 1 && bounds.height > 1)) return null;
+      const svg = wrapper.querySelector<SVGSVGElement>(".todo-mermaid-canvas > svg");
+      if (status === "ready" && !svg) return null;
+      const parts = svg ? Array.from(svg.querySelectorAll("g, path, rect, circle, ellipse, line, polyline, polygon, text, foreignObject, image")).filter((el) => !el.closest("defs")) : [];
+      if (parts.length > 4096) return null;
+      const dimensions = parts.map((el) => {
+        const box = el.getBoundingClientRect();
+        return [el.localName, q(box.left - bounds.left), q(box.top - bounds.top), q(box.width), q(box.height), el.getAttribute("transform") ?? "", el.getAttribute("d") ?? ""];
+      });
+      const from = view.posAtDOM(wrapper);
+      measured.set(from, JSON.stringify([status, themeKey(), q(bounds.left - origin.left), q(bounds.top - origin.top), q(bounds.width), q(bounds.height), svg?.getAttribute("viewBox") ?? "", status === "fallback" ? wrapper.textContent : parts.filter((el) => el.localName === "text" || el.localName === "foreignObject").map((el) => el.textContent), dimensions]));
+    }
+    if (expected.some((from) => !measured.has(from))) return null;
+    return expected.map((from) => measured.get(from)!);
+  };
+
   return {
+    diagramGeometry,
     keymap: [
       { key: "ArrowDown", run: enterTable(true) },
       { key: "ArrowUp", run: enterTable(false) },

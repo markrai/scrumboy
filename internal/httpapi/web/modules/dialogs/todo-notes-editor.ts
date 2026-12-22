@@ -107,6 +107,7 @@ export type NotesEditorOptions = {
   /** Feature flags determine which atomic media ranges replace their Markdown source. */
   inlineImagesEnabled?: boolean;
   drawingsEnabled?: boolean;
+  mermaidEnabled?: boolean;
   /** id of the element that labels the notes field. */
   labelledBy?: string;
   /** Short status messages for assistive technology (selection, resize, removal). */
@@ -542,6 +543,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
   const liveMarkdown = notesLiveMarkdownAvailable() ? createLiveMarkdownController(
     CM,
     (state) => state.field(imageField).refs.map(({ from, to }) => ({ from, to })),
+    { mermaidEnabled: opts.mermaidEnabled, onLayoutChange: requestLayoutMeasurement },
   ) : null;
 
   // ---- uploads in progress: shown at their insertion point, never written into the text ----
@@ -1150,6 +1152,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
 		viewportScale: number;
 		refs: NoteImageRef[];
 		media: (readonly [string, string | undefined])[];
+		diagrams: readonly string[] | null;
 		stable: boolean;
 		legacyStable: boolean;
 	  };
@@ -1192,9 +1195,10 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
 		});
 		const legacyStable = uploads.pending.length === 0 && (refs.length === 0 || !view.contentDOM.querySelector(".todo-notes-image--loading, .todo-notes-image--uploading"));
 		const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
-		const stable = legacyStable && measuredDocument === doc &&
+		const diagrams = kind === "live-markdown" ? liveMarkdown?.diagramGeometry(view) ?? (liveMarkdown ? null : []) : [];
+		const stable = legacyStable && diagrams !== null && measuredDocument === doc &&
 		  (!fonts || fonts.status === "loaded") && media.every(([, value]) => value !== undefined);
-		stability = { style, width, viewportScale, refs, media, stable, legacyStable };
+		stability = { style, width, viewportScale, refs, media, diagrams, stable, legacyStable };
 		return stability;
 	  };
 	  let lineBlocks: { top: number; height: number }[] | null = null;
@@ -1240,6 +1244,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
 	  let geometryFingerprint: string | null = null;
 	  let revision2GeometryFingerprint: string | null = null;
 	  let revision3GeometryFingerprint: string | null = null;
+	  let revision4GeometryFingerprint: string | null = null;
 	  let legacyGeometryFingerprint: string | null = null;
 	  return {
 		kind,
@@ -1247,7 +1252,11 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
 		contentFingerprint: fingerprintValue,
 		lineCount: doc.lines,
 		get geometryFingerprint() {
-		  return geometryFingerprint ??= measuredFingerprint("notes-ink-layout-v4", ({ refs, media }) =>
+		  return geometryFingerprint ??= measuredFingerprint("notes-ink-layout-v5", ({ refs, media, diagrams }) =>
+			JSON.stringify([refs.map((ref, index) => [ref.kind, ref.width ?? "auto", media[index][1]]), diagrams]));
+		},
+		get revision4GeometryFingerprint() {
+		  return revision4GeometryFingerprint ??= measuredFingerprint("notes-ink-layout-v4", ({ refs, media }) =>
 			JSON.stringify(refs.map((ref, index) => [ref.kind, ref.width ?? "auto", media[index][1]])));
 		},
 		get revision3GeometryFingerprint() {
@@ -1259,7 +1268,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
 		  let byRevision = renderingChanges.get(doc);
 		  if (!byRevision) renderingChanges.set(doc, byRevision = new Map());
 		  let changed = byRevision.get(revision);
-		  if (changed === undefined) byRevision.set(revision, changed = liveRenderingChangedSince(CM, revision, doc.toString()));
+		  if (changed === undefined) byRevision.set(revision, changed = liveRenderingChangedSince(CM, revision, doc.toString(), !!opts.mermaidEnabled));
 		  return changed;
 		},
 		get revision2GeometryFingerprint() {

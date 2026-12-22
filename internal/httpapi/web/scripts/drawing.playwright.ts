@@ -785,7 +785,7 @@ test("8. archive export and import restore Notes ink on the imported stories", a
 	)[0];
 	const importedImageDoc = JSON.parse(importedImageRow.data);
 	expect(importedImageDoc.layout.contentFingerprint).toBe(fnvFingerprint(importedImageRow.body));
-	expect(importedImageDoc.layout.revision).toBe(4);
+	expect(importedImageDoc.layout.revision).toBe(5);
 	expect(importedImageDoc.layout.reference.geometryFingerprint).toMatch(/^fnv1a64:[0-9a-f]{16}$/);
 	const importedInkGeometry = await page.evaluate(() => {
 	  const svg = document.querySelector<SVGSVGElement>("#todoBodyEditor svg.notes-ink-layer")!;
@@ -1140,7 +1140,7 @@ test("14a. Live tables render as rows and columns, edit as exact source, and kee
   const storedRaw = inkFor("Live table")!.data;
   const stored = JSON.parse(storedRaw);
   expect(stored.version).toBe(2);
-  expect(stored.layout).toMatchObject({ kind: "live-markdown", revision: 4, contentFingerprint: fnvFingerprint(body) });
+  expect(stored.layout).toMatchObject({ kind: "live-markdown", revision: 5, contentFingerprint: fnvFingerprint(body) });
 
   await openStory(page, main, "Live table");
   await expect(rendered).toBeVisible();

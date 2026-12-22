@@ -136,18 +136,20 @@ describe("visual notes editor", () => {
     try {
       Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
       const initial = ed.layoutContext("live-markdown");
-      expect(initial.revision).toBe(4);
+      expect(initial.revision).toBe(5);
       expect(initial.stable).toBe(true);
       const initialGeometry = initial.geometryFingerprint;
       const revision2Geometry = initial.revision2GeometryFingerprint;
       const revision3Geometry = initial.revision3GeometryFingerprint;
-      expect(new Set([initialGeometry, revision2Geometry, revision3Geometry]).size).toBe(3);
+      const revision4Geometry = initial.revision4GeometryFingerprint;
+      expect(new Set([initialGeometry, revision2Geometry, revision3Geometry, revision4Geometry]).size).toBe(4);
       const legacyGeometry = initial.legacyGeometryFingerprint;
 
       blockHeight = 24;
       expect(ed.layoutContext("live-markdown").geometryFingerprint).not.toBe(initialGeometry);
       expect(ed.layoutContext("live-markdown").revision2GeometryFingerprint).not.toBe(revision2Geometry);
       expect(ed.layoutContext("live-markdown").revision3GeometryFingerprint).not.toBe(revision3Geometry);
+      expect(ed.layoutContext("live-markdown").revision4GeometryFingerprint).not.toBe(revision4Geometry);
       expect(ed.layoutContext("live-markdown").legacyGeometryFingerprint).toBe(legacyGeometry);
 
       blockHeight = 20;

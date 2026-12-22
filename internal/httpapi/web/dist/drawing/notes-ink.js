@@ -136,7 +136,7 @@ export function mountNotesInk(host) {
                 ...surface,
                 lineCount: context.lineCount,
                 geometryFingerprint: revision === 1 ? context.legacyGeometryFingerprint : revision === 2 ? context.revision2GeometryFingerprint
-                    : revision === 3 ? context.revision3GeometryFingerprint : context.geometryFingerprint,
+                    : revision === 3 ? context.revision3GeometryFingerprint : revision === 4 ? context.revision4GeometryFingerprint ?? "" : context.geometryFingerprint,
             },
         };
     };

@@ -321,7 +321,7 @@ describe("notes ink surface", () => {
 	  const document = ink.getDocument() as NotesInkDocumentV2;
 	  expect(document.version).toBe(2);
 	  expect(document.layout.contentFingerprint).toMatch(/^fnv1a64:[0-9a-f]{16}$/);
-      expect(document.layout.revision).toBe(4);
+      expect(document.layout.revision).toBe(5);
 	  ink.setDocument(document);
 	  expect(ink.layoutState()).toBe("compatible");
 
@@ -407,6 +407,26 @@ describe("notes ink surface", () => {
     expect(ink.layoutState()).toBe("compatible");
     expect(ink.saveValue()).toBeUndefined();
     expect((ink.getDocument() as NotesInkDocumentV2).layout.revision).toBe(2);
+  });
+
+  it("retains unchanged revision 4 handwriting without rewriting it", () => {
+    ink.setDrawing(true);
+    scrollTo(0);
+    draw(60, 60, 160, 60);
+    const current = ink.getDocument() as NotesInkDocumentV2;
+    const previous: NotesInkDocumentV2 = {
+      ...current,
+      layout: {
+        ...current.layout,
+        revision: 4,
+        reference: { ...current.layout.reference, geometryFingerprint: editor.layoutContext("live-markdown").revision4GeometryFingerprint! },
+      },
+    };
+    ink.setDocument(previous);
+    ink.layout();
+    expect(ink.layoutState()).toBe("compatible");
+    expect(ink.saveValue()).toBeUndefined();
+    expect(ink.getDocument()).toEqual(previous);
   });
 
   const asRevision3 = (document: NotesInkDocumentV2): NotesInkDocumentV2 => ({

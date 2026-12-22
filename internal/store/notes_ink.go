@@ -17,7 +17,7 @@ const (
 	MaxNotesInkStrokes     = 1000
 	MaxNotesInkBytes       = 512 * 1024
 	maxNotesInkDimension   = 200000
-	notesInkLayoutRevision = 4
+	notesInkLayoutRevision = 5
 	maxNotesInkLineCount   = 20001
 )
 

@@ -35,7 +35,7 @@ import { mountNotesInk, type NotesInkController } from '../drawing/notes-ink.js'
 import { newDrawingId, type DrawingDocument } from '../drawing/drawing-types.js';
 import type { NotesInkDocument, NotesInkLayoutKind, NotesInkSaveValue } from '../drawing/notes-ink-document.js';
 import { THEME_CHANGE_EVENT } from '../theme.js';
-import { getAttachmentsEnabled, getBoard, getBoardMembers, getInlineImagesEnabled, getMarkdownNotesEnabled, getSlug, getTagColors, getUser } from '../state/selectors.js';
+import { getAttachmentsEnabled, getBoard, getBoardMembers, getInlineImagesEnabled, getMarkdownNotesEnabled, getMermaidNotesEnabled, getSlug, getTagColors, getUser } from '../state/selectors.js';
 import { setAvailableTags, setAvailableTagsMap, setEditingTodo, setTagColors } from '../state/mutations.js';
 import { escapeHTML, isAnonymousBoard, showConfirmDialog, showToast } from '../utils.js';
 import { applyFieldTooltips, TODO_DIALOG_TOOLTIPS } from '../field-tooltips.js';
@@ -381,6 +381,7 @@ function ensureTodoNotesEditor(): NotesEditor | null {
     maxLength: Number.isFinite(bodyMaxFromData) && bodyMaxFromData > 0 ? Math.trunc(bodyMaxFromData) : bodyMaxFallback,
     inlineImagesEnabled: getInlineImagesEnabled(),
     drawingsEnabled: getDrawingEnabled(),
+    mermaidEnabled: getMarkdownNotesEnabled() && getMermaidNotesEnabled(),
     labelledBy: "todoBodyLabel",
     announce: (message) => {
       if (status) status.textContent = message;
