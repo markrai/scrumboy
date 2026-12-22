@@ -209,6 +209,17 @@ function inkPaths(page: Page) {
   return page.locator(`${NOTES_INK} g.drawing-strokes path`);
 }
 
+async function expectInkDisplayed(page: Page, count: number): Promise<void> {
+  await expect(page.locator(NOTES_INK)).toBeVisible();
+  await expect(inkPaths(page)).toHaveCount(count);
+  await expect(page.locator(`${NOTES_INK} g.drawing-strokes`)).not.toHaveCSS("display", "none");
+  await expect.poll(() => inkPaths(page).evaluateAll((paths) => paths.every((path) => {
+    const style = getComputedStyle(path);
+    return !!path.getAttribute("d") && style.display !== "none" && style.visibility === "visible" &&
+      Number(style.opacity) > 0 && (style.fill !== "none" || (style.stroke !== "none" && parseFloat(style.strokeWidth) > 0));
+  }))).toBe(true);
+}
+
 function decodePixel(png: Buffer): [number, number, number] {
   let off = 8;
   const idat: Buffer[] = [];
@@ -452,7 +463,21 @@ test("2. text stays visible under ink, modes switch without losing ink, and typi
   await enableNotesInk(page);
   await line(page, scroller.x + 40, scroller.y + scroller.height - 60, scroller.x + 300, scroller.y + scroller.height - 50);
   await expect(inkPaths(page)).toHaveCount(2);
+  const originalPaths = await inkPaths(page).evaluateAll((paths) => paths.map((path) => path.getAttribute("d")));
+  const sample = await inkPaths(page).first().evaluate((path: SVGPathElement) => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2);
+    return { x: point.x, y: point.y };
+  });
+  const painted = async () => {
+    const screen = await page.locator(NOTES_INK).evaluate((svg: SVGSVGElement, point) => {
+      const mapped = new DOMPoint(point.x, point.y).matrixTransform(svg.getScreenCTM()!);
+      return { x: mapped.x, y: mapped.y };
+    }, sample);
+    return isColor(await pixelAt(page, screen.x, screen.y), BLUE);
+  };
   await disableNotesInk(page);
+  await expectInkDisplayed(page, 2);
+  await expect.poll(painted).toBe(true);
   await firstLine.click({ position: { x: lineBox.width - 2, y: lineBox.height / 2 } });
   await page.keyboard.press("End");
   await page.keyboard.type(" **typed**");
@@ -460,13 +485,16 @@ test("2. text stays visible under ink, modes switch without losing ink, and typi
   await expect(inkPaths(page)).toHaveCount(2);
   await expect(page.locator(".notes-ink-notice")).toBeVisible();
   await expect(page.locator(".notes-ink-notice")).toContainText("retained but hidden");
-  await expect(inkPaths(page).first()).toBeHidden();
+  await expect(page.locator(`${NOTES_INK} g.drawing-strokes`)).toHaveCSS("display", "none");
+  await expect.poll(painted).toBe(false);
   await expect(page.locator("#todoBodyDrawTab")).toBeDisabled();
   await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
   expect(await editorText(page)).toBe("Alpha line\nBeta line\nGamma line");
   await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
-  await expect(inkPaths(page).first()).toBeVisible();
+  await expectInkDisplayed(page, 2);
+  expect(await inkPaths(page).evaluateAll((paths) => paths.map((path) => path.getAttribute("d")))).toEqual(originalPaths);
+  await expect.poll(painted).toBe(true);
   await saveStory(page);
 	expect(await storyBody("Text and ink")).toBe("Alpha line\nBeta line\nGamma line");
   expect(JSON.parse(inkFor("Text and ink")!.data).strokes).toHaveLength(2);
@@ -490,7 +518,7 @@ test("2a. safe appended prose preserves saved strokes and rebinds the content id
 
   await openStory(page, main, title);
   await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
-  await expect(inkPaths(page).first()).toBeVisible();
+  await expectInkDisplayed(page, 1);
   const originalPath = await inkPaths(page).first().getAttribute("d");
   await page.locator("#todoBodyEditor .cm-line").last().click();
   await page.keyboard.press("End");
@@ -499,7 +527,7 @@ test("2a. safe appended prose preserves saved strokes and rebinds the content id
   const appended = body + "\nMore text";
   expect(await editorText(page)).toBe(appended);
   await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
-  await expect(inkPaths(page).first()).toBeVisible();
+  await expectInkDisplayed(page, 1);
   expect(await inkPaths(page).first().getAttribute("d")).toBe(originalPath);
 
   await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
@@ -507,7 +535,7 @@ test("2a. safe appended prose preserves saved strokes and rebinds the content id
     await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
   }
   expect(await editorText(page)).toBe(body);
-  await expect(inkPaths(page).first()).toBeVisible();
+  await expectInkDisplayed(page, 1);
   await page.locator("#todoBodyEditor .cm-line").last().click();
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
@@ -521,7 +549,7 @@ test("2a. safe appended prose preserves saved strokes and rebinds the content id
   expect(saved.layout.contentFingerprint).toBe(fnvFingerprint(appended));
   expect(saved.layout.revision).toBe(original.layout.revision);
   await openStory(page, main, title);
-  await expect(inkPaths(page).first()).toBeVisible();
+  await expectInkDisplayed(page, 1);
   await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
   expect(await inkPaths(page).first().getAttribute("d")).toBe(originalPath);
 });
@@ -1097,6 +1125,7 @@ test("14e. verified line movement translates saved ink without drift", async ({ 
   const original = JSON.parse(inkFor(title)!.data);
   await openStory(page, main, title);
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
+  await expectInkDisplayed(page, 1);
   const relativeTop = async () => {
     const bounds = (await annotated.boundingBox())!;
     const stroke = (await inkPaths(page).first().boundingBox())!;
@@ -1110,6 +1139,7 @@ test("14e. verified line movement translates saved ink without drift", async ({ 
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: body } });
     }, value);
     await expect(page.locator(".notes-ink-notice")).toBeHidden();
+    await expectInkDisplayed(page, 1);
     await expect.poll(async () => Math.abs((await relativeTop()) - before)).toBeLessThan(1);
   };
   await edit("Inserted line\n" + body);
@@ -1131,6 +1161,7 @@ test("14e. verified line movement translates saved ink without drift", async ({ 
   }
   await openStory(page, main, title);
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
+  await expectInkDisplayed(page, 1);
   await expect.poll(async () => Math.abs((await relativeTop()) - before)).toBeLessThan(1);
   await page.locator("#closeTodoBtn").click();
 });
@@ -1158,6 +1189,7 @@ test("14f. verified character ranges move underlines horizontally after prose ed
   const original = JSON.parse(inkFor(title)!.data);
   await openStory(page, main, title);
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
+  await expectInkDisplayed(page, 1);
   const relativeLeft = async () => (await inkPaths(page).first().boundingBox())!.x - (await coords()).left;
   const before = await relativeLeft();
   const initialLeft = (await coords()).left;
@@ -1167,6 +1199,7 @@ test("14f. verified character ranges move underlines horizontally after prose ed
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
     }, text);
     await expect(page.locator(".notes-ink-notice")).toBeHidden();
+    await expectInkDisplayed(page, 1);
     await expect.poll(async () => Math.abs((await relativeLeft()) - before)).toBeLessThan(1);
   };
   await edit("Please " + body);
@@ -1187,6 +1220,7 @@ test("14f. verified character ranges move underlines horizontally after prose ed
   }
   await openStory(page, main, title);
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
+  await expectInkDisplayed(page, 1);
   await expect.poll(async () => Math.abs((await relativeLeft()) - before)).toBeLessThan(1);
   await page.locator("#closeTodoBtn").click();
 });
@@ -1216,6 +1250,7 @@ test("14g. persisted responsive geometry follows a measured prose line across vi
   expect(document.layout.responsive?.version).toBe(1);
   await openStory(page, main, title);
   await expect(page.locator(".notes-ink-notice")).toBeHidden();
+  await expectInkDisplayed(page, 1);
   const relative = async () => {
     const text = await coords();
     const stroke = (await inkPaths(page).first().boundingBox())!;
@@ -1225,7 +1260,7 @@ test("14g. persisted responsive geometry follows a measured prose line across vi
   const originalWidth = await page.locator("#todoBodyEditor .cm-scroller").evaluate((el) => el.clientWidth);
   const checkAlignment = async () => {
     await expect(page.locator(".notes-ink-notice")).toBeHidden();
-    await expect(inkPaths(page)).toHaveCount(1);
+    await expectInkDisplayed(page, 1);
     await expect.poll(async () => {
       const position = await relative();
       return Math.max(Math.abs(position.x - before.x), Math.abs(position.y - before.y));
