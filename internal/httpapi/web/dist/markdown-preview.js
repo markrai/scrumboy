@@ -55,7 +55,43 @@ function previewText(key, fallback, values = {}) {
 let markdownRenderer = null;
 let mermaidConfiguredThemeKey = null;
 let mermaidLoadPromise = null;
-let mermaidRenderQueue = Promise.resolve();
+const pendingMermaidJobs = new Map();
+let mermaidRendering = false;
+function cancelPendingMermaidRender(container) {
+    const pending = pendingMermaidJobs.get(container);
+    if (!pending)
+        return;
+    pendingMermaidJobs.delete(container);
+    pending.resolve();
+}
+async function drainMermaidQueue() {
+    if (mermaidRendering)
+        return;
+    mermaidRendering = true;
+    try {
+        while (pendingMermaidJobs.size > 0) {
+            const [container, job] = pendingMermaidJobs.entries().next().value;
+            pendingMermaidJobs.delete(container);
+            try {
+                await job.work();
+                job.resolve();
+            }
+            catch (error) {
+                job.reject(error);
+            }
+        }
+    }
+    finally {
+        mermaidRendering = false;
+    }
+}
+function scheduleMermaidRender(container, work) {
+    cancelPendingMermaidRender(container);
+    return new Promise((resolve, reject) => {
+        pendingMermaidJobs.set(container, { work, resolve, reject });
+        void drainMermaidQueue();
+    });
+}
 const renderEpochByContainer = new WeakMap();
 const previewResourcesByContainer = new WeakMap();
 function getMarkdownFactory() {
@@ -296,6 +332,7 @@ function sanitizeMarkdownHtml(markdownHtml, cellAlignments = []) {
     return template.innerHTML;
 }
 function beginRenderEpoch(container) {
+    cancelPendingMermaidRender(container);
     const nextEpoch = (renderEpochByContainer.get(container) || 0) + 1;
     renderEpochByContainer.set(container, nextEpoch);
     return nextEpoch;
@@ -416,23 +453,32 @@ function loadMermaid() {
     }
     mermaidLoadPromise = new Promise((resolve, reject) => {
         const existingScript = document.querySelector(`script[src="${MERMAID_SCRIPT_SRC}"]`);
-        const handleLoad = () => {
-            try {
-                resolve(getMermaidGlobal());
-            }
-            catch (err) {
-                mermaidLoadPromise = null;
-                reject(err instanceof Error ? err : new Error(String(err)));
-            }
+        const script = existingScript ?? document.createElement("script");
+        let timeout = 0;
+        const cleanup = () => {
+            window.clearTimeout(timeout);
+            script.removeEventListener("load", handleLoad);
+            script.removeEventListener("error", handleError);
         };
         const handleError = () => {
+            cleanup();
             mermaidLoadPromise = null;
             script.remove();
             reject(new Error("Markdown preview is unavailable: missing /vendor/mermaid.min.js"));
         };
-        const script = existingScript ?? document.createElement("script");
+        const handleLoad = () => {
+            try {
+                const mermaid = getMermaidGlobal();
+                cleanup();
+                resolve(mermaid);
+            }
+            catch {
+                handleError();
+            }
+        };
         script.addEventListener("load", handleLoad, { once: true });
         script.addEventListener("error", handleError, { once: true });
+        timeout = window.setTimeout(handleError, 30000);
         if (!existingScript) {
             script.src = MERMAID_SCRIPT_SRC;
             script.async = true;
@@ -689,7 +735,7 @@ async function renderMermaidHosts(container, renderEpoch, mermaidEnabled, mermai
     if (renderableHosts.length === 0) {
         return;
     }
-    const task = mermaidRenderQueue.then(async () => {
+    await scheduleMermaidRender(container, async () => {
         const active = () => isActiveRender(container, renderEpoch) && container.isConnected;
         if (!active())
             return;
@@ -730,6 +776,4 @@ async function renderMermaidHosts(container, renderEpoch, mermaidEnabled, mermai
             }
         }
     });
-    mermaidRenderQueue = task.catch(() => undefined);
-    await task;
 }

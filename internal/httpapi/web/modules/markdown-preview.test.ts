@@ -627,6 +627,42 @@ describe("markdown preview rendering", () => {
     await b;
   });
 
+  it("drops queued renders when their containers are disposed", async () => {
+    const pending: Array<() => void> = [];
+    const mermaid = installMermaidStub(() => new Promise<void>((resolve) => pending.push(resolve)));
+    const { renderMarkdownPreviewInto, releaseMarkdownPreviewResources } = await import("./markdown-preview.js");
+    const active = document.createElement("div");
+    const queued = document.createElement("div");
+    document.body.append(active, queued);
+    const diagram = "```mermaid\ngraph TD\nA-->B\n```";
+    const first = renderMarkdownPreviewInto(active, diagram, { mermaidEnabled: true });
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    const second = renderMarkdownPreviewInto(queued, diagram, { mermaidEnabled: true });
+    releaseMarkdownPreviewResources(queued);
+    queued.remove();
+    await second;
+    expect(mermaid.run).toHaveBeenCalledTimes(1);
+    pending[0]();
+    await first;
+    expect(mermaid.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("settles failed lazy loads into source fallback and allows a retry", async () => {
+    const { renderMarkdownPreviewInto } = await import("./markdown-preview.js");
+    const container = document.createElement("div");
+    document.body.append(container);
+    const diagram = "```mermaid\ngraph TD\nA-->B\n```";
+    const render = renderMarkdownPreviewInto(container, diagram, { mermaidEnabled: true });
+    await vi.waitFor(() => expect(document.querySelector('script[src="/vendor/mermaid.min.js"]')).not.toBeNull());
+    document.querySelector('script[src="/vendor/mermaid.min.js"]')!.dispatchEvent(new Event("error"));
+    await render;
+    expect(container.querySelector(".todo-mermaid-host--fallback code")?.textContent).toContain("A-->B");
+    expect(document.querySelector('script[src="/vendor/mermaid.min.js"]')).toBeNull();
+    installMermaidStub((node) => { node.innerHTML = "<svg></svg>"; });
+    await renderMarkdownPreviewInto(container, diagram, { mermaidEnabled: true });
+    expect(container.querySelector(".todo-mermaid-host--ready svg")).not.toBeNull();
+  });
+
   it("reconfigures mermaid when preview theme changes between renders", async () => {
     const initConfigs: MermaidConfig[] = [];
     const mermaid = installMermaidStub((node) => {

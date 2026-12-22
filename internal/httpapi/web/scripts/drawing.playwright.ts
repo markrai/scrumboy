@@ -1238,6 +1238,60 @@ test("14c. narrow displays wrap wide Live tables without widening the Notes moda
   await context.close();
 });
 
+test("14d. Mermaid renders in Live, gates pending Draw, and preserves qualified handwriting", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
+  const page = await context.newPage();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let requested = false;
+  await page.route("**/vendor/mermaid.min.js", async (route) => {
+    requested = true;
+    await gate;
+    await route.continue();
+  });
+  try {
+    await signIn(page);
+    const body = "Intro\n\n```mermaid\ngraph TD\nA-->B\n```\n\nAfter";
+    const title = "Live Mermaid ink";
+    await owner.json("POST", `/api/board/${slug}/todos`, { title, body });
+    await openStory(page, main, title);
+    await expect.poll(() => requested, { timeout: 15_000 }).toBe(true);
+    const diagram = page.locator("#todoBodyEditor .cm-live-mermaid");
+    await expect(diagram).toHaveAttribute("data-mermaid-state", "pending");
+    await page.locator("#todoBodyDrawTab").click();
+    await expect(page.locator(NOTES_INK)).not.toHaveClass(/notes-ink-layer--drawing/);
+    await expect(page.locator(".notes-ink-tools")).toBeVisible();
+    release();
+    await expect(diagram.locator(".todo-mermaid-host--ready svg")).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(NOTES_INK)).toHaveClass(/notes-ink-layer--drawing/, { timeout: 30_000 });
+    await page.locator("#todoBodyLiveTab").click();
+    await diagram.click();
+    await expect(diagram).toHaveCount(0);
+    expect(await editorText(page)).toBe(body);
+    await page.locator("#todoBodyEditor .cm-line", { hasText: "After" }).click();
+    await expect(diagram.locator(".todo-mermaid-host--ready svg")).toBeVisible({ timeout: 30_000 });
+    await page.locator("#todoBodyDrawTab").click();
+    await expect(page.locator(NOTES_INK)).toHaveClass(/notes-ink-layer--drawing/, { timeout: 30_000 });
+    const box = (await diagram.boundingBox())!;
+    await line(page, box.x + 12, box.y + 12, box.x + 80, box.y + 30);
+    await expect(inkPaths(page)).toHaveCount(1);
+    await saveStory(page);
+    expect(await storyBody(title)).toBe(body);
+    const stored = inkFor(title)!.data;
+    expect(JSON.parse(stored).layout.revision).toBe(5);
+    await openStory(page, main, title);
+    await expect(diagram.locator(".todo-mermaid-host--ready svg")).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(".notes-ink-notice")).toBeHidden({ timeout: 30_000 });
+    await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
+    await expect(inkPaths(page)).toHaveCount(1);
+    await page.locator("#closeTodoBtn").click();
+    expect(inkFor(title)!.data).toBe(stored);
+  } finally {
+    release();
+    await context.close();
+  }
+});
+
 test("15. disabling drawing hides the UI but preserves every stored drawing and Notes ink", async ({ page }) => {
   const storyRows = query<{ n: number }>(main, "SELECT COUNT(*) AS n FROM todo_drawings")[0].n;
   const inkBefore = query<{ todo_id: number; data: string }>(main, "SELECT todo_id, data FROM todo_notes_ink ORDER BY todo_id");
