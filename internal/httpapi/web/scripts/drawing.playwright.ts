@@ -479,7 +479,7 @@ test("2a. safe appended prose preserves saved strokes and rebinds the content id
   const first = (await page.locator("#todoBodyEditor .cm-line").first().boundingBox())!;
   const scroller = (await page.locator(NOTES_SCROLLER).boundingBox())!;
   const y = first.y + first.height / 2;
-  await line(page, scroller.x + 30, y, scroller.x + 180, y);
+  await line(page, scroller.x + 30, y - 3, scroller.x + 180, y + 3);
   await expect(inkPaths(page)).toHaveCount(1);
   await saveStory(page);
   const original = JSON.parse(inkFor(title)!.data);
@@ -655,7 +655,7 @@ test("6. a failed Save leaves both the notes text and the ink unchanged", async 
   await page.route(`**/api/board/${slug}/todos/*`, async (route) => {
     if (route.request().method() !== "PATCH") return route.continue();
     const payload = JSON.parse(route.request().postData() ?? "{}");
-    payload.notesInk.strokes[0].color = "url(#x)";
+    payload.notesInk.replace.document.strokes[0].color = "url(#x)";
     await route.continue({ postData: JSON.stringify(payload) });
   });
   const failed = page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().includes("/todos/"));
@@ -704,7 +704,7 @@ test("7. read-only members and public visitors see the ink without drawing contr
   await expect(viewerPage.locator(`${NOTES_INK} g.drawing-strokes path`)).toHaveCount(1);
   await expect(viewerPage.locator("#todoBodyDrawTab")).toBeDisabled();
   await expect(viewerPage.locator(".notes-ink-tools")).toBeHidden();
-  await expect(viewerPage.locator(".notes-ink-notice__inspect, .notes-ink-notice__clear")).toBeHidden();
+  await expect(viewerPage.locator(".notes-ink-notice__inspect, .notes-ink-notice__clear").filter({ visible: true })).toHaveCount(0);
   await expect(viewerPage.locator(NOTES_INK)).not.toHaveClass(/notes-ink-layer--drawing/);
   await expect(viewerPage.locator("#todoBodyEditor .cm-content")).toHaveAttribute("contenteditable", "false");
   await viewerContext.close();
@@ -743,7 +743,7 @@ test("8. archive export and import restore Notes ink on the imported stories", a
     },
   });
   await owner.json("PATCH", `/api/board/${slug}/todos/${stale.localId}`, {
-    title: "Stale archive ink", body: staleChangedBody, tags: [],
+    title: "Stale archive ink", body: staleChangedBody, tags: [], assigneeUserId: null,
   });
   const exported = await fetch(`${main.url}/api/backup/export`, { headers: { Cookie: owner.cookieHeader() } });
   expect(exported.status).toBe(200);
@@ -785,7 +785,7 @@ test("8. archive export and import restore Notes ink on the imported stories", a
 	)[0];
 	const importedImageDoc = JSON.parse(importedImageRow.data);
 	expect(importedImageDoc.layout.contentFingerprint).toBe(fnvFingerprint(importedImageRow.body));
-	expect(importedImageDoc.layout.revision).toBe(3);
+	expect(importedImageDoc.layout.revision).toBe(4);
 	expect(importedImageDoc.layout.reference.geometryFingerprint).toMatch(/^fnv1a64:[0-9a-f]{16}$/);
 	const importedInkGeometry = await page.evaluate(() => {
 	  const svg = document.querySelector<SVGSVGElement>("#todoBodyEditor svg.notes-ink-layer")!;
@@ -798,11 +798,13 @@ test("8. archive export and import restore Notes ink on the imported stories", a
 		svgHeight: Number(svg.getAttribute("height")),
 		svgRect: { top: svgRect.top, bottom: svgRect.bottom, height: svgRect.height },
 		pathRect: { left: pathRect.left, right: pathRect.right, top: pathRect.top, bottom: pathRect.bottom, width: pathRect.width, height: pathRect.height },
-		notice: document.querySelector<HTMLElement>(".notes-ink-notice")?.textContent ?? "",
+		notice: document.querySelector<HTMLElement>(".notes-ink-notice__message")?.textContent ?? "",
+		noticeHidden: document.querySelector<HTMLElement>(".notes-ink-notice")?.hidden,
 	  };
 	});
 	expect(importedInkGeometry.groupDisplay).not.toBe("none");
 	expect(importedInkGeometry.notice).toBe("");
+	expect(importedInkGeometry.noticeHidden).toBe(true);
 	expect(importedInkGeometry.pathRect.width).toBeGreaterThan(300);
 	expect(importedInkGeometry.pathRect.top).toBeGreaterThanOrEqual(importedInkGeometry.svgRect.top);
 	expect(importedInkGeometry.pathRect.bottom).toBeLessThanOrEqual(importedInkGeometry.svgRect.bottom);
@@ -1071,6 +1073,168 @@ test("14. mobile viewport (simulated touch): the Wall is reachable and touch str
   });
   expect((await commit).status()).toBe(200);
   await expect(page.locator("#wallDrawingOverlay .wall-drawing-layer path")).toHaveCount(before + 1);
+  await context.close();
+});
+
+test("14a. Live tables render as rows and columns, edit as exact source, and keep handwriting geometry", async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signIn(page);
+  const table = "| Name | Qty |\n|:--|--:|\n| Apples | 3 |\n| Pears | 12 |";
+  const body = `Intro\n\n${table}\n\nAfter`;
+  await owner.json("POST", `/api/board/${slug}/todos`, { title: "Live table", body });
+  await openStory(page, main, "Live table");
+  const editor = page.locator("#todoBodyEditor .cm-editor");
+  const rendered = editor.locator(".cm-live-table table");
+  await expect(rendered).toBeVisible();
+  await expect(rendered.locator("tr")).toHaveCount(3);
+  await expect(rendered.locator("th")).toHaveText(["Name", "Qty"]);
+  await expect(rendered.locator("tbody td").nth(1)).toHaveAttribute("align", "right");
+  await expect(rendered.locator("tbody td").nth(1)).toHaveCSS("text-align", "end");
+  expect(await editorText(page)).toBe(body);
+
+  await page.locator("#todoBodyEditor .cm-line", { hasText: "Intro" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(editor.locator(".cm-live-table")).toHaveCount(0);
+  await expect(editor.locator(".cm-line.cm-live-table-source-line")).toHaveCount(4);
+  expect(await page.evaluate(() => (window as any).ScrumboyCodeMirror.EditorView.findFromDOM(document.querySelector("#todoBodyEditor .cm-editor")).state.selection.main.head)).toBe(body.indexOf("| Name"));
+  await page.locator("#todoBodyEditor .cm-line", { hasText: "After" }).click();
+  await expect(rendered).toBeVisible();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await expect(editor.locator(".cm-live-table")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).ScrumboyCodeMirror.EditorView.findFromDOM(document.querySelector("#todoBodyEditor .cm-editor")).state.selection.main.head)).toBe(body.indexOf("| Pears"));
+  await page.locator("#todoBodyEditor .cm-line", { hasText: "After" }).click();
+  await expect(rendered).toBeVisible();
+
+  await rendered.locator("td", { hasText: "Pears" }).click();
+  await expect(editor.locator(".cm-live-table")).toHaveCount(0);
+  await page.keyboard.type("Big ");
+  const edited = body.replace("| Pears |", "| Big Pears |");
+  expect(await editorText(page)).toBe(edited);
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+  expect(await editorText(page)).toBe(body);
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+z" : "Control+y");
+  expect(await editorText(page)).toBe(edited);
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+  expect(await editorText(page)).toBe(body);
+  await page.locator("#todoBodyEditor .cm-line", { hasText: "After" }).click();
+  await expect(rendered).toBeVisible();
+
+  const tableGeometry = () => page.evaluate(() => {
+    const table = document.querySelector("#todoBodyEditor .cm-live-table")!.getBoundingClientRect();
+    const content = document.querySelector("#todoBodyEditor .cm-content")!.getBoundingClientRect();
+    return { left: table.left - content.left, top: table.top - content.top, width: table.width, height: table.height };
+  });
+  const liveGeometry = await tableGeometry();
+  await enableNotesInk(page);
+  await expect(rendered).toBeVisible();
+  expect(await tableGeometry()).toEqual(liveGeometry);
+  const drawBox = (await editor.locator(".cm-live-table").boundingBox())!;
+  await line(page, drawBox.x + 20, drawBox.y + drawBox.height / 2, drawBox.x + drawBox.width - 20, drawBox.y + drawBox.height / 2);
+  await expect(inkPaths(page)).toHaveCount(1);
+  await saveStory(page);
+  expect(await storyBody("Live table")).toBe(body);
+  const storedRaw = inkFor("Live table")!.data;
+  const stored = JSON.parse(storedRaw);
+  expect(stored.version).toBe(2);
+  expect(stored.layout).toMatchObject({ kind: "live-markdown", revision: 4, contentFingerprint: fnvFingerprint(body) });
+
+  await openStory(page, main, "Live table");
+  await expect(rendered).toBeVisible();
+  await expect(inkPaths(page)).toHaveCount(1);
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
+  await expect(page.locator(".notes-ink-notice")).toBeHidden();
+  expect(await tableGeometry()).toEqual(liveGeometry);
+  await rendered.locator("td", { hasText: "Pears" }).click();
+  await expect(rendered).toBeVisible();
+  expect(await editorText(page)).toBe(body);
+
+  await page.setViewportSize({ width: 760, height: 900 });
+  await expect(page.locator(".notes-ink-notice")).toContainText("retained but hidden");
+  await expect(page.locator("#todoBodyDrawTab")).toBeDisabled();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator(".notes-ink-notice")).toBeHidden();
+  await expect(page.locator("#todoBodyDrawTab")).toBeEnabled();
+  expect(await tableGeometry()).toEqual(liveGeometry);
+  await page.locator("#closeTodoBtn").click();
+  await expect(page.locator("#todoDialog")).toBeHidden();
+  expect(inkFor("Live table")!.data).toBe(storedRaw);
+
+  setPublication(main, slug, true);
+  const anon = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const pub = await anon.newPage();
+  await pub.goto(`${main.url}/${slug}`);
+  await pub.locator("[data-public-local-id]", { hasText: "Live table" }).click();
+  const surface = pub.locator("#publicTodoDialog .public-todo__notes--surface");
+  await expect(surface.locator(".cm-live-table table tr")).toHaveCount(3);
+  await expect(surface.locator("svg.notes-ink-layer g.drawing-strokes path")).toHaveCount(1);
+  await anon.close();
+  setPublication(main, slug, false);
+});
+
+test("14b. revision 3 handwriting over a table is retained, hidden, and never rewritten", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await signIn(page);
+  const body = "| a | b |\n| - | - |\n| 1 | 2 |";
+  await owner.json("POST", `/api/board/${slug}/todos`, {
+    title: "Revision 3 table ink",
+    body,
+    notesInk: {
+      version: 2,
+      layout: {
+        kind: "live-markdown",
+        revision: 3,
+        contentFingerprint: fnvFingerprint(body),
+        reference: { width: 640, height: 300, lineCount: 3, geometryFingerprint: "fnv1a64:0123456789abcdef" },
+      },
+      strokes: [inkStroke([[20, 30], [260, 60]])],
+    },
+  });
+  const original = inkFor("Revision 3 table ink")!.data;
+  await openStory(page, main, "Revision 3 table ink");
+  await expect(page.locator("#todoBodyEditor .cm-live-table table")).toBeVisible();
+  await expect(page.locator(".notes-ink-notice")).toContainText("retained but hidden");
+  await expect(page.locator("#todoBodyDrawTab")).toBeDisabled();
+  await saveStory(page);
+  expect(inkFor("Revision 3 table ink")!.data).toBe(original);
+  expect(await storyBody("Revision 3 table ink")).toBe(body);
+});
+
+test("14c. narrow displays wrap wide Live tables without widening the Notes modal", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await context.addCookies(toBrowserCookies(owner.cookies()));
+  const page = await context.newPage();
+  const header = "| " + Array.from({ length: 7 }, (_, i) => `Column${i + 1}Heading`).join(" | ") + " |";
+  const delimiter = "|" + Array.from({ length: 7 }, () => "---").join("|") + "|";
+  const row = "| " + Array.from({ length: 7 }, (_, i) => `averyveryverylongunbrokenvalue${i}`).join(" | ") + " |";
+  const body = `Wide table\n\n${header}\n${delimiter}\n${row}`;
+  await owner.json("POST", `/api/board/${slug}/todos`, { title: "Narrow table", body });
+  await page.goto(`${main.url}/${slug}`);
+  await page.locator(".card[data-todo-local-id]", { hasText: "Narrow table" }).first().click();
+  await expect(page.locator("#todoDialog")).toBeVisible();
+  const table = page.locator("#todoBodyEditor .cm-live-table table");
+  await expect(table).toBeVisible();
+  const overflow = () => page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>("#todoBodyEditor .cm-scroller")!;
+    const content = document.querySelector<HTMLElement>("#todoBodyEditor .cm-content")!;
+    const widest = Array.from(document.querySelectorAll<HTMLElement>("#todoBodyEditor .cm-live-table table, #todoBodyEditor .cm-line"))
+      .reduce((right, element) => Math.max(right, element.getBoundingClientRect().right), 0);
+    const dialog = document.querySelector<HTMLElement>("#todoDialog")!;
+    return [
+      scroller.scrollWidth - scroller.clientWidth,
+      widest - content.getBoundingClientRect().right,
+      dialog.scrollWidth - dialog.clientWidth,
+      document.documentElement.scrollWidth - window.innerWidth,
+    ];
+  });
+  for (const value of await overflow()) expect(value).toBeLessThanOrEqual(1);
+  await table.locator("td").first().tap();
+  await expect(page.locator("#todoBodyEditor .cm-live-table")).toHaveCount(0);
+  for (const value of await overflow()) expect(value).toBeLessThanOrEqual(1);
+  expect(await page.evaluate(() => (window as any).ScrumboyCodeMirror.EditorView.findFromDOM(document.querySelector("#todoBodyEditor .cm-editor")).state.doc.toString())).toBe(body);
   await context.close();
 });
 

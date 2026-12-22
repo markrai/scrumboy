@@ -30,7 +30,7 @@ import { STANDALONE_DEFAULT_HEIGHT, STANDALONE_DEFAULT_WIDTH, type DrawingDocume
 import { getAppRuntime } from "../platform/runtime.js";
 import type { AcquiredServerResource } from "../platform/server-transport.js";
 import type { ImageUploadHandlers, ImageUploadTarget, UploadReservation } from "./todo-image-upload.js";
-import { createLiveMarkdownController, type NotesEditorConfiguration } from "./todo-live-markdown.js";
+import { createLiveMarkdownController, liveRenderingChangedSince, type NotesEditorConfiguration } from "./todo-live-markdown.js";
 import { NOTES_INK_LAYOUT_REVISION, isNotesInkAppendProse, notesInkContentFingerprint, type NotesInkLayoutContext, type NotesInkLayoutKind } from "../drawing/notes-ink-document.js";
 
 type CodeMirrorApi = {
@@ -907,6 +907,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
     editsField,
     CM.history(),
     CM.keymap.of(imageKeymap),
+    ...(liveMarkdown ? [CM.keymap.of(liveMarkdown.keymap)] : []),
     CM.keymap.of(CM.notesKeymap as CMView.KeyBinding[]),
     EditorState.allowMultipleSelections.of(true),
     EditorView.lineWrapping,
@@ -951,6 +952,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
   const fontSet = document.fonts;
   fontSet?.addEventListener?.("loadingdone", requestLayoutMeasurement);
   fontSet?.addEventListener?.("loadingerror", requestLayoutMeasurement);
+  const renderingChanges = new WeakMap<object, Map<number, boolean>>();
   let fingerprintDocument: unknown = null;
   let fingerprintValue = notesInkContentFingerprint("");
   view.dom.classList.add("todo-notes-visual__editor");
@@ -1237,6 +1239,7 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
 	  };
 	  let geometryFingerprint: string | null = null;
 	  let revision2GeometryFingerprint: string | null = null;
+	  let revision3GeometryFingerprint: string | null = null;
 	  let legacyGeometryFingerprint: string | null = null;
 	  return {
 		kind,
@@ -1244,8 +1247,20 @@ export function createNotesEditor(opts: NotesEditorOptions): NotesEditor {
 		contentFingerprint: fingerprintValue,
 		lineCount: doc.lines,
 		get geometryFingerprint() {
-		  return geometryFingerprint ??= measuredFingerprint("notes-ink-layout-v3", ({ refs, media }) =>
+		  return geometryFingerprint ??= measuredFingerprint("notes-ink-layout-v4", ({ refs, media }) =>
 			JSON.stringify(refs.map((ref, index) => [ref.kind, ref.width ?? "auto", media[index][1]])));
+		},
+		get revision3GeometryFingerprint() {
+		  return revision3GeometryFingerprint ??= measuredFingerprint("notes-ink-layout-v3", ({ refs, media }) =>
+			JSON.stringify(refs.map((ref, index) => [ref.kind, ref.width ?? "auto", media[index][1]])));
+		},
+		renderingChangedSince(revision: number) {
+		  if (kind !== "live-markdown" || revision >= NOTES_INK_LAYOUT_REVISION) return false;
+		  let byRevision = renderingChanges.get(doc);
+		  if (!byRevision) renderingChanges.set(doc, byRevision = new Map());
+		  let changed = byRevision.get(revision);
+		  if (changed === undefined) byRevision.set(revision, changed = liveRenderingChangedSince(CM, revision, doc.toString()));
+		  return changed;
 		},
 		get revision2GeometryFingerprint() {
 		  return revision2GeometryFingerprint ??= measuredFingerprint("notes-ink-layout-v2", ({ media }) =>

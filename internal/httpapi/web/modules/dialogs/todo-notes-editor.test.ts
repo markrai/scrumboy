@@ -136,15 +136,18 @@ describe("visual notes editor", () => {
     try {
       Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
       const initial = ed.layoutContext("live-markdown");
-      expect(initial.revision).toBe(3);
+      expect(initial.revision).toBe(4);
       expect(initial.stable).toBe(true);
       const initialGeometry = initial.geometryFingerprint;
       const revision2Geometry = initial.revision2GeometryFingerprint;
+      const revision3Geometry = initial.revision3GeometryFingerprint;
+      expect(new Set([initialGeometry, revision2Geometry, revision3Geometry]).size).toBe(3);
       const legacyGeometry = initial.legacyGeometryFingerprint;
 
       blockHeight = 24;
       expect(ed.layoutContext("live-markdown").geometryFingerprint).not.toBe(initialGeometry);
       expect(ed.layoutContext("live-markdown").revision2GeometryFingerprint).not.toBe(revision2Geometry);
+      expect(ed.layoutContext("live-markdown").revision3GeometryFingerprint).not.toBe(revision3Geometry);
       expect(ed.layoutContext("live-markdown").legacyGeometryFingerprint).toBe(legacyGeometry);
 
       blockHeight = 20;
@@ -683,11 +686,12 @@ describe("visual notes editor", () => {
       await flush();
       expect(parent.querySelector(".cm-content")?.textContent).toContain("**first**");
       expect(parent.querySelector(".cm-content")?.textContent).toContain("**second**");
-      expect(parent.querySelector(".cm-content")?.textContent).toContain("\\*escaped\\*");
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("and *escaped*");
 
-      v.dispatch({ selection: EditorSelection.cursor(body.length) });
+      v.dispatch({ selection: EditorSelection.cursor(body.indexOf("escaped")) });
       await flush();
       expect(parent.querySelector(".cm-content")?.textContent).not.toContain("**first**");
+      expect(parent.querySelector(".cm-content")?.textContent).toContain("\\*escaped*");
       expect(ed.getValue()).toBe(body);
     });
 

@@ -135,15 +135,18 @@ export function mountNotesInk(host) {
             reference: {
                 ...surface,
                 lineCount: context.lineCount,
-                geometryFingerprint: revision === 1 ? context.legacyGeometryFingerprint : revision === 2 ? context.revision2GeometryFingerprint : context.geometryFingerprint,
+                geometryFingerprint: revision === 1 ? context.legacyGeometryFingerprint : revision === 2 ? context.revision2GeometryFingerprint
+                    : revision === 3 ? context.revision3GeometryFingerprint : context.geometryFingerprint,
             },
         };
     };
+    const renderingChanged = (context) => sourceDocument?.version === 2 && sourceDocument.layout.revision !== context.revision &&
+        !!context.renderingChangedSince?.(sourceDocument.layout.revision);
     const compatibleV2Layout = (context) => {
         if (sourceDocument?.version !== 2)
             return null;
         const layout = sourceDocument.layout;
-        if (layout.kind !== context.kind)
+        if (layout.kind !== context.kind || renderingChanged(context))
             return null;
         if (layout.reference.width !== Math.ceil(scroller.clientWidth))
             return null;
@@ -151,7 +154,7 @@ export function mountNotesInk(host) {
         if (!measured)
             return null;
         if (layout.contentFingerprint === context.contentFingerprint && layout.reference.lineCount === context.lineCount &&
-            (layout.revision === 1 || layout.revision === 2 || layout.revision === context.revision) &&
+            layout.revision <= context.revision &&
             layout.reference.geometryFingerprint === measured.reference.geometryFingerprint) {
             if (!appendProof && editable && layout.revision === context.revision) {
                 appendProof = context.appendSnapshot?.() ?? null;
@@ -179,7 +182,7 @@ export function mountNotesInk(host) {
             if (!context)
                 return "unstable";
             const layout = sourceDocument.layout;
-            if (layout.kind !== context.kind)
+            if (layout.kind !== context.kind || renderingChanged(context))
                 return "incompatible";
             const matchesContent = layout.contentFingerprint === context.contentFingerprint && layout.reference.lineCount === context.lineCount;
             if (!matchesContent && !appendProof)

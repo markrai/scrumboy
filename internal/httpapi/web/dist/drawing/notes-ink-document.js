@@ -1,4 +1,4 @@
-export const NOTES_INK_LAYOUT_REVISION = 3;
+export const NOTES_INK_LAYOUT_REVISION = 4;
 export const NOTES_INK_FINGERPRINT_PREFIX = "fnv1a64:";
 export function isNotesInkAppendProse(body) {
     return body.split("\n").every((line) => line === "" || /^[A-Za-z][A-Za-z0-9 ,.!?;:'()-]*$/.test(line));

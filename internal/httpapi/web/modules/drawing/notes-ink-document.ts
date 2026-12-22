@@ -1,10 +1,10 @@
 import type { DrawingDocument, DrawingStroke } from "./drawing-types.js";
 
-export const NOTES_INK_LAYOUT_REVISION = 3 as const;
+export const NOTES_INK_LAYOUT_REVISION = 4 as const;
 export const NOTES_INK_FINGERPRINT_PREFIX = "fnv1a64:";
 
 export type NotesInkLayoutKind = "live-markdown" | "plain-text";
-export type NotesInkLayoutRevision = 1 | 2 | typeof NOTES_INK_LAYOUT_REVISION;
+export type NotesInkLayoutRevision = 1 | 2 | 3 | typeof NOTES_INK_LAYOUT_REVISION;
 
 export type NotesInkReferenceGeometry = {
   width: number;
@@ -79,6 +79,8 @@ export type NotesInkLayoutContext = {
 	lineCount: number;
   geometryFingerprint: string;
   revision2GeometryFingerprint: string;
+  revision3GeometryFingerprint: string;
+  renderingChangedSince?(revision: NotesInkLayoutRevision): boolean;
   appendSnapshot?(): NotesInkAppendSnapshot | null;
   /** Revision 1 retained for documents created by the Phase 2A geometry contract. */
   legacyGeometryFingerprint: string;

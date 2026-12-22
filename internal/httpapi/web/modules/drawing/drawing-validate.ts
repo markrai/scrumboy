@@ -81,7 +81,7 @@ function sanitizeNotesInkV2(raw: Record<string, unknown>): NotesInkDocumentV2 | 
   const l = layout as Record<string, unknown>;
   if (!exactKeys(l, ["contentFingerprint", "kind", "reference", "revision"])) return null;
   if (l.kind !== "live-markdown" && l.kind !== "plain-text") return null;
-  if ((l.revision !== 1 && l.revision !== 2 && l.revision !== NOTES_INK_LAYOUT_REVISION) || !isNotesInkFingerprint(l.contentFingerprint)) return null;
+  if (typeof l.revision !== "number" || !Number.isInteger(l.revision) || l.revision < 1 || l.revision > NOTES_INK_LAYOUT_REVISION || !isNotesInkFingerprint(l.contentFingerprint)) return null;
   const reference = l.reference;
   if (!reference || typeof reference !== "object" || Array.isArray(reference)) return null;
   const r = reference as Record<string, unknown>;
@@ -110,7 +110,7 @@ function sanitizeNotesInkV2(raw: Record<string, unknown>): NotesInkDocumentV2 | 
     version: 2,
     layout: {
       kind: l.kind,
-      revision: l.revision,
+      revision: l.revision as NotesInkDocumentV2["layout"]["revision"],
       contentFingerprint: l.contentFingerprint,
       reference: {
         width: r.width,

@@ -1267,6 +1267,38 @@ html[data-wallpaper-active] #settingsDialog.dialog {
   font-weight: 700;
 }
 
+#todoBodyEditor .cm-live-link-text,
+.public-todo__notes--surface .cm-live-link-text {
+  color: inherit;
+}
+
+#todoBodyEditor .cm-live-rule,
+.public-todo__notes--surface .cm-live-rule {
+  border-top: 2px solid var(--border);
+  display: inline-block;
+  vertical-align: middle;
+  width: 100%;
+}
+
+.cm-live-table {
+  cursor: text;
+  padding-block: 0.25em;
+}
+
+.cm-live-table table {
+  margin: 0;
+}
+
+.cm-live-table a {
+  color: var(--accent);
+  pointer-events: none;
+}
+
+#todoBodyEditor .cm-line.cm-live-table-source-line {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: 0.92em;
+}
+
 #todoBodyEditor .cm-live-task-marker {
   color: var(--accent);
   display: inline-block;
@@ -1619,6 +1651,52 @@ html[data-wallpaper-active] #settingsDialog.dialog {
   border: 0;
   border-top: 1px solid rgba(148, 163, 184, 0.28);
   margin: var(--s-14) 0;
+}
+
+#todoDialog .todo-markdown-preview li.todo-markdown-task-item,
+#publicTodoDialog .todo-markdown-preview li.todo-markdown-task-item {
+  list-style: none;
+}
+
+#todoDialog .todo-markdown-preview table,
+#publicTodoDialog .todo-markdown-preview table,
+.cm-live-table table {
+  border-collapse: collapse;
+  margin: 0 0 var(--s-10);
+  table-layout: fixed;
+  width: 100%;
+}
+
+#todoDialog .todo-markdown-preview th,
+#publicTodoDialog .todo-markdown-preview th,
+#todoDialog .todo-markdown-preview td,
+#publicTodoDialog .todo-markdown-preview td,
+.cm-live-table th,
+.cm-live-table td {
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  padding: 0.25em 0.5em;
+  text-align: start;
+  vertical-align: top;
+}
+
+#todoDialog .todo-markdown-preview th,
+#publicTodoDialog .todo-markdown-preview th,
+.cm-live-table th {
+  background: color-mix(in srgb, var(--panel) 70%, var(--border));
+  font-weight: 700;
+}
+
+#todoDialog .todo-markdown-preview :is(th, td)[align="center"],
+#publicTodoDialog .todo-markdown-preview :is(th, td)[align="center"],
+.cm-live-table :is(th, td)[align="center"] {
+  text-align: center;
+}
+
+#todoDialog .todo-markdown-preview :is(th, td)[align="right"],
+#publicTodoDialog .todo-markdown-preview :is(th, td)[align="right"],
+.cm-live-table :is(th, td)[align="right"] {
+  text-align: end;
 }
 
 .input:focus,

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "artifact": "vendor/codemirror.min.js",
-  "sha256": "cbf6dc8389cecbaf1c8201df3488c43a04b18bd6ff059d63aee2a256ff15e52b",
+  "sha256": "5ade1a4c15621e544cb8d2f0a3acd71a5a46b241b549cbff067e63198fb57169",
   "dependencies": {
     "@codemirror/commands": {
       "version": "6.11.1",

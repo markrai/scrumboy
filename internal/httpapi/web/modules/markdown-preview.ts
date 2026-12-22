@@ -9,6 +9,7 @@ import { CANONICAL_ASSET_PATH_RE, MAX_NOTE_IMAGES, parseDrawingPath, parseImageA
 import { attachImageOverlay, createStandaloneSvg, detachImageOverlay, renderDocumentIntoSvg } from "./drawing/drawing-overlay.js";
 import { STANDALONE_DEFAULT_HEIGHT, STANDALONE_DEFAULT_WIDTH, type DrawingDocument } from "./drawing/drawing-types.js";
 import type { AcquiredServerResource } from "./platform/server-transport.js";
+import { isSafeLinkHref } from "./markdown-links.js";
 import { escapeHTML } from "./utils.js";
 
 const SAFE_TAGS = [
@@ -28,11 +29,20 @@ const SAFE_TAGS = [
   "ol",
   "p",
   "pre",
+  "s",
   "strong",
+  "table",
+  "tbody",
+  "td",
+  "th",
+  "thead",
+  "tr",
   "ul",
 ];
 
 const SAFE_ATTRS = ["href", "rel", "target"];
+const CELL_ALIGNMENTS = new Set(["left", "center", "right"]);
+const TASK_PREFIX_RE = /^\[([ xX])\][ \t]/;
 const MERMAID_PLACEHOLDER_PREFIX = "__SCRUMBOY_MERMAID_BLOCK__";
 const MERMAID_SCRIPT_SRC = "/vendor/mermaid.min.js";
 const MERMAID_MAX_TEXT_SIZE = 50_000;
@@ -137,6 +147,15 @@ function getMarkdownRenderer(): MarkdownItInstance {
   });
 
   renderer.renderer.rules.image = (tokens, idx) => renderImageTokenAsText(tokens[idx]);
+  const renderAlignedCell: MarkdownItRendererRule = (tokens, idx, options, env, self) => {
+    const token = tokens[idx];
+    const alignment = /^text-align:(left|center|right)$/.exec(token.attrGet?.("style") ?? "")?.[1] ?? null;
+    if (Array.isArray(env?.cellAlignments)) env.cellAlignments.push(alignment);
+    token.attrs = null;
+    return self.renderToken(tokens, idx, options);
+  };
+  renderer.renderer.rules.th_open = renderAlignedCell;
+  renderer.renderer.rules.td_open = renderAlignedCell;
   markdownRenderer = renderer;
   return renderer;
 }
@@ -213,11 +232,13 @@ function renderMarkdownHtml(
   mermaidEnabled: boolean,
   inlineImagesEnabled = false,
   drawingsEnabled = false,
-): { html: string; mermaidBlocks: MermaidBlock[]; images: PreviewImage[] } {
+): { html: string; mermaidBlocks: MermaidBlock[]; images: PreviewImage[]; cellAlignments: (string | null)[] } {
   const renderer = getMarkdownRenderer();
   const images: PreviewImage[] = [];
+  const cellAlignments: (string | null)[] = [];
+  const env = { cellAlignments };
   if (!mermaidEnabled && !inlineImagesEnabled) {
-    return { html: renderer.render(markdown || ""), mermaidBlocks: [], images };
+    return { html: renderer.render(markdown || "", env), mermaidBlocks: [], images, cellAlignments };
   }
 
   const mermaidBlocks: MermaidBlock[] = [];
@@ -257,7 +278,7 @@ function renderMarkdownHtml(
 
   if (!mermaidEnabled) {
     try {
-      return { html: renderer.render(markdown || ""), mermaidBlocks, images };
+      return { html: renderer.render(markdown || "", env), mermaidBlocks, images, cellAlignments };
     } finally {
       renderer.renderer.rules.image = originalImage;
     }
@@ -287,9 +308,10 @@ function renderMarkdownHtml(
 
   try {
     return {
-      html: renderer.render(markdown || ""),
+      html: renderer.render(markdown || "", env),
       mermaidBlocks,
       images,
+      cellAlignments,
     };
   } finally {
     renderer.renderer.rules.fence = originalFence;
@@ -297,40 +319,12 @@ function renderMarkdownHtml(
   }
 }
 
-function isSafeLinkHref(href: string): boolean {
-  const value = href.trim();
-  if (!value) {
-    return false;
-  }
-  if (
-    value.startsWith("#") ||
-    value.startsWith("?") ||
-    (value.startsWith("/") && !value.startsWith("//")) ||
-    value.startsWith("./") ||
-    value.startsWith("../")
-  ) {
-    return true;
-  }
-  if (value.startsWith("//")) {
-    return false;
-  }
-
-  const normalized = value.replace(/[\u0000-\u001f\u007f\s]+/g, "");
-  const schemeMatch = normalized.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
-  if (!schemeMatch) {
-    return true;
-  }
-
-  const scheme = schemeMatch[1].toLowerCase();
-  return scheme === "http" || scheme === "https";
-}
-
 function isExternalHref(href: string): boolean {
   const value = href.trim().toLowerCase();
   return value.startsWith("http://") || value.startsWith("https://");
 }
 
-function sanitizeMarkdownHtml(markdownHtml: string): string {
+function sanitizeMarkdownHtml(markdownHtml: string, cellAlignments: readonly (string | null)[] = []): string {
   const sanitized = getDOMPurify().sanitize(markdownHtml, {
     ALLOWED_TAGS: SAFE_TAGS,
     ALLOWED_ATTR: SAFE_ATTRS,
@@ -343,6 +337,24 @@ function sanitizeMarkdownHtml(markdownHtml: string): string {
 
   for (const element of Array.from(template.content.querySelectorAll("img, iframe, object, embed, script, svg"))) {
     element.remove();
+  }
+
+  const cells = template.content.querySelectorAll("th, td");
+  if (cells.length === cellAlignments.length) {
+    cells.forEach((cell, index) => {
+      const alignment = cellAlignments[index];
+      if (alignment && CELL_ALIGNMENTS.has(alignment)) cell.setAttribute("align", alignment);
+    });
+  }
+
+  for (const item of Array.from(template.content.querySelectorAll("li"))) {
+    const leading = Array.from(item.childNodes).find((node) => node.nodeType !== Node.TEXT_NODE || node.textContent?.trim());
+    const first = leading?.nodeName === "P" ? leading.firstChild : leading;
+    if (first?.nodeType !== Node.TEXT_NODE) continue;
+    const match = TASK_PREFIX_RE.exec(first.textContent ?? "");
+    if (!match) continue;
+    first.textContent = `${match[1] === " " ? "☐" : "☑"} ${(first.textContent ?? "").slice(match[0].length)}`;
+    item.classList.add("todo-markdown-task-item");
   }
 
   for (const link of Array.from(template.content.querySelectorAll("a"))) {
@@ -557,8 +569,8 @@ export function parseNoteMarkdownTokens(markdown: string): MarkdownBlockToken[] 
 }
 
 export function renderMarkdownToSafeHtml(markdown: string): string {
-  const { html } = renderMarkdownHtml(markdown, false);
-  return sanitizeMarkdownHtml(html);
+  const { html, cellAlignments } = renderMarkdownHtml(markdown, false);
+  return sanitizeMarkdownHtml(html, cellAlignments);
 }
 
 function safeRelease(resource: AcquiredServerResource): void {
@@ -783,12 +795,12 @@ export async function renderMarkdownPreviewInto(
   const mermaidEnabled = !!options.mermaidEnabled;
   const inlineImagesEnabled = !!options.inlineImagesEnabled;
   const resolveDrawing = inlineImagesEnabled ? options.resolveDrawing : undefined;
-  const { html, mermaidBlocks, images } = renderMarkdownHtml(markdown, mermaidEnabled, inlineImagesEnabled, !!resolveDrawing);
+  const { html, mermaidBlocks, images, cellAlignments } = renderMarkdownHtml(markdown, mermaidEnabled, inlineImagesEnabled, !!resolveDrawing);
   if (!isActiveRender(container, renderEpoch)) {
     return;
   }
 
-  container.innerHTML = sanitizeMarkdownHtml(html);
+  container.innerHTML = sanitizeMarkdownHtml(html, cellAlignments);
   const imageLoad =
     images.length > 0
       ? loadPreviewImages(container, renderEpoch, materializeImagePlaceholders(container, images))

@@ -17,7 +17,7 @@ const (
 	MaxNotesInkStrokes     = 1000
 	MaxNotesInkBytes       = 512 * 1024
 	maxNotesInkDimension   = 200000
-	notesInkLayoutRevision = 3
+	notesInkLayoutRevision = 4
 	maxNotesInkLineCount   = 20001
 )
 
@@ -145,7 +145,7 @@ func ParseNotesInkDocument(raw []byte) (NotesInkDocument, []byte, error) {
 	layout := in.Layout
 	ref := layout.Reference
 	if (layout.Kind != NotesInkLayoutLiveMarkdown && layout.Kind != NotesInkLayoutPlainText) ||
-		(layout.Revision != 1 && layout.Revision != 2 && layout.Revision != notesInkLayoutRevision) || !notesInkFingerprintRe.MatchString(layout.ContentFingerprint) ||
+		layout.Revision < 1 || layout.Revision > notesInkLayoutRevision || !notesInkFingerprintRe.MatchString(layout.ContentFingerprint) ||
 		!notesInkFingerprintRe.MatchString(ref.GeometryFingerprint) {
 		return NotesInkDocument{}, nil, drawingError(ReasonInvalidDrawing, "invalid notes ink layout identity")
 	}

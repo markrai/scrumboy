@@ -3,6 +3,8 @@
 import type * as CMLanguage from "@codemirror/language";
 import type * as CMState from "@codemirror/state";
 import type * as CMView from "@codemirror/view";
+import { isSafeLinkHref } from "../markdown-links.js";
+import { renderMarkdownToSafeHtml } from "../markdown-preview.js";
 
 export type NotesEditorInteraction = "edit" | "draw";
 export type NotesEditorPresentation = "source" | "formatted";
@@ -26,8 +28,25 @@ type LiveMarkdownCodeMirror = {
 
 type ExcludedRange = { from: number; to: number };
 
+const REVISION_4_NODES = new Set(["SetextHeading1", "SetextHeading2", "HorizontalRule", "CodeBlock", "Autolink", "Escape"]);
+
+export function liveRenderingChangedSince(CM: Pick<LiveMarkdownCodeMirror, "notesMarkdownLanguage">, revision: number, text: string): boolean {
+  if (revision >= 4) return false;
+  let changed = false;
+  CM.notesMarkdownLanguage.parser.parse(text).iterate({
+    enter(node) {
+      if (changed) return false;
+      if (REVISION_4_NODES.has(node.name) || node.name === "BulletList" && node.node.parent?.name === "ListItem" ||
+        node.name === "Table" && node.node.parent?.name === "Document") changed = true;
+      return !changed;
+    },
+  });
+  return changed;
+}
+
 export type LiveMarkdownController = {
   extension: CMState.Extension;
+  keymap: readonly CMView.KeyBinding[];
   configure(view: CMView.EditorView, configuration: NotesEditorConfiguration): CMState.StateEffect<unknown>;
 };
 
@@ -66,9 +85,50 @@ function markTouchedBlocks(blocks: readonly LiveBlock[], ranges: readonly { from
 }
 
 const headingLevel = (name: string): number => {
-  const match = /^ATXHeading([1-6])$/.exec(name);
-  return match ? Number(match[1]) : 0;
+  const match = /^(?:ATXHeading([1-6])|SetextHeading([12]))$/.exec(name);
+  return match ? Number(match[1] ?? match[2]) : 0;
 };
+
+const BULLETS = ["•", "◦", "▪"];
+const TABLE_CACHE_LIMIT = 64;
+const tableHtmlCache = new Map<string, string | null>();
+
+function renderedTable(source: string, rows: number): string | null {
+  const key = `${rows}\n${source}`;
+  if (tableHtmlCache.has(key)) return tableHtmlCache.get(key) ?? null;
+  let html: string | null = null;
+  try {
+    const template = document.createElement("template");
+    template.innerHTML = renderMarkdownToSafeHtml(source);
+    const table = template.content.firstElementChild;
+    const only = template.content.childElementCount === 1 && !Array.from(template.content.childNodes).some((node) =>
+      node.nodeType === Node.TEXT_NODE && node.textContent?.trim());
+    if (only && table?.tagName === "TABLE" && table.querySelectorAll("tr").length === rows) html = template.innerHTML.trim();
+  } catch {
+    return null;
+  }
+  if (tableHtmlCache.size >= TABLE_CACHE_LIMIT) tableHtmlCache.delete(tableHtmlCache.keys().next().value as string);
+  tableHtmlCache.set(key, html);
+  return html;
+}
+
+function tableCellPosition(table: any, rowIndex: number, columnIndex: number, doc: { sliceString(from: number, to: number): string }): number {
+  const rows = [table.getChild("TableHeader"), ...table.getChildren("TableRow")].filter(Boolean);
+  const row = rows[Math.max(0, Math.min(rowIndex, rows.length - 1))];
+  if (!row) return table.from;
+  const pipes = row.getChildren("TableDelimiter").map((delimiter: any) => delimiter.to);
+  const starts = pipes.length > 0 && row.from === pipes[0] - 1 ? pipes : [row.from, ...pipes];
+  const start = starts[columnIndex] ?? row.to;
+  return start < row.to && doc.sliceString(start, start + 1) === " " ? start + 1 : Math.min(start, row.to);
+}
+
+function listDepth(node: { parent: any } | null): number {
+  let depth = 0;
+  for (let current = node?.parent; current; current = current.parent) {
+    if (current.name === "BulletList" || current.name === "OrderedList") depth += 1;
+  }
+  return depth;
+}
 
 function selectionTouches(state: CMState.EditorState, from: number, to: number): boolean {
   return state.selection.ranges.some((range) =>
@@ -99,13 +159,13 @@ export function createLiveMarkdownController(
     const tree = CM.syntaxTree(state);
     return state.selection.ranges.map((range) => {
       const positions = range.empty ? [range.head] : [range.from, range.to];
-      return positions.map((position) => {
+      return positions.map((position) => ([-1, 1] as const).map((side) => {
         const parts: string[] = [];
-        for (let node: any = tree.resolveInner(position, -1); node; node = node.parent) {
+        for (let node: any = tree.resolveInner(position, side); node; node = node.parent) {
           parts.push(`${node.name}:${node.from}:${node.to}`);
         }
         return parts.join("/");
-      }).join("|");
+      }).join(">")).join("|");
     }).join(";");
   };
 
@@ -146,6 +206,43 @@ export function createLiveMarkdownController(
     ranges.push(Decoration.line({ class: className }).range(state.doc.lineAt(pos).from));
   };
 
+  const ruleWidget = new MarkerWidget("", "cm-live-rule");
+
+  class TableWidget extends WidgetType {
+    constructor(readonly text: string, readonly html: string, readonly revealable: boolean) {
+      super();
+    }
+
+    eq(other: TableWidget): boolean {
+      return other.text === this.text && other.html === this.html && other.revealable === this.revealable;
+    }
+
+    toDOM(view: CMView.EditorView): HTMLElement {
+      const wrapper = document.createElement("div");
+      wrapper.className = "cm-live-table";
+      wrapper.innerHTML = this.html;
+      if (this.revealable) {
+        wrapper.addEventListener("mousedown", (event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          const cell = (event.target as Element | null)?.closest?.("th, td") as HTMLTableCellElement | null;
+          const row = cell?.parentElement as HTMLTableRowElement | null;
+          const from = view.posAtDOM(wrapper);
+          let table: any = CM.syntaxTree(view.state).resolveInner(from, 1);
+          while (table && table.name !== "Table") table = table.parent;
+          const anchor = table && row && cell ? tableCellPosition(table, row.rowIndex, cell.cellIndex, view.state.doc) : from;
+          view.dispatch({ selection: { anchor }, scrollIntoView: true });
+          view.focus();
+        });
+      }
+      return wrapper;
+    }
+
+    ignoreEvent(): boolean {
+      return true;
+    }
+  }
+
   const collect = (
     state: CMState.EditorState,
     configuration: NotesEditorConfiguration,
@@ -164,6 +261,18 @@ export function createLiveMarkdownController(
       line(ranges, state, start, className);
     };
 
+    const addLines = (from: number, to: number, className: string) => {
+      for (let pos = state.doc.lineAt(from).from; pos <= to;) {
+        addLine(pos, className);
+        const current = state.doc.lineAt(pos);
+        if (current.to >= to || current.to >= state.doc.length) break;
+        pos = current.to + 1;
+      }
+    };
+
+    const revealed = (from: number, to: number) =>
+      configuration.interaction === "edit" && configuration.syntax === "contextual" && selectionTouches(state, from, to);
+
     CM.syntaxTree(state).iterate({
       from,
       to,
@@ -180,10 +289,58 @@ export function createLiveMarkdownController(
         const active = configuration.interaction === "edit" && configuration.syntax === "contextual" && selectionTouches(state, parentFrom, parentTo);
 
         const level = headingLevel(name);
+        if (level > 0 && name.startsWith("Setext")) {
+          const underline = node.node.getChild("HeaderMark");
+          const textEnd = underline ? state.doc.lineAt(underline.from).from - 1 : node.to;
+          mark(ranges, node.from, textEnd, `cm-live-heading cm-live-heading-${level}`);
+          addLines(node.from, textEnd, `cm-live-heading-line cm-live-heading-line-${level}`);
+          if (underline && !revealed(node.from, node.to)) replace(ranges, textEnd, state.doc.lineAt(underline.from).to);
+          return true;
+        }
         if (level > 0) {
           mark(ranges, node.from, node.to, `cm-live-heading cm-live-heading-${level}`);
           addLine(node.from, `cm-live-heading-line cm-live-heading-line-${level}`);
           return true;
+        }
+
+        if (name === "Table" && parentName === "Document") {
+          const tableFrom = state.doc.lineAt(node.from).from;
+          const tableTo = state.doc.lineAt(node.to).to;
+          const rows = (node.node.getChild("TableHeader") ? 1 : 0) + node.node.getChildren("TableRow").length;
+          const revealable = configuration.interaction === "edit" && configuration.syntax === "contextual";
+          if (!rangeExcluded(tableFrom, tableTo, excluded) && !(revealable && selectionTouches(state, tableFrom, tableTo))) {
+            const source = state.doc.sliceString(tableFrom, tableTo);
+            const html = renderedTable(source, rows);
+            if (html) {
+              ranges.push(Decoration.replace({ widget: new TableWidget(source, html, revealable), block: true }).range(tableFrom, tableTo));
+              return false;
+            }
+          }
+          addLines(tableFrom, tableTo, "cm-live-table-source-line");
+          return true;
+        }
+
+        if (name === "HorizontalRule") {
+          addLine(node.from, "cm-live-rule-line");
+          if (!revealed(node.from, node.to)) replace(ranges, node.from, node.to, ruleWidget);
+          return false;
+        }
+        if (name === "CodeBlock") {
+          addLines(node.from, node.to, "cm-live-codeblock-line cm-live-codeblock-line--indented");
+          mark(ranges, node.from, node.to, "cm-live-codeblock");
+          return false;
+        }
+        if (name === "Escape") {
+          if (!revealed(node.from, node.to)) replace(ranges, node.from, node.from + 1);
+          return false;
+        }
+        if (name === "Autolink") {
+          const url = node.node.getChild("URL");
+          if (url) mark(ranges, url.from, url.to, isSafeLinkHref(state.doc.sliceString(url.from, url.to)) ? "cm-live-link" : "cm-live-link-text");
+          if (!revealed(node.from, node.to)) {
+            for (const linkMark of node.node.getChildren("LinkMark")) replace(ranges, linkMark.from, linkMark.to);
+          }
+          return false;
         }
 
         if (name === "StrongEmphasis") {
@@ -197,7 +354,9 @@ export function createLiveMarkdownController(
         } else if (name === "Link") {
           const marks = node.node.getChildren("LinkMark");
           if (marks.length >= 2) {
-            mark(ranges, marks[0].to, marks[1].from, "cm-live-link");
+            const url = node.node.getChild("URL");
+            const safe = !url || isSafeLinkHref(state.doc.sliceString(url.from, url.to));
+            mark(ranges, marks[0].to, marks[1].from, safe ? "cm-live-link" : "cm-live-link-text");
             if (!(configuration.interaction === "edit" && configuration.syntax === "contextual" && selectionTouches(state, node.from, node.to))) {
               replace(ranges, marks[0].from, marks[0].to);
               replace(ranges, marks[1].from, node.to);
@@ -235,7 +394,7 @@ export function createLiveMarkdownController(
           replace(ranges, node.from, node.to);
         } else if (name === "CodeMark" && parentName === "InlineCode" && !active) {
           replace(ranges, node.from, node.to);
-        } else if (name === "HeaderMark" && !active) {
+        } else if (name === "HeaderMark" && !active && !parentName?.startsWith("Setext")) {
           const lineText = state.doc.lineAt(node.from);
           const trailingSpace = node.to < lineText.to && state.doc.sliceString(node.to, node.to + 1) === " " ? 1 : 0;
           replace(ranges, node.from, node.to + trailingSpace);
@@ -251,7 +410,8 @@ export function createLiveMarkdownController(
             const end = node.to < state.doc.length && state.doc.sliceString(node.to, node.to + 1) === " " ? node.to + 1 : node.to;
             replace(ranges, node.from, end);
           } else if (!itemActive && /^[-+*]$/.test(state.doc.sliceString(node.from, node.to))) {
-            replace(ranges, node.from, node.to, new MarkerWidget("•", "cm-live-list-bullet"));
+            const depth = Math.max(1, listDepth(item));
+            replace(ranges, node.from, node.to, new MarkerWidget(BULLETS[Math.min(depth, BULLETS.length) - 1], "cm-live-list-bullet"));
           } else {
             mark(ranges, node.from, node.to, "cm-live-list-mark");
           }
@@ -399,7 +559,30 @@ export function createLiveMarkdownController(
     provide: (liveField) => EditorView.decorations.from(liveField, (value) => value.decorations),
   });
 
+  const enterTable = (forward: boolean) => (view: CMView.EditorView): boolean => {
+    const value = view.state.field(field, false);
+    const configuration = value?.configuration;
+    if (!value || configuration?.interaction !== "edit" || configuration.syntax !== "contextual" || configuration.presentation === "source") return false;
+    const selection = view.state.selection;
+    if (selection.ranges.length !== 1 || !selection.main.empty) return false;
+    const head = selection.main.head;
+    const moved = view.moveVertically(selection.main, forward).head;
+    let target = -1;
+    value.decorations.between(Math.min(head, moved), Math.max(head, moved), (from, to, decoration) => {
+      if (!(decoration.spec.widget instanceof TableWidget)) return;
+      if (forward && from > head && to < moved && (target < 0 || from < target)) target = from;
+      if (!forward && to < head && from > moved) target = Math.max(target, view.state.doc.lineAt(to).from);
+    });
+    if (target < 0) return false;
+    view.dispatch({ selection: { anchor: target }, scrollIntoView: true, userEvent: "select" });
+    return true;
+  };
+
   return {
+    keymap: [
+      { key: "ArrowDown", run: enterTable(true) },
+      { key: "ArrowUp", run: enterTable(false) },
+    ],
     extension: [CM.notesMarkdownLanguage.extension, field],
     configure(_view, configuration) {
 	  return setPresentation.of(configuration);

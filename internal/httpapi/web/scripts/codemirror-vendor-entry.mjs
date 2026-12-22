@@ -6,7 +6,7 @@
 import { Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import { Language, defineLanguageFacet, languageDataProp, syntaxTree } from "@codemirror/language";
-import { parser as markdownParser, Strikethrough, TaskList } from "@lezer/markdown";
+import { parser as markdownParser, Strikethrough, Table, TaskList } from "@lezer/markdown";
 import {
   cursorCharLeft, cursorCharRight, cursorDocEnd, cursorDocStart, cursorGroupLeft, cursorGroupRight,
   cursorLineBoundaryBackward, cursorLineBoundaryForward, cursorLineBoundaryLeft, cursorLineBoundaryRight,
@@ -57,6 +57,7 @@ const notesKeymap = [
 const notesMarkdownData = defineLanguageFacet({});
 const notesMarkdownParser = markdownParser.configure([
   Strikethrough,
+  Table,
   TaskList,
   { props: [languageDataProp.add((type) => (type.isTop ? notesMarkdownData : undefined))] },
 ]);

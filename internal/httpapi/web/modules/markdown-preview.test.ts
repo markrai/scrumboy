@@ -109,6 +109,76 @@ describe("markdown preview rendering", () => {
     expect(html).toContain("<br>");
   });
 
+  it("renders strikethrough, task items, and aligned tables through the shared sanitizer", async () => {
+    const { renderMarkdownToSafeHtml } = await import("./markdown-preview.js");
+
+    const html = renderMarkdownToSafeHtml(
+      [
+        "~~gone~~",
+        "",
+        "- [x] done",
+        "- [ ] open",
+        "- plain [x] text",
+        "",
+        "1. [X] numbered",
+        "",
+        "- [x] loose",
+        "",
+        "  second paragraph",
+        "",
+        "| Left | Centre | Right | Plain |",
+        "|:-----|:------:|------:|-------|",
+        "| *a* | **b** | `c` | [d](https://example.com) |",
+      ].join("\n"),
+    );
+
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const root = template.content;
+    expect(root.querySelector("s")?.textContent).toBe("gone");
+    const tasks = Array.from(root.querySelectorAll("li.todo-markdown-task-item")).map((item) => item.textContent?.trim().split("\n")[0]);
+    expect(tasks).toEqual(["☑ done", "☐ open", "☑ numbered", "☑ loose"]);
+    expect(root.querySelectorAll("li").length).toBe(5);
+    expect(html).toContain("plain [x] text");
+    expect(Array.from(root.querySelectorAll("thead th")).map((cell) => [cell.textContent, cell.getAttribute("align")])).toEqual([
+      ["Left", "left"],
+      ["Centre", "center"],
+      ["Right", "right"],
+      ["Plain", null],
+    ]);
+    const cells = root.querySelectorAll("tbody td");
+    expect(cells[0].innerHTML).toBe("<em>a</em>");
+    expect(cells[1].innerHTML).toBe("<strong>b</strong>");
+    expect(cells[2].innerHTML).toBe("<code>c</code>");
+    expect(cells[3].querySelector("a")?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(root.querySelector("[style]")).toBeNull();
+  });
+
+  it("neutralizes hostile content inside tables", async () => {
+    const { renderMarkdownToSafeHtml } = await import("./markdown-preview.js");
+
+    const html = renderMarkdownToSafeHtml(
+      [
+        "| <script>alert(1)</script> | <img src=x onerror=alert(1)> |",
+        "|---|---|",
+        "| [x](javascript:alert(1)) | ![i](https://example.com/x.png) |",
+        "| <td style=\"color:red\" align=\"javascript:x\" onclick=\"x()\">raw</td> | `<b>code</b>` |",
+      ].join("\n"),
+    );
+
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const root = template.content;
+    expect(root.querySelectorAll("table").length).toBe(1);
+    expect(root.querySelectorAll("tbody tr").length).toBe(2);
+    expect(root.querySelector("script, img, b, [onerror], [onclick], [style]")).toBeNull();
+    expect(root.querySelector("a")).toBeNull();
+    expect(Array.from(root.querySelectorAll("[align]")).length).toBe(0);
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain("![i](https://example.com/x.png)");
+    expect(html).toContain("&lt;td style=");
+  });
+
   it("allows safe root-relative links but rejects protocol-relative and non-web schemes", async () => {
     const { renderMarkdownToSafeHtml } = await import("./markdown-preview.js");
 

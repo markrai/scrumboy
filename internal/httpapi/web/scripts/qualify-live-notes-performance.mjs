@@ -41,15 +41,18 @@ const WORKLOADS = {
   warmOpenShort: { comparability: SAME_TASK, description: "Repeated dialog open, short note" },
   openLong: { comparability: SAME_TASK, description: "Dialog open, long note" },
   openImages: { comparability: SAME_TASK, description: "Dialog open until the first visible images have loaded" },
+  openTables: { comparability: SAME_TASK, description: "Dialog open, long note with many tables" },
   typeShort: { comparability: SAME_TASK, description: "Typing in a short note without ink" },
   typeLong: { comparability: SAME_TASK, description: "Typing in the middle of a long note without ink" },
   typeImages: { comparability: SAME_TASK, description: "Typing in a note with inline images" },
+  typeTables: { comparability: SAME_TASK, description: "Typing in prose between tables in a long note" },
   typeLegacyInk: { comparability: EQUIVALENT, description: "Typing under version 1 ink on the source layout" },
   typeLegacyInkLong: { comparability: EQUIVALENT, description: "Typing in a long note under version 1 ink on the source layout" },
   typeAppendInk: { comparability: FEATURE_ONLY, description: "Appending prose below compatible version 2 ink; ink stays visible" },
   typeIncompatibleInk: { comparability: FEATURE_ONLY, description: "Editing text under version 2 ink; ink is retained and hidden" },
   cursorShort: { comparability: SAME_TASK, description: "200 selection changes, short note" },
   cursorLong: { comparability: SAME_TASK, description: "200 selection changes, long note" },
+  cursorTables: { comparability: SAME_TASK, description: "200 selection changes, long note with many tables" },
   cursorCompatibleInk: { comparability: FEATURE_ONLY, description: "200 selection changes over compatible version 2 ink" },
   liveToDraw: { comparability: FEATURE_ONLY, description: "Live to active Draw, short note" },
   drawToLive: { comparability: FEATURE_ONLY, description: "Active Draw to editable Live, short note" },
@@ -355,6 +358,8 @@ const SHORT_BODY = [
 
 const LONG_UNIT = `${SHORT_BODY}\n\n- nested **content** with Unicode Ω 🧪\n`;
 const LONG_BODY = LONG_UNIT.repeat(Math.floor(19_000 / LONG_UNIT.length)).slice(0, 19_000);
+const TABLE_UNIT = "Section paragraph with **bold** text\n\n| Item | Qty | Note |\n|:--|--:|:-:|\n| Apples | 3 | *fresh* |\n| Pears | 12 | `code` |\n\n";
+const TABLES_BODY = TABLE_UNIT.repeat(Math.floor(12_000 / TABLE_UNIT.length));
 
 async function seed(client) {
   const project = await client.json("POST", "/api/projects", { name: "Live Notes Performance" });
@@ -371,6 +376,7 @@ async function seed(client) {
   const notes = {
     "Perf short": { body: SHORT_BODY },
     "Perf long": { body: LONG_BODY },
+    "Perf tables": { body: TABLES_BODY },
     "Perf images": { body: `${images.join("\n")}\nClosing paragraph` },
     "Perf legacy ink": { body: SHORT_BODY, notesInk: legacyInk },
     "Perf legacy extended ink": { body: LONG_BODY, notesInk: legacyInk },
@@ -810,6 +816,7 @@ class Session {
       ["warmOpenShort", "Perf short", {}, 8],
       ["openLong", "Perf long", {}, 6],
       ["openImages", "Perf images", { images: true }, 6],
+      ["openTables", "Perf tables", {}, 6],
     ]) {
       if (!this.wants(name)) continue;
       for (let index = 0; index < count; index += 1) {
@@ -832,6 +839,13 @@ class Session {
       await this.open("Perf long");
       if (this.wants("typeLong")) await this.type("typeLong", { position: middle });
       if (this.wants("cursorLong")) await this.cursor("cursorLong");
+      await this.close();
+    }
+    if (any("typeTables", "cursorTables")) {
+      const tablesMiddle = TABLES_BODY.indexOf("Section paragraph", Math.floor(TABLES_BODY.length / 2)) + "Section paragraph".length;
+      await this.open("Perf tables");
+      if (this.wants("typeTables")) await this.type("typeTables", { position: tablesMiddle });
+      if (this.wants("cursorTables")) await this.cursor("cursorTables");
       await this.close();
     }
     if (this.wants("typeImages")) {

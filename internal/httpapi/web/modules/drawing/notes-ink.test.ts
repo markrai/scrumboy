@@ -321,7 +321,7 @@ describe("notes ink surface", () => {
 	  const document = ink.getDocument() as NotesInkDocumentV2;
 	  expect(document.version).toBe(2);
 	  expect(document.layout.contentFingerprint).toMatch(/^fnv1a64:[0-9a-f]{16}$/);
-      expect(document.layout.revision).toBe(3);
+      expect(document.layout.revision).toBe(4);
 	  ink.setDocument(document);
 	  expect(ink.layoutState()).toBe("compatible");
 
@@ -407,6 +407,63 @@ describe("notes ink surface", () => {
     expect(ink.layoutState()).toBe("compatible");
     expect(ink.saveValue()).toBeUndefined();
     expect((ink.getDocument() as NotesInkDocumentV2).layout.revision).toBe(2);
+  });
+
+  const asRevision3 = (document: NotesInkDocumentV2): NotesInkDocumentV2 => ({
+    ...document,
+    layout: {
+      ...document.layout,
+      revision: 3,
+      reference: { ...document.layout.reference, geometryFingerprint: editor.layoutContext("live-markdown").revision3GeometryFingerprint },
+    },
+  });
+
+  it("keeps revision 3 documents whose content renders exactly as before without rewriting them", () => {
+    ink.setDrawing(true);
+    scrollTo(0);
+    draw(60, 60, 160, 60);
+    const previous = asRevision3(ink.getDocument() as NotesInkDocumentV2);
+    expect(previous.layout.reference.geometryFingerprint).not.toBe((ink.getDocument() as NotesInkDocumentV2).layout.reference.geometryFingerprint);
+    ink.setDocument(previous);
+    ink.layout();
+    expect(ink.layoutState()).toBe("compatible");
+    expect(ink.canDraw()).toBe(true);
+    expect(ink.saveValue()).toBeUndefined();
+    draw(60, 120, 160, 120);
+    expect((ink.getDocument() as NotesInkDocumentV2).layout).toEqual(previous.layout);
+  });
+
+  it.each([
+    ["a table", "| a | b |\n| - | - |\n| 1 | 2 |"],
+    ["a setext heading", "Title\n====="],
+    ["a horizontal rule", "Above\n\n---\n\nBelow"],
+    ["indented code", "Text\n\n    code"],
+    ["an autolink", "See <https://example.com>"],
+    ["an escaped marker", "Literal \\*star\\*"],
+    ["a nested bullet list", "- outer\n  - inner"],
+  ])("retains but hides revision 3 handwriting over %s instead of reinterpreting it", async (_name, body) => {
+    editor.setValue(body);
+    editor.configure({ interaction: "edit", presentation: "formatted", syntax: "stable" });
+    await flush();
+    ink.setDocument(null);
+    ink.setDrawing(true);
+    ink.layout();
+    scrollTo(0);
+    draw(60, 30, 160, 30);
+    const current = ink.getDocument() as NotesInkDocumentV2;
+    const previous = asRevision3(current);
+    ink.setDocument(current);
+    ink.layout();
+    expect(ink.layoutState()).toBe("compatible");
+    ink.setDocument(previous);
+    ink.layout();
+    expect(ink.layoutState()).toBe("incompatible");
+    expect(ink.canDraw()).toBe(false);
+    expect((svg().querySelector("g.drawing-strokes") as SVGGElement).style.display).toBe("none");
+    expect(toolsHost.querySelector<HTMLElement>(".notes-ink-notice")!.hidden).toBe(false);
+    expect(ink.isDirty()).toBe(false);
+    expect(ink.saveValue()).toBeUndefined();
+    expect(ink.getDocument()).toEqual(previous);
   });
 
   it("lets users inspect, cancel, clear, undo, and redraw incompatible retained ink", async () => {
