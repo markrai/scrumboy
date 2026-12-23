@@ -132,12 +132,31 @@ export function agendaDeadlines(board: Board): AgendaDeadline[] {
   return board.agenda?.deadlines ?? [];
 }
 
+const agendaClockAnchors = new WeakMap<NonNullable<Board['agenda']>, { server: number; wall: number; monotonic: number; elapsed: number }>();
+
+function agendaClock(board: Board | null | undefined, wall: Date): Date {
+  const agenda = board?.agenda;
+  const server = Date.parse(agenda?.asOf ?? '');
+  if (!agenda || !Number.isFinite(server)) return wall;
+  let anchor = agendaClockAnchors.get(agenda);
+  if (!anchor) {
+    anchor = { server, wall: wall.getTime(), monotonic: performance.now(), elapsed: 0 };
+    agendaClockAnchors.set(agenda, anchor);
+  }
+  anchor.elapsed = Math.max(anchor.elapsed, wall.getTime() - anchor.wall, performance.now() - anchor.monotonic);
+  return new Date(anchor.server + anchor.elapsed);
+}
+
 function agendaSnapshotIsCurrent(board: Board, now: Date): boolean {
   return !board.agenda?.day || board.agenda.day === agendaCivilTodayKey(board.agenda.timezone || 'UTC', now);
 }
 
 export function agendaItemCount(board: Board, now: Date = new Date()): number {
-  return agendaSnapshotIsCurrent(board, now) ? agendaEvents(board).length + agendaDeadlines(board).length : 0;
+  return agendaSnapshotIsCurrent(board, agendaClock(board, now)) ? agendaEvents(board).length + agendaDeadlines(board).length : 0;
+}
+
+export function agendaMobileTabCount(board: Board, now: Date = new Date()): number | string {
+  return agendaSnapshotIsCurrent(board, agendaClock(board, now)) ? agendaItemCount(board, now) : '?';
 }
 
 export function agendaLaneTitle(board: Board): string {
@@ -147,11 +166,12 @@ export function agendaLaneTitle(board: Board): string {
 
 /** Accessible mobile-tab name; the visible label is an icon plus the day's event total. */
 export function agendaMobileTabAriaLabel(board: Board): string {
-  return `${agendaLaneTitle(board)} ${agendaItemCount(board)}`;
+  const count = agendaMobileTabCount(board);
+  return `${agendaLaneTitle(board)} ${count === '?' ? t('errors.SERVICE_UNAVAILABLE') : count}`;
 }
 
 /** Icon and a single count of today's events across every calendar, matching other lane tabs. */
-export function agendaMobileTabInnerHtml(eventCount: number): string {
+export function agendaMobileTabInnerHtml(eventCount: number | string): string {
   return `${AGENDA_CALENDAR_DAYS_SVG} <span class="mobile-tab__count">${escapeHTML(String(eventCount))}</span>`;
 }
 
@@ -542,15 +562,21 @@ function renderDayGrid(
     );
   }
   const cards = layouts.map((layout) => 'deadline' in layout ? renderDeadlineCard(layout, timezone, window, now) : renderTimedCard(layout, timezone, window)).join('');
+  const trackCount = layouts.reduce((max, item) => Math.max(max, item.columnCount), 1);
+  const dense = layouts.some((item) => 'deadline' in item) && trackCount > 1;
   const deadlineOverflow = layouts.some((layout) => 'deadline' in layout && layout.endMinute > window.endMinute);
   const todayKey = agendaCivilTodayKey(timezone, now);
   return `
-    <div class="agenda-day${deadlineOverflow ? ' agenda-day--deadline-overflow' : ''}" data-agenda-day="${escapeHTML(todayKey)}">
+    <div class="agenda-day${deadlineOverflow ? ' agenda-day--deadline-overflow' : ''}${dense ? ' agenda-day--dense' : ''}" data-agenda-day="${escapeHTML(todayKey)}"${dense ? ` style="--agenda-track-count:${trackCount}"` : ''}>
       <div class="agenda-day__hours">${hours.join('')}</div>
       <div class="agenda-day__events">${cards}</div>
       <div class="agenda-now-line" hidden aria-hidden="true"></div>
     </div>
   `;
+}
+
+function agendaUnavailableHtml(): string {
+  return `<div class="muted col__agenda-status col__agenda-status--unavailable" role="status" data-i18n-text="errors.SERVICE_UNAVAILABLE">${escapeHTML(t('errors.SERVICE_UNAVAILABLE'))}</div>`;
 }
 
 export function buildAgendaColumnHtml(
@@ -559,12 +585,13 @@ export function buildAgendaColumnHtml(
   now: Date = new Date(),
 ): string {
   if (!isAgendaEnabled(board)) return '';
+  now = agendaClock(board, now);
   const current = agendaSnapshotIsCurrent(board, now);
   const events = current ? agendaEvents(board) : [];
   const timezone = board.agenda?.timezone || 'UTC';
   const isMobileActive = activeMobileTab === AGENDA_COLUMN_KEY;
   const stale = board.agenda?.stale || !!board.agenda?.error;
-  const status = board.agenda?.error
+  const status = !current ? agendaUnavailableHtml() : board.agenda?.error
     ? `<div class="muted col__agenda-status">${escapeHTML(board.agenda.error)}</div>`
     : stale
       ? `<div class="muted col__agenda-status" data-i18n-text="board.agenda.stale">${escapeHTML(t('board.agenda.stale'))}</div>`
@@ -580,7 +607,7 @@ export function buildAgendaColumnHtml(
   const title = escapeHTML(agendaLaneTitle(board));
   const color = escapeHTML(agendaLaneColor(board));
   return `
-    <section class="col col--agenda${isMobileActive ? ' col--mobile-active' : ''}" data-column="${AGENDA_COLUMN_KEY}" tabindex="-1" style="--agenda-lane-color:${color};">
+    <section class="col col--agenda${isMobileActive ? ' col--mobile-active' : ''}" data-column="${AGENDA_COLUMN_KEY}"${current ? '' : ' data-agenda-day-expired=""'} tabindex="-1" style="--agenda-lane-color:${color};">
       <div class="col__head col__head--agenda" style="background:${color};">
         <span class="col__title">${title}</span>
         ${renderAgendaHeaderHosts(events, timedLayouts.filter((item) => 'deadline' in item).length)}
@@ -620,7 +647,7 @@ function applyInitialFocusToList(list: HTMLElement, board: Board, now?: Date): b
   if (!agendaListIsLaidOut(list)) return false;
   const hourHeight = agendaHourHeightPx();
   if (!(hourHeight > 0)) return false;
-  const clock = now ?? new Date();
+  const clock = agendaClock(board, now ?? new Date());
   const events = agendaEvents(board);
   const timezone = board.agenda?.timezone || 'UTC';
   const day = list.querySelector('.agenda-day');
@@ -694,6 +721,7 @@ export function bindAgendaLaneScrollInteractions(list?: HTMLElement | null): voi
   const col = el.closest('.col--agenda');
   let dragging = false;
   let lastY = 0;
+  let lastX = 0;
 
   const endPan = (event: PointerEvent): void => {
     if (!dragging) return;
@@ -713,6 +741,7 @@ export function bindAgendaLaneScrollInteractions(list?: HTMLElement | null): voi
       if (el.clientWidth > gutter && event.offsetX >= el.clientWidth - gutter) return;
       dragging = true;
       lastY = event.clientY;
+      lastX = event.clientX;
       if (typeof el.setPointerCapture === 'function') {
         el.setPointerCapture(event.pointerId);
       }
@@ -726,7 +755,9 @@ export function bindAgendaLaneScrollInteractions(list?: HTMLElement | null): voi
     (event: PointerEvent) => {
       if (!dragging) return;
       el.scrollTop -= event.clientY - lastY;
+      el.scrollLeft -= event.clientX - lastX;
       lastY = event.clientY;
+      lastX = event.clientX;
     },
     { signal },
   );
@@ -748,7 +779,7 @@ export function syncAgendaNowLine(opts: { board?: Board | null; now?: Date } = {
   applyAgendaNowLineAppearance(line);
   const board = opts.board ?? getBoard();
   const timezone = board?.agenda?.timezone || 'UTC';
-  const now = opts.now ?? new Date();
+  const now = agendaClock(board, opts.now ?? new Date());
   const todayKey = agendaCivilTodayKey(timezone, now);
   const gridDay = day.getAttribute('data-agenda-day');
   const minute = agendaNowMinute(timezone, now);
@@ -772,16 +803,20 @@ function syncAgendaLifecycle(line: HTMLElement, board: Board, now: Date): void {
   const col = line.closest('.col--agenda');
   if (!col) return;
   const timezone = board.agenda?.timezone || 'UTC';
-  if (!agendaSnapshotIsCurrent(board, now)) {
+  now = agendaClock(board, now);
+  if (!agendaSnapshotIsCurrent(board, now) || col.hasAttribute('data-agenda-day-expired')) {
     if (!col.hasAttribute('data-agenda-day-expired')) {
       col.setAttribute('data-agenda-day-expired', '');
       col.querySelector('.agenda-day__events')?.replaceChildren();
       col.querySelector('.agenda-allday')?.remove();
       col.querySelector('.col__agenda-hosts')?.replaceChildren();
+      col.querySelector('.col__agenda-status')?.remove();
+      col.querySelector('.col__head--agenda')?.insertAdjacentHTML('afterend', agendaUnavailableHtml());
+      col.querySelector('.agenda-day')?.classList.remove('agenda-day--dense', 'agenda-day--deadline-overflow');
       const tab = document.querySelector('.mobile-tab[data-tab="agenda"]');
       const count = tab?.querySelector('.mobile-tab__count');
-      if (count) count.textContent = '0';
-      tab?.setAttribute('aria-label', `${agendaLaneTitle(board)} 0`);
+      if (count) count.textContent = '?';
+      tab?.setAttribute('aria-label', `${agendaLaneTitle(board)} ${t('errors.SERVICE_UNAVAILABLE')}`);
     }
     if (!agendaDayRefresh || document.visibilityState === 'hidden') return;
     const day = agendaCivilTodayKey(timezone, now);
@@ -918,6 +953,25 @@ function formatAgendaEventTime(event: AgendaEvent, timezone: string): string {
   return duration ? `${startLabel} - ${endLabel} (${duration})` : `${startLabel} - ${endLabel}`;
 }
 
+function agendaOffsetMinutes(date: Date, timezone: string): number | null {
+  const parts = civilPartsFromDate(date, timezone);
+  if (!parts) return null;
+  const wall = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  return Math.round((wall - date.getTime()) / 60000);
+}
+
+function agendaAmbiguousOffset(date: Date, timezone: string): string {
+  const offset = agendaOffsetMinutes(date, timezone);
+  if (offset == null) return '';
+  const day = 86400000;
+  const candidates = [agendaOffsetMinutes(new Date(date.getTime() - day), timezone), agendaOffsetMinutes(new Date(date.getTime() + day), timezone)];
+  const ambiguous = candidates.some((other) => other != null && other !== offset
+    && agendaOffsetMinutes(new Date(date.getTime() + (offset - other) * 60000), timezone) === other);
+  if (!ambiguous) return '';
+  const absolute = Math.abs(offset);
+  return ` UTC${offset < 0 ? '-' : '+'}${String(Math.floor(absolute / 60)).padStart(2, '0')}:${String(absolute % 60).padStart(2, '0')}`;
+}
+
 function formatAgendaClockTime(iso: string, timezone: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
@@ -929,7 +983,7 @@ function formatAgendaClockTime(iso: string, timezone: string): string {
     timeZone: timezone || 'UTC',
   };
   try {
-    return date.toLocaleTimeString(undefined, options);
+    return date.toLocaleTimeString(undefined, options) + agendaAmbiguousOffset(date, timezone);
   } catch {
     return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   }

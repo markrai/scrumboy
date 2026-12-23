@@ -687,6 +687,7 @@ type agendaJSON struct {
 	Error     *string              `json:"error,omitempty"`
 	Events    []agendaEventJSON    `json:"events,omitempty"`
 	Day       string               `json:"day,omitempty"`
+	AsOf      string               `json:"asOf,omitempty"`
 	Deadlines []agendaDeadlineJSON `json:"deadlines,omitempty"`
 }
 

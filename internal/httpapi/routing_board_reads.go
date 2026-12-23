@@ -151,6 +151,9 @@ func agendaViewToJSON(view calendarapp.AgendaView) *agendaJSON {
 		Events:   make([]agendaEventJSON, 0, len(view.Events)),
 		Day:      view.Day,
 	}
+	if !view.AsOf.IsZero() {
+		out.AsOf = view.AsOf.UTC().Format(time.RFC3339Nano)
+	}
 	for _, deadline := range view.Deadlines {
 		out.Deadlines = append(out.Deadlines, agendaDeadlineJSON{
 			LocalID:   deadline.LocalID,

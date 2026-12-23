@@ -5729,6 +5729,29 @@ label:has(input[type="radio"][name="importMode"]:disabled) {
   margin-bottom: var(--agenda-hour-height);
 }
 
+.agenda-day--dense {
+  min-width: calc(var(--agenda-hour-gutter) + var(--agenda-track-count) * 144px);
+}
+
+.col--agenda .col__list:has(.agenda-day--dense) {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.col--agenda .col__list:has(.agenda-day--dense)::-webkit-scrollbar {
+  height: 6px;
+}
+
+.col--agenda .col__list:has(.agenda-day--dense)::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text) 22%, var(--bg));
+  border-radius: 3px;
+}
+
+.col__agenda-status--unavailable {
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+}
+
 .card--agenda-deadline,
 .card--agenda-deadline:hover {
   border-color: #b7791f;

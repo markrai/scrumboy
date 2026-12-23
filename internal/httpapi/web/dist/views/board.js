@@ -23,7 +23,7 @@ import { boardSprintsEnabled, normalizeSprints } from '../sprints.js';
 import { on, off } from '../events.js';
 import { recordLocalMutation, } from '../realtime/guard.js';
 import { buildBoardColumnsHtml, buildFiltersHtml, buildNoResultsHtml, buildOmniFilterRowHtml, buildTopbarHtml, buildPriorityTierMap, buildDoneColumnKeys, getBoardColumns, visibleBoardLaneCount, renderVoiceCommandTriggerHtml, renderTodoCard, } from './board-rendering.js';
-import { AGENDA_COLUMN_KEY, agendaItemCount, agendaLaneColor, agendaLaneTitle, agendaMobileTabAriaLabel, agendaMobileTabInnerHtml, applyAgendaScrollAfterRender, buildAgendaColumnHtml, captureAgendaListScroll, flushAgendaInitialScroll, isAgendaEnabled, registerAgendaDayRefresh } from './board-agenda.js';
+import { AGENDA_COLUMN_KEY, agendaMobileTabCount, agendaLaneColor, agendaLaneTitle, agendaMobileTabAriaLabel, agendaMobileTabInnerHtml, applyAgendaScrollAfterRender, buildAgendaColumnHtml, captureAgendaListScroll, flushAgendaInitialScroll, isAgendaEnabled, registerAgendaDayRefresh } from './board-agenda.js';
 import { clearTodoMultiSelection, ensureBulkEditUi, getSelectedTodoIds, isSelectMode, pruneSelectionToRenderedBoard, selectRangeTo, syncSelectionClasses, toggleTodoSelection, updateBulkEditBar, } from './board-selection.js';
 import { bootstrapLoadedBoardView } from './board-load-bootstrap.js';
 import { bindBoardFilterUi, clearSprintChipData, clearSprintChipDataIfSlugChanged, computeBoardChipsRender, ensureSprintSubscription, getSprintChipDataForSlug, hasSprintChipDataForSlug, cancelPendingSearchReload, resetBoardFilterUiState, setSprintChipDataForSlug, updateChipsOnly, updateOmniTagPills, } from './board-filters.js';
@@ -201,7 +201,7 @@ function agendaMobileTab(board) {
         key: AGENDA_COLUMN_KEY,
         title: agendaLaneTitle(board),
         color: agendaLaneColor(board),
-        count: agendaItemCount(board),
+        count: agendaMobileTabCount(board),
     };
 }
 export function getRequestedBoardLimitPerLane(forSlug) {
@@ -695,8 +695,8 @@ function syncMobileLaneTabsStrip(board) {
         const tab = tabByKey.get(extra.key);
         if (tab) {
             applyMobileLaneTabStyles(tab, extra, "tab");
-            const count = extra.count ?? agendaItemCount(board);
-            tab.setAttribute("aria-label", `${extra.title} ${count}`);
+            const count = extra.count ?? agendaMobileTabCount(board);
+            tab.setAttribute("aria-label", agendaMobileTabAriaLabel(board));
             const textSpan = tab.querySelector(".mobile-tab__text");
             const inner = agendaMobileTabInnerHtml(count);
             if (textSpan)

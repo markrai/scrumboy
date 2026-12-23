@@ -74,7 +74,7 @@ import {
   type RenderTodoCardOpts,
   type SprintChipData,
 } from './board-rendering.js';
-import { AGENDA_COLUMN_KEY, agendaItemCount, agendaLaneColor, agendaLaneTitle, agendaMobileTabAriaLabel, agendaMobileTabInnerHtml, applyAgendaScrollAfterRender, buildAgendaColumnHtml, captureAgendaListScroll, flushAgendaInitialScroll, isAgendaEnabled, registerAgendaDayRefresh } from './board-agenda.js';
+import { AGENDA_COLUMN_KEY, agendaMobileTabCount, agendaLaneColor, agendaLaneTitle, agendaMobileTabAriaLabel, agendaMobileTabInnerHtml, applyAgendaScrollAfterRender, buildAgendaColumnHtml, captureAgendaListScroll, flushAgendaInitialScroll, isAgendaEnabled, registerAgendaDayRefresh } from './board-agenda.js';
 import {
   clearTodoMultiSelection,
   ensureBulkEditUi,
@@ -297,13 +297,13 @@ function resolveMobileTabKeyFromStorage(
   return null;
 }
 
-function agendaMobileTab(board: Board): { key: string; title: string; color: string; count: number } | null {
+function agendaMobileTab(board: Board): { key: string; title: string; color: string; count: number | string } | null {
   if (!isAgendaEnabled(board)) return null;
   return {
     key: AGENDA_COLUMN_KEY,
     title: agendaLaneTitle(board),
     color: agendaLaneColor(board),
-    count: agendaItemCount(board),
+    count: agendaMobileTabCount(board),
   };
 }
 
@@ -807,8 +807,8 @@ function syncMobileLaneTabsStrip(board: Board): void {
     const tab = tabByKey.get(extra.key);
     if (tab) {
       applyMobileLaneTabStyles(tab, extra, "tab");
-      const count = extra.count ?? agendaItemCount(board);
-      tab.setAttribute("aria-label", `${extra.title} ${count}`);
+      const count = extra.count ?? agendaMobileTabCount(board);
+      tab.setAttribute("aria-label", agendaMobileTabAriaLabel(board));
       const textSpan = tab.querySelector(".mobile-tab__text");
       const inner = agendaMobileTabInnerHtml(count);
       if (textSpan) textSpan.innerHTML = inner;

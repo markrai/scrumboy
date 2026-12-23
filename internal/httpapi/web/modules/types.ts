@@ -116,6 +116,7 @@ export interface Agenda {
   error?: string | null;
   events?: AgendaEvent[];
   day?: string;
+  asOf?: string;
   deadlines?: AgendaDeadline[];
 }
 

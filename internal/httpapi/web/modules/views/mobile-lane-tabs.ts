@@ -2,7 +2,7 @@ import { escapeHTML, sanitizeHexColor } from "../utils.js";
 import { AGENDA_COLUMN_KEY, agendaMobileTabInnerHtml } from "./board-agenda.js";
 
 /** One workflow lane as used for mobile tab strip rendering. */
-export type MobileLaneColumn = { key: string; title: string; color?: string; count?: number };
+export type MobileLaneColumn = { key: string; title: string; color?: string; count?: number | string };
 
 /**
  * Inline `style` attribute fragments for mobile tab buttons and drop zones (matches board template).

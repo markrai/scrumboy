@@ -44,7 +44,7 @@ func TestBoardGet_AgendaDeadlinesIndependentOfFilters(t *testing.T) {
 			t.Fatalf("GET board: %d %s", resp.StatusCode, body)
 		}
 		agenda := payload.Agenda
-		if !agenda.Enabled || agenda.Day != due.Format("2006-01-02") || len(agenda.Deadlines) != 2 || len(agenda.Events) != 0 {
+		if !agenda.Enabled || agenda.Day != due.Format("2006-01-02") || agenda.AsOf != now.Format(time.RFC3339Nano) || len(agenda.Deadlines) != 2 || len(agenda.Events) != 0 {
 			t.Fatalf("agenda: %+v", agenda)
 		}
 		for i, item := range agenda.Deadlines {

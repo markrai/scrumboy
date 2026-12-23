@@ -14,6 +14,7 @@ import {
   AGENDA_SMART_NOW_OFFSET_FRACTION,
   agendaDayWindow,
   agendaItemCount,
+  agendaMobileTabCount,
   registerAgendaDayRefresh,
   agendaMobileTabAriaLabel,
   agendaHourHeightPx,
@@ -137,6 +138,79 @@ describe('agenda virtual lane', () => {
     expect(layouts.map((item) => item.columnCount)).toEqual([3, 3, 3]);
     expect(new Set(layouts.map((item) => item.column)).size).toBe(3);
     expect(layouts.filter((item) => 'deadline' in item).map((item) => item.startMinute)).toEqual([620, 620]);
+  });
+
+  it.each([5, 10, 25])('keeps all %i simultaneous deadlines individually reachable in a wide timeline', async (count) => {
+    const i18n = await import('../i18n/index.js');
+    await i18n.initI18n({ locale: 'en', loadLocale: vi.fn(async () => enCatalog) });
+    const board = agendaBoard();
+    board.agenda!.events = [];
+    board.agenda!.deadlines = Array.from({ length: count }, (_, i) => ({
+      localId: i + 1, title: `Deadline ${i + 1}`, columnKey: 'backlog', dueAt: '2026-08-17T12:00:00Z',
+    }));
+    const root = document.createElement('div');
+    root.innerHTML = buildAgendaColumnHtml(board, null, new Date('2026-08-17T10:00:00Z'));
+    const day = root.querySelector<HTMLElement>('.agenda-day--dense')!;
+    expect(day).not.toBeNull();
+    expect(day.style.getPropertyValue('--agenda-track-count')).toBe(String(count));
+    const cards = Array.from(day.querySelectorAll<HTMLButtonElement>('button[data-agenda-deadline-id]'));
+    expect(cards).toHaveLength(count);
+    expect(new Set(cards.map((card) => card.dataset.agendaDeadlineId)).size).toBe(count);
+    expect(cards.every((card) => card.style.getPropertyValue('--agenda-start-min') === '720')).toBe(true);
+  });
+
+  it('distinguishes repeated local deadline times by their actual UTC offsets', async () => {
+    const i18n = await import('../i18n/index.js');
+    await i18n.initI18n({ locale: 'en', loadLocale: vi.fn(async () => enCatalog) });
+    const board = agendaBoard();
+    board.agenda!.timezone = 'America/New_York';
+    board.agenda!.events = [];
+    board.agenda!.deadlines = [
+      { localId: 1, title: 'First', columnKey: 'backlog', dueAt: '2026-11-01T05:30:00Z' },
+      { localId: 2, title: 'Second', columnKey: 'backlog', dueAt: '2026-11-01T06:30:00Z' },
+      { localId: 3, title: 'Ordinary', columnKey: 'backlog', dueAt: '2026-11-01T08:30:00Z' },
+    ];
+    const root = document.createElement('div');
+    root.innerHTML = buildAgendaColumnHtml(board, null, new Date('2026-11-01T06:00:00Z'));
+    const first = root.querySelector<HTMLElement>('[data-agenda-deadline-id="1"]')!;
+    const second = root.querySelector<HTMLElement>('[data-agenda-deadline-id="2"]')!;
+    const third = root.querySelector<HTMLElement>('[data-agenda-deadline-id="3"]')!;
+    expect(first.textContent).toContain('UTC-04:00');
+    expect(second.textContent).toContain('UTC-05:00');
+    expect(third.textContent).not.toContain('UTC');
+    expect(first.style.getPropertyValue('--agenda-start-min')).toBe('90');
+    expect(second.style.getPropertyValue('--agenda-start-min')).toBe('90');
+    expect(first.classList.contains('card--agenda-deadline-overdue')).toBe(true);
+    expect(second.classList.contains('card--agenda-deadline-overdue')).toBe(false);
+  });
+
+  it('uses the authoritative snapshot clock despite an incorrectly dated device', async () => {
+    const i18n = await import('../i18n/index.js');
+    await i18n.initI18n({ locale: 'en', loadLocale: vi.fn(async () => enCatalog) });
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-20T12:00:00Z'));
+    try {
+      const board = agendaBoard();
+      board.agenda!.events = [];
+      board.agenda!.day = '2026-08-17';
+      board.agenda!.asOf = '2026-08-17T23:59:59Z';
+      board.agenda!.deadlines = [{ localId: 12, title: 'Server day', columnKey: 'backlog', dueAt: '2026-08-17T23:00:00Z' }];
+      expect(agendaMobileTabCount(board)).toBe(1);
+      document.body.innerHTML = buildAgendaColumnHtml(board, null);
+      expect(document.querySelector('[data-agenda-deadline-id="12"]')).not.toBeNull();
+      bindAgendaNowLine({ board });
+      vi.advanceTimersByTime(2000);
+      expect(agendaMobileTabCount(board)).toBe('?');
+      expect(document.querySelector('.col__agenda-status--unavailable')).not.toBeNull();
+      expect(document.querySelector('[data-agenda-deadline-id="12"]')).toBeNull();
+      document.body.innerHTML = buildAgendaColumnHtml(board, null);
+      expect(document.querySelector('.col__agenda-status--unavailable')).not.toBeNull();
+      expect(document.querySelector('[data-agenda-deadline-id="12"]')).toBeNull();
+      const next = { ...board, agenda: { ...board.agenda!, asOf: '2026-08-18T00:00:02Z', day: '2026-08-18', deadlines: [] } };
+      expect(agendaMobileTabCount(next)).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('includes an early deadline in the existing initial-focus policy', () => {
@@ -1549,7 +1623,9 @@ describe('agenda day grid HTML', () => {
       vi.advanceTimersByTime(2000);
       expect(document.querySelector('[data-agenda-deadline-id="12"]')).toBeNull();
       expect(document.querySelector('[data-agenda-event-id]')).toBeNull();
-      expect(document.querySelector('.mobile-tab__count')?.textContent).toBe('0');
+      expect(document.querySelector('.mobile-tab__count')?.textContent).toBe('?');
+      expect(document.querySelector('.col__agenda-status--unavailable')?.getAttribute('role')).toBe('status');
+      expect(agendaMobileTabCount(board, new Date())).toBe('?');
       expect(agendaItemCount(board, new Date())).toBe(0);
       expect(refresh).toHaveBeenCalledTimes(1);
       vi.advanceTimersByTime(10000);
@@ -1564,6 +1640,7 @@ describe('agenda day grid HTML', () => {
       bindAgendaNowLine({ board: next });
       expect(document.querySelector('[data-agenda-deadline-id="13"]')).not.toBeNull();
       expect(agendaItemCount(next, new Date())).toBe(1);
+      expect(document.querySelector('.col__agenda-status--unavailable')).toBeNull();
       vi.advanceTimersByTime(31000);
       expect(refresh).toHaveBeenCalledTimes(2);
     } finally {

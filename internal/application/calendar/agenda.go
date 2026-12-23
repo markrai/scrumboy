@@ -58,6 +58,7 @@ type AgendaView struct {
 	Error     string
 	Events    []AgendaEvent
 	Day       string
+	AsOf      time.Time
 	Deadlines []store.AgendaDeadline
 }
 
@@ -170,6 +171,7 @@ func (s *AgendaService) ReadAgenda(ctx context.Context, projectID int64) (Agenda
 		Color:    settings.Color,
 		Events:   []AgendaEvent{},
 		Day:      todayStart.Format("2006-01-02"),
+		AsOf:     now.UTC(),
 	}
 	if s.deadlines != nil {
 		view.Deadlines, err = s.deadlines.ListAgendaDeadlines(ctx, projectID, todayStart, todayEnd)
