@@ -9469,20 +9469,6 @@ button.omni-tag-pill:focus-visible {
    PUBLIC READ-ONLY BOARD
    ============================================ */
 
-.public-board-badge {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  padding: var(--s-2) var(--s-10);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--panel2);
-  color: var(--muted);
-  font-size: var(--fs-12);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 /* The public search is type="search"; drop the browser's native cancel
    button so only the app's clear button shows beside the filter chevron. */
 .page--public-board #publicSearchInput::-webkit-search-cancel-button {
@@ -9498,11 +9484,6 @@ button.omni-tag-pill:focus-visible {
 
 .public-board__filter-error .btn {
   margin-top: var(--s-12);
-}
-
-.public-board__empty-lane {
-  padding: var(--s-10);
-  text-align: center;
 }
 
 .card--public:focus-visible {
@@ -9549,9 +9530,4 @@ button.omni-tag-pill:focus-visible {
     order: 1;
   }
 
-  /* Public board only: the view-only badge is desktop-only. Sprint/priority
-     filters live in the search input's popover, which stays available. */
-  .page--public-board .public-board-badge {
-    display: none;
-  }
 }

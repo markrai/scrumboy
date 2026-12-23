@@ -124,9 +124,7 @@ export function buildPublicColumnsHtml(view: PublicBoardViewModel): string {
       const lane = view.lanes[column.key] ?? { hasMore: false, nextCursor: null, totalCount: todos.length, loading: false, error: false };
       const tint = sanitizeHexColor(column.color ?? undefined);
       const dk = escapeHTML(column.key);
-      const cards = todos.length > 0
-        ? todos.map((todo) => renderPublicTodoCard(todo, column, priorities, showPoints)).join('')
-        : `<div class="muted public-board__empty-lane"${attrI18n('text', 'publicBoard.emptyLane')}>${escapeHTML(t('publicBoard.emptyLane'))}</div>`;
+      const cards = todos.map((todo) => renderPublicTodoCard(todo, column, priorities, showPoints)).join('');
       return `
         <section class="col${view.activeMobileTab === column.key ? ' col--mobile-active' : ''}${tint ? ' col--lane-tint' : ''}" data-public-column="${dk}"${tint ? ` style="--lane-accent:${tint};"` : ''} aria-label="${escapeHTML(column.name)}">
           <div class="col__head"${tint ? ` style="background:${tint};"` : ''}>
@@ -253,12 +251,10 @@ export function isPublicPanelFilterActive(query: PublicBoardQuery): boolean {
 export function buildPublicTopbarHtml(view: PublicBoardViewModel): string {
   const placeholderKey = 'board.search.placeholder.mobile';
   const clearLabel = escapeHTML(t('board.actions.clearSearch'));
-  const badgeAria = escapeHTML(t('publicBoard.badgeAria'));
   const sectionsHtml = buildPublicFilterSectionsHtml(view);
   return `
     <div class="topbar">
       <div class="brand public-board__project-name">${escapeHTML(view.snapshot.project.name)}</div>
-      <span class="public-board-badge" role="note" aria-label="${badgeAria}"${attrI18n('aria-label', 'publicBoard.badgeAria')}><span aria-hidden="true"${attrI18n('text', 'publicBoard.badge')}>${escapeHTML(t('publicBoard.badge'))}</span></span>
       <div class="spacer"></div>
       <div class="search-input-wrapper">
         <input type="search" id="publicSearchInput" class="search-input" autocomplete="off" value="${escapeHTML(view.query.search)}" placeholder="${escapeHTML(t(placeholderKey))}" aria-label="${escapeHTML(t(placeholderKey))}"${attrI18n('placeholder', placeholderKey)}${attrI18n('aria-label', placeholderKey)} />
@@ -293,7 +289,7 @@ export function buildPublicBoardHtml(view: PublicBoardViewModel): string {
         ${noResults}
         <div class="mobile-board-wrapper">
           <div class="mobile-tabs" id="publicMobileTabs" role="tablist">${buildPublicMobileTabsHtml(view)}</div>
-          <div class="board" data-public-board>${buildPublicColumnsHtml(view)}</div>
+          <div class="board" data-public-board role="region" aria-label="${escapeHTML(t('publicBoard.badgeAria'))}"${attrI18n('aria-label', 'publicBoard.badgeAria')}>${buildPublicColumnsHtml(view)}</div>
         </div>
       </div>
     </div>`;

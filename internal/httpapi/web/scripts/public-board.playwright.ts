@@ -173,8 +173,10 @@ test.afterAll(async () => {
 test("anonymous visitor gets a read-only public board with no member requests", async ({ page }) => {
   const api = trackApi(page);
   await page.goto(`${baseUrl}/${publicSlug}`);
-  await expect(page.locator(".public-board-badge")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-public-board]")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("[data-public-local-id]")).toHaveCount(2);
+  await expect(page.locator(".public-board-badge, .public-board__empty-lane")).toHaveCount(0);
+  await expect(page.locator("#publicSignInBtn")).toBeVisible();
   await expect(page.locator("#newTodoBtn, #wallBtn, #archiveBtn, #manageMembersBtn, .card__drag-handle, [data-todo-id]")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(OWNER.name);
 
@@ -208,7 +210,7 @@ test("story detail is read-only, inert, deep-linkable, and closes back to the bo
   await expect(page.locator("#publicTodoDialogTitle")).toHaveText("#2 Second story");
 
   await page.goto(`${baseUrl}/${publicSlug}/t/999`);
-  await expect(page.locator(".public-board-badge")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-public-board]")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("#publicTodoDialog")).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`/${publicSlug}$`));
 });
@@ -221,7 +223,7 @@ test("signed-in nonmember receives the same public view; a member keeps the memb
   const outsiderPage = await outsiderContext.newPage();
   const outsiderApi = trackApi(outsiderPage);
   await outsiderPage.goto(`${baseUrl}/${publicSlug}`);
-  await expect(outsiderPage.locator(".public-board-badge")).toBeVisible({ timeout: 30_000 });
+  await expect(outsiderPage.locator("[data-public-board]")).toBeVisible({ timeout: 30_000 });
   await expect(outsiderPage.locator("#newTodoBtn")).toHaveCount(0);
   expect(outsiderApi.some((p) => p.startsWith(`/api/board/${publicSlug}/`))).toBe(false);
 
@@ -239,7 +241,7 @@ test("signed-in nonmember receives the same public view; a member keeps the memb
   const ownerApi = trackApi(ownerPage);
   await ownerPage.goto(`${baseUrl}/${publicSlug}`);
   await expect(ownerPage.locator("#newTodoBtn")).toBeVisible({ timeout: 30_000 });
-  await expect(ownerPage.locator(".public-board-badge")).toHaveCount(0);
+  await expect(ownerPage.locator("[data-public-board]")).toHaveCount(0);
   expect(ownerApi.some((p) => p.startsWith("/api/public/"))).toBe(false);
   await ownerContext.close();
 });
@@ -247,7 +249,7 @@ test("signed-in nonmember receives the same public view; a member keeps the memb
 test("private board is not rendered publicly to an anonymous visitor", async ({ page }) => {
   await page.goto(`${baseUrl}/${privateSlug}`);
   await expect(page.locator("#authForm")).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator(".public-board-badge")).toHaveCount(0);
+  await expect(page.locator("[data-public-board]")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText("Private secret story");
 });
 
@@ -263,24 +265,19 @@ test("mobile touch navigation and both themes work", async ({ browser }) => {
   await page.locator("[data-public-todo-close]").tap();
   await expect(page.locator("#publicTodoDialog")).toBeHidden();
 
-  const badgeColors = async () => page.locator(".public-board-badge").evaluate((el) => {
-    const s = getComputedStyle(el);
-    return { color: s.color, background: s.backgroundColor };
-  });
-  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
-  const dark = await badgeColors();
-  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
-  const light = await badgeColors();
-  expect(dark.color).not.toBe(dark.background);
-  expect(light.color).not.toBe(light.background);
-  expect(light.background).not.toBe(dark.background);
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => document.documentElement.setAttribute("data-theme", value), theme);
+    await expect(page.locator("[data-public-board]")).toBeVisible();
+    await expect(page.locator("#publicSearchInput")).toBeVisible();
+    await expect(page.locator(".public-board-badge, .public-board__empty-lane")).toHaveCount(0);
+  }
   await context.close();
 });
 
 test("a sprint created by a maintainer reloads the public vocabulary but never adds a Sprint filter section", async ({ page }) => {
   const api = trackApi(page);
   await page.goto(`${baseUrl}/${publicSlug}`);
-  await expect(page.locator(".public-board-badge")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-public-board]")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("#publicFilterPanel [data-public-sprint-section]")).toHaveCount(0);
 
   const owner = apiClient(baseUrl);
@@ -585,7 +582,7 @@ test("member board filtering is unchanged and its handlers ignore public control
     history.pushState({}, "", `/${slug}`);
     dispatchEvent(new PopStateEvent("popstate"));
   }, publicSlug);
-  await expect(page.locator(".public-board-badge")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-public-board]")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("#searchFilterToggle, #searchFilterPanel, #searchInput")).toHaveCount(0);
   const afterNav = urls.length;
 
@@ -927,7 +924,7 @@ test("after a member Omni board, public Omni controls never reach member handler
     history.pushState({}, "", `/${slug}`);
     dispatchEvent(new PopStateEvent("popstate"));
   }, tagSlug);
-  await expect(page.locator(".public-board-badge")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-public-board]")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("[id^='omni'], [data-omni-tag], [data-omni-clear-tag]")).toHaveCount(0);
   const afterNav = urls.length;
 
@@ -1042,19 +1039,19 @@ for (const width of [320, 390, 620, 621, 767, 1280]) {
 
 test("a previously visited public route uses the cached app shell and reports live data unavailable", async ({ page, context }) => {
   await page.goto(`${baseUrl}/${publicSlug}`);
-  await expect(page.locator(".public-board-badge")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-public-board]")).toBeVisible({ timeout: 30_000 });
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
   });
   await page.reload();
-  await expect(page.locator(".public-board-badge")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-public-board]")).toBeVisible({ timeout: 30_000 });
 
   await context.setOffline(true);
   try {
     await page.goto(`${baseUrl}/${publicSlug}/t/1`, { waitUntil: "domcontentloaded" });
     await expect(page.locator("#app")).toHaveCount(1);
     await expect(page.locator("body")).toContainText("Failed to fetch");
-    await expect(page.locator("[data-public-local-id], .public-board-badge")).toHaveCount(0);
+    await expect(page.locator("[data-public-local-id], [data-public-board]")).toHaveCount(0);
     await expect(page.locator("body")).not.toContainText("Readable <img");
   } finally {
     await context.setOffline(false);
