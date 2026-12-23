@@ -13,6 +13,8 @@ import {
   AGENDA_HOUR_HEIGHT_PX,
   AGENDA_SMART_NOW_OFFSET_FRACTION,
   agendaDayWindow,
+  agendaItemCount,
+  agendaMobileTabAriaLabel,
   agendaHourHeightPx,
   agendaInitialFocusMinute,
   agendaLaneColor,
@@ -121,6 +123,8 @@ describe('agenda virtual lane', () => {
     expect(card.textContent).toContain('Overdue');
     expect(card.querySelector('img')).toBeNull();
     expect(card.hasAttribute('data-todo-id')).toBe(false);
+    expect(card).toBeInstanceOf(HTMLButtonElement);
+    expect(card.getAttribute('type')).toBe('button');
     expect(root.querySelector('[data-agenda-deadline-id="43"]')).toBeNull();
   });
 
@@ -139,7 +143,9 @@ describe('agenda virtual lane', () => {
     expect(agendaInitialFocusMinute([], 'America/New_York', 480, new Date('2026-08-17T10:00:00Z'), undefined, [deadline])).toBe(450);
   });
 
-  it('preserves the exact late-night deadline position and reserves scroll space', () => {
+  it('preserves the exact late-night deadline position and reserves scroll space', async () => {
+    const i18n = await import('../i18n/index.js');
+    await i18n.initI18n({ locale: 'en', loadLocale: vi.fn(async () => enCatalog) });
     const board = agendaBoard();
     board.agenda = { ...board.agenda!, events: [], deadlines: [
       { localId: 1, title: 'Late', columnKey: 'doing', dueAt: '2026-08-17T23:59:00Z' },
@@ -192,6 +198,26 @@ describe('agenda virtual lane', () => {
     expect(html).toContain('aria-label="Agenda 1"');
     expect(html).toContain('</svg> <span class="mobile-tab__count">1</span>');
     expect(html).not.toMatch(/mobile-tab__text">Agenda/);
+  });
+
+  it('counts deadlines separately in the header and together with events in the mobile tab', async () => {
+    const i18n = await import('../i18n/index.js');
+    await i18n.initI18n({ locale: 'en', loadLocale: vi.fn(async () => enCatalog) });
+    const board = agendaBoard();
+    board.agenda!.deadlines = [{ localId: 8, title: 'Due', columnKey: 'backlog', dueAt: '2026-08-17T13:00:00Z' }];
+    const root = document.createElement('div');
+    root.innerHTML = buildAgendaColumnHtml(board, AGENDA_COLUMN_KEY, new Date('2026-08-17T12:00:00Z'));
+    expect(root.querySelector('.col__agenda-host--deadline .col__agenda-host-count')?.textContent).toBe('1');
+    expect(root.querySelector('.col__agenda-host--other .col__agenda-host-count')?.textContent).toBe('1');
+    expect(agendaItemCount(board)).toBe(2);
+    const html = buildMobileTabsInnerHtml([], {
+      activeTabKey: AGENDA_COLUMN_KEY,
+      extraTabs: [{ key: AGENDA_COLUMN_KEY, title: 'Agenda', count: agendaItemCount(board) }],
+      laneLabel: () => agendaMobileTabAriaLabel(board),
+    });
+    expect(html).toContain('aria-label="Agenda 2"');
+    expect(html).toContain('class="mobile-tab__count">2</span>');
+    expect(html).not.toContain('tab_drop_agenda');
   });
 
   it('shows one mobile-tab count for all calendars that day', async () => {
@@ -1325,6 +1351,19 @@ describe('agenda day grid HTML', () => {
       clientY: 50,
     }));
     expect(top).toBe(100);
+  });
+
+  it('does not start mouse pan on a deadline button or its nested title', async () => {
+    const i18n = await import('../i18n/index.js');
+    await i18n.initI18n({ locale: 'en', loadLocale: vi.fn(async () => enCatalog) });
+    const board = agendaBoard();
+    board.agenda!.deadlines = [{ localId: 8, title: 'Due', columnKey: 'backlog', dueAt: now.toISOString() }];
+    document.body.innerHTML = buildAgendaColumnHtml(board, null, now);
+    const list = document.getElementById('list_agenda') as HTMLElement;
+    bindAgendaLaneScrollInteractions(list);
+    const title = list.querySelector('button[data-agenda-deadline-id] .card__title')!;
+    title.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, pointerId: 1 }));
+    expect(document.querySelector('.col--agenda')?.classList.contains('is-agenda-panning')).toBe(false);
   });
 
   it('does not start mouse pan from an img nested inside an in-list anchor', async () => {

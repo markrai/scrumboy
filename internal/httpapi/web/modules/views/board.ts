@@ -73,7 +73,7 @@ import {
   type RenderTodoCardOpts,
   type SprintChipData,
 } from './board-rendering.js';
-import { AGENDA_COLUMN_KEY, agendaEvents, agendaLaneColor, agendaLaneTitle, agendaMobileTabAriaLabel, agendaMobileTabInnerHtml, applyAgendaScrollAfterRender, buildAgendaColumnHtml, captureAgendaListScroll, flushAgendaInitialScroll, isAgendaEnabled } from './board-agenda.js';
+import { AGENDA_COLUMN_KEY, agendaItemCount, agendaLaneColor, agendaLaneTitle, agendaMobileTabAriaLabel, agendaMobileTabInnerHtml, applyAgendaScrollAfterRender, buildAgendaColumnHtml, captureAgendaListScroll, flushAgendaInitialScroll, isAgendaEnabled } from './board-agenda.js';
 import {
   clearTodoMultiSelection,
   ensureBulkEditUi,
@@ -301,7 +301,7 @@ function agendaMobileTab(board: Board): { key: string; title: string; color: str
     key: AGENDA_COLUMN_KEY,
     title: agendaLaneTitle(board),
     color: agendaLaneColor(board),
-    count: agendaEvents(board).length,
+    count: agendaItemCount(board),
   };
 }
 
@@ -484,6 +484,15 @@ function attachBoardDelegationHandlers(): void {
   });
 
   boardEl.addEventListener("click", (e: Event) => {
+    const deadline = e.target instanceof Element ? e.target.closest<HTMLButtonElement>("button[data-agenda-deadline-id]") : null;
+    if (deadline) {
+      const localId = Number(deadline.dataset.agendaDeadlineId);
+      const slug = getSlug();
+      if (!slug || !Number.isSafeInteger(localId) || localId <= 0 || dragInProgress || dragJustEnded) return;
+      clearTodoMultiSelection();
+      navigate(`/${slug}/t/${localId}${window.location.search}`);
+      return;
+    }
     const card = (e.target as HTMLElement).closest("[data-todo-id]");
     if (card) {
       if ((e.target as HTMLElement).closest(".card__drag-handle")) return;
@@ -796,7 +805,7 @@ function syncMobileLaneTabsStrip(board: Board): void {
     const tab = tabByKey.get(extra.key);
     if (tab) {
       applyMobileLaneTabStyles(tab, extra, "tab");
-      const count = extra.count ?? agendaEvents(board).length;
+      const count = extra.count ?? agendaItemCount(board);
       tab.setAttribute("aria-label", `${extra.title} ${count}`);
       const textSpan = tab.querySelector(".mobile-tab__text");
       const inner = agendaMobileTabInnerHtml(count);

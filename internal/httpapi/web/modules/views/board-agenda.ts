@@ -132,6 +132,10 @@ export function agendaDeadlines(board: Board): AgendaDeadline[] {
   return board.agenda?.deadlines ?? [];
 }
 
+export function agendaItemCount(board: Board): number {
+  return agendaEvents(board).length + agendaDeadlines(board).length;
+}
+
 export function agendaLaneTitle(board: Board): string {
   const custom = typeof board.agenda?.title === 'string' ? board.agenda.title.trim() : '';
   return custom || t('board.agenda.title');
@@ -139,7 +143,7 @@ export function agendaLaneTitle(board: Board): string {
 
 /** Accessible mobile-tab name; the visible label is an icon plus the day's event total. */
 export function agendaMobileTabAriaLabel(board: Board): string {
-  return `${agendaLaneTitle(board)} ${agendaEvents(board).length}`;
+  return `${agendaLaneTitle(board)} ${agendaItemCount(board)}`;
 }
 
 /** Icon and a single count of today's events across every calendar, matching other lane tabs. */
@@ -199,11 +203,14 @@ function renderAgendaHeaderHost(chip: AgendaSourceChip): string {
   return `<span class="col__agenda-host col__agenda-host--other" aria-label="${label}">${inner}</span>`;
 }
 
-export function renderAgendaHeaderHosts(events: AgendaEvent[]): string {
+export function renderAgendaHeaderHosts(events: AgendaEvent[], deadlineCount = 0): string {
   const chips = agendaSourceChips(events)
     .map((chip) => renderAgendaHeaderHost(chip))
     .join('');
-  return `<span class="col__agenda-hosts">${chips}</span>`;
+  const deadlineChip = deadlineCount > 0
+    ? `<span class="col__agenda-host col__agenda-host--deadline" aria-label="${escapeHTML(t('todo.fields.dueDate'))}: ${deadlineCount}"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/></svg><span class="col__agenda-host-count">${deadlineCount}</span></span>`
+    : '';
+  return `<span class="col__agenda-hosts">${chips}${deadlineChip}</span>`;
 }
 
 function civilPartsFromDate(date: Date, timezone: string): CivilParts | null {
@@ -505,12 +512,12 @@ function renderDeadlineCard(layout: AgendaDeadlineLayout, timezone: string, wind
   const leftPct = widthPct * layout.column;
   const style = `--agenda-start-min:${layout.startMinute - window.startMinute};--agenda-span-min:${AGENDA_MIN_DISPLAY_MINUTES};left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 4px)`;
   return `
-    <article class="card card--agenda card--agenda-timed card--agenda-deadline${overdue ? ' card--agenda-deadline-overdue' : ''}" style="${escapeHTML(style)}" data-agenda-deadline-id="${escapeHTML(String(deadline.localId))}">
-      <div class="card__agenda-copy">
-        <div class="card__title" title="${escapeHTML(deadline.title)}">#${escapeHTML(String(deadline.localId))} ${escapeHTML(deadline.title)}</div>
-        <div class="card__agenda-meta">${escapeHTML(overdue ? t('todo.due.overdueWarning', { date: formatAgendaClockTime(deadline.dueAt, timezone) }) : dueLabel)}</div>
-      </div>
-    </article>
+    <button type="button" class="card card--agenda card--agenda-timed card--agenda-deadline${overdue ? ' card--agenda-deadline-overdue' : ''}" style="${escapeHTML(style)}" data-agenda-deadline-id="${escapeHTML(String(deadline.localId))}">
+      <span class="card__agenda-copy">
+        <span class="card__title" title="${escapeHTML(deadline.title)}">#${escapeHTML(String(deadline.localId))} ${escapeHTML(deadline.title)}</span>
+        <span class="card__agenda-meta">${escapeHTML(overdue ? t('todo.due.overdueWarning', { date: formatAgendaClockTime(deadline.dueAt, timezone) }) : dueLabel)}</span>
+      </span>
+    </button>
   `;
 }
 
@@ -568,7 +575,7 @@ export function buildAgendaColumnHtml(
     <section class="col col--agenda${isMobileActive ? ' col--mobile-active' : ''}" data-column="${AGENDA_COLUMN_KEY}" tabindex="-1" style="--agenda-lane-color:${color};">
       <div class="col__head col__head--agenda" style="background:${color};">
         <span class="col__title">${title}</span>
-        ${renderAgendaHeaderHosts(events)}
+        ${renderAgendaHeaderHosts(events, timedLayouts.filter((item) => 'deadline' in item).length)}
       </div>
       ${status}
       ${allDayHtml}
@@ -693,7 +700,7 @@ export function bindAgendaLaneScrollInteractions(list?: HTMLElement | null): voi
     'pointerdown',
     (event: PointerEvent) => {
       if (event.pointerType !== 'mouse' || event.button !== 0) return;
-      if (event.target instanceof Element && event.target.closest('a')) return;
+      if (event.target instanceof Element && event.target.closest('a, button')) return;
       const gutter = 10;
       if (el.clientWidth > gutter && event.offsetX >= el.clientWidth - gutter) return;
       dragging = true;

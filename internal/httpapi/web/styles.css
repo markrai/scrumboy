@@ -5736,6 +5736,18 @@ label:has(input[type="radio"][name="importMode"]:disabled) {
   background: color-mix(in srgb, var(--panel) 92%, #b7791f);
 }
 
+.card--agenda-deadline {
+  cursor: pointer;
+  text-align: start;
+  color: var(--text);
+  font: inherit;
+}
+
+.card--agenda-deadline:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .card--agenda-deadline-overdue,
 .card--agenda-deadline-overdue:hover {
   border-color: var(--danger);

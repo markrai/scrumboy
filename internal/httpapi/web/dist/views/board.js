@@ -22,7 +22,7 @@ import { boardSprintsEnabled, normalizeSprints } from '../sprints.js';
 import { on, off } from '../events.js';
 import { recordLocalMutation, } from '../realtime/guard.js';
 import { buildBoardColumnsHtml, buildFiltersHtml, buildNoResultsHtml, buildOmniFilterRowHtml, buildTopbarHtml, buildPriorityTierMap, buildDoneColumnKeys, getBoardColumns, visibleBoardLaneCount, renderVoiceCommandTriggerHtml, renderTodoCard, } from './board-rendering.js';
-import { AGENDA_COLUMN_KEY, agendaEvents, agendaLaneColor, agendaLaneTitle, agendaMobileTabAriaLabel, agendaMobileTabInnerHtml, applyAgendaScrollAfterRender, buildAgendaColumnHtml, captureAgendaListScroll, flushAgendaInitialScroll, isAgendaEnabled } from './board-agenda.js';
+import { AGENDA_COLUMN_KEY, agendaItemCount, agendaLaneColor, agendaLaneTitle, agendaMobileTabAriaLabel, agendaMobileTabInnerHtml, applyAgendaScrollAfterRender, buildAgendaColumnHtml, captureAgendaListScroll, flushAgendaInitialScroll, isAgendaEnabled } from './board-agenda.js';
 import { clearTodoMultiSelection, ensureBulkEditUi, getSelectedTodoIds, isSelectMode, pruneSelectionToRenderedBoard, selectRangeTo, syncSelectionClasses, toggleTodoSelection, updateBulkEditBar, } from './board-selection.js';
 import { bootstrapLoadedBoardView } from './board-load-bootstrap.js';
 import { bindBoardFilterUi, clearSprintChipData, clearSprintChipDataIfSlugChanged, computeBoardChipsRender, ensureSprintSubscription, getSprintChipDataForSlug, hasSprintChipDataForSlug, cancelPendingSearchReload, resetBoardFilterUiState, setSprintChipDataForSlug, updateChipsOnly, updateOmniTagPills, } from './board-filters.js';
@@ -200,7 +200,7 @@ function agendaMobileTab(board) {
         key: AGENDA_COLUMN_KEY,
         title: agendaLaneTitle(board),
         color: agendaLaneColor(board),
-        count: agendaEvents(board).length,
+        count: agendaItemCount(board),
     };
 }
 export function getRequestedBoardLimitPerLane(forSlug) {
@@ -363,6 +363,16 @@ function attachBoardDelegationHandlers() {
             e.preventDefault();
     });
     boardEl.addEventListener("click", (e) => {
+        const deadline = e.target instanceof Element ? e.target.closest("button[data-agenda-deadline-id]") : null;
+        if (deadline) {
+            const localId = Number(deadline.dataset.agendaDeadlineId);
+            const slug = getSlug();
+            if (!slug || !Number.isSafeInteger(localId) || localId <= 0 || dragInProgress || dragJustEnded)
+                return;
+            clearTodoMultiSelection();
+            navigate(`/${slug}/t/${localId}${window.location.search}`);
+            return;
+        }
         const card = e.target.closest("[data-todo-id]");
         if (card) {
             if (e.target.closest(".card__drag-handle"))
@@ -684,7 +694,7 @@ function syncMobileLaneTabsStrip(board) {
         const tab = tabByKey.get(extra.key);
         if (tab) {
             applyMobileLaneTabStyles(tab, extra, "tab");
-            const count = extra.count ?? agendaEvents(board).length;
+            const count = extra.count ?? agendaItemCount(board);
             tab.setAttribute("aria-label", `${extra.title} ${count}`);
             const textSpan = tab.querySelector(".mobile-tab__text");
             const inner = agendaMobileTabInnerHtml(count);

@@ -295,6 +295,27 @@ describe("board i18n locale switching", () => {
     vi.restoreAllMocks();
   });
 
+  it("navigates from an Agenda deadline absent from the filtered lanes while preserving the query", async () => {
+    const i18n = await import("../i18n/index.js");
+    await i18n.initI18n({ locale: "en", loadLocale: vi.fn(async () => realEnCatalog) });
+    const fixture = board();
+    fixture.agenda = {
+      enabled: true,
+      timezone: "UTC",
+      events: [],
+      deadlines: [{ localId: 42, title: "Hidden deadline", columnKey: "backlog", dueAt: new Date().toISOString() }],
+    };
+    const mod = await import("./board.js");
+    const router = await import("../router.js");
+    vi.mocked(router.navigate).mockClear();
+    await mod.renderBoard("alpha", [], "needle", null, null, null, null, null, null, { prefetchedBoard: fixture });
+    await flushPromises();
+    const deadline = domElements.app.querySelector<HTMLButtonElement>('button[data-agenda-deadline-id="42"]');
+    expect(deadline).not.toBeNull();
+    deadline!.click();
+    expect(router.navigate).toHaveBeenCalledWith("/alpha/t/42?search=needle");
+  });
+
   it("does not initialize usable card dragging for viewers in chronological mode", async () => {
     const i18n = await import("../i18n/index.js");
     await i18n.initI18n({
