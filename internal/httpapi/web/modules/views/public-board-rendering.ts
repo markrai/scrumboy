@@ -251,7 +251,7 @@ export function isPublicPanelFilterActive(query: PublicBoardQuery): boolean {
 }
 
 export function buildPublicTopbarHtml(view: PublicBoardViewModel): string {
-  const placeholderKey = view.isMobile ? 'board.search.placeholder.mobile' : 'board.search.placeholder.desktop';
+  const placeholderKey = 'board.search.placeholder.mobile';
   const clearLabel = escapeHTML(t('board.actions.clearSearch'));
   const badgeAria = escapeHTML(t('publicBoard.badgeAria'));
   const sectionsHtml = buildPublicFilterSectionsHtml(view);

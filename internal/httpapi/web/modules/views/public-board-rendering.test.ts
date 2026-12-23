@@ -193,6 +193,12 @@ describe('public board rendering', () => {
     expect(mobile.querySelector('.public-board-badge')).not.toBeNull();
   });
 
+  it.each([false, true])('uses the unified search label on public boards (mobile=%s)', (isMobile) => {
+    const input = render(view({ isMobile })).querySelector('#publicSearchInput');
+    expect(input?.getAttribute('placeholder')).toBe('board.search.placeholder.mobile');
+    expect(input?.getAttribute('aria-label')).toBe('board.search.placeholder.mobile');
+  });
+
   it('offers only supported filters: text, tags, named priorities; never a Sprint section', () => {
     const root = render(view());
     expect(root.querySelector('#publicSearchInput')).not.toBeNull();

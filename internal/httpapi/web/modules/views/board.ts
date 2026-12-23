@@ -1044,7 +1044,7 @@ function renderBoardFromData(board: Board, projectId: number, tags: readonly str
   setDnDColumns(boardCols.map((c) => ({ key: c.key, title: c.title, color: c.color })));
   // Detect mobile view for placeholder text
   const isMobile = window.innerWidth <= 620;
-  const searchPlaceholderKey = isMobile ? "board.search.placeholder.mobile" : "board.search.placeholder.desktop";
+  const searchPlaceholderKey = "board.search.placeholder.mobile";
   const searchPlaceholder = t(searchPlaceholderKey);
   const backLabelKey = opts.backLabel != null ? null : (opts.backLabelKey ?? "board.backToProjects");
   const backLabel = opts.backLabel ?? t(backLabelKey);

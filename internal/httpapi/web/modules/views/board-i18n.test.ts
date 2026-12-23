@@ -328,6 +328,21 @@ describe("board i18n locale switching", () => {
     expect(initDnDMock).not.toHaveBeenCalled();
   });
 
+  it.each([1024, 390])("uses the unified localized Search placeholder at width %i", async (width) => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    const i18n = await import("../i18n/index.js");
+    await i18n.initI18n({
+      locale: "en",
+      loadLocale: vi.fn(async (locale: "en" | "pseudo") => (locale === "pseudo" ? pseudoCatalog : enCatalog)),
+    });
+    const mod = await import("./board.js");
+    await renderPrefetchedBoard(mod);
+    expect(document.querySelector("#searchInput")?.getAttribute("placeholder")).toBe("Search");
+    await i18n.setLocale("pseudo");
+    await flushPromises();
+    expect(document.querySelector("#searchInput")?.getAttribute("placeholder")).toBe(pseudoCatalog["board.search.placeholder.mobile"]);
+  });
+
   it("updates the default back label after locale change without refetching", async () => {
     const i18n = await import("../i18n/index.js");
     await i18n.initI18n({
