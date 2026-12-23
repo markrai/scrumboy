@@ -44,6 +44,10 @@ type AgendaEvent struct {
 	HostKind     string
 }
 
+type DeadlineStore interface {
+	ListAgendaDeadlines(ctx context.Context, projectID int64, start, end time.Time) ([]store.AgendaDeadline, error)
+}
+
 type AgendaView struct {
 	Enabled   bool
 	Timezone  string
@@ -53,6 +57,8 @@ type AgendaView struct {
 	FetchedAt *time.Time
 	Error     string
 	Events    []AgendaEvent
+	Day       string
+	Deadlines []store.AgendaDeadline
 }
 
 type SnapshotInvalidator interface {
@@ -73,6 +79,7 @@ type SnapshotStore interface {
 type AgendaServiceDependencies struct {
 	Sources   SourceStore
 	Snapshots SnapshotStore
+	Deadlines DeadlineStore
 	Cipher    SecretCipher
 	Fetcher   FeedFetcher
 	Refresh   BoardRefreshPublisher
@@ -83,6 +90,7 @@ type AgendaServiceDependencies struct {
 type AgendaService struct {
 	sources   SourceStore
 	snapshots SnapshotStore
+	deadlines DeadlineStore
 	cipher    SecretCipher
 	fetcher   FeedFetcher
 	refresh   BoardRefreshPublisher
@@ -109,6 +117,7 @@ func NewAgendaService(deps AgendaServiceDependencies) *AgendaService {
 	return &AgendaService{
 		sources:   deps.Sources,
 		snapshots: deps.Snapshots,
+		deadlines: deps.Deadlines,
 		cipher:    deps.Cipher,
 		fetcher:   deps.Fetcher,
 		refresh:   refresh,
@@ -160,6 +169,13 @@ func (s *AgendaService) ReadAgenda(ctx context.Context, projectID int64) (Agenda
 		Title:    settings.Title,
 		Color:    settings.Color,
 		Events:   []AgendaEvent{},
+		Day:      todayStart.Format("2006-01-02"),
+	}
+	if s.deadlines != nil {
+		view.Deadlines, err = s.deadlines.ListAgendaDeadlines(ctx, projectID, todayStart, todayEnd)
+		if err != nil {
+			return AgendaView{}, err
+		}
 	}
 	var latestFetched time.Time
 	for _, src := range sources {

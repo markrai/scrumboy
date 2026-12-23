@@ -1,0 +1,66 @@
+package store
+
+import (
+	"context"
+	"testing"
+	"time"
+)
+
+func TestListAgendaDeadlines(t *testing.T) {
+	st, cleanup := newTestStore(t)
+	defer cleanup()
+	ctx := context.Background()
+	owner, err := st.BootstrapUser(ctx, "agenda-deadlines@example.com", "password", "Owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = WithUserID(ctx, owner.ID)
+	project, err := st.CreateProject(ctx, "Agenda")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.CreateProject(ctx, "Other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 3, 8, 5, 0, 0, 0, time.UTC)
+	end := start.Add(23 * time.Hour)
+	add := func(projectID int64, title, column string, due *time.Time) Todo {
+		t.Helper()
+		todo, err := st.CreateTodo(ctx, projectID, CreateTodoInput{Title: title, ColumnKey: column, DueAt: due}, ModeFull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return todo
+	}
+	early := start.Add(-time.Millisecond)
+	late := end.Add(-time.Millisecond)
+	first := add(project.ID, "First", DefaultColumnBacklog, &start)
+	second := add(project.ID, "Same time", DefaultColumnBacklog, &start)
+	last := add(project.ID, "Last", DefaultColumnDoing, &late)
+	add(project.ID, "Yesterday", DefaultColumnBacklog, &early)
+	add(project.ID, "Tomorrow", DefaultColumnBacklog, &end)
+	add(project.ID, "Done", DefaultColumnDone, &start)
+	add(project.ID, "Undated", DefaultColumnBacklog, nil)
+	add(other.ID, "Other project", DefaultColumnBacklog, &start)
+	archived := add(project.ID, "Archived", DefaultColumnBacklog, &start)
+	if _, err := st.db.ExecContext(ctx, "UPDATE todos SET archived_at = ? WHERE id = ?", start.UnixMilli(), archived.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.ListAgendaDeadlines(ctx, project.ID, start, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Todo{first, second, last}
+	if len(got) != len(want) {
+		t.Fatalf("deadlines = %+v, want %d", got, len(want))
+	}
+	for i, item := range got {
+		if item.LocalID != want[i].LocalID || item.Title != want[i].Title || item.ColumnKey != want[i].ColumnKey {
+			t.Fatalf("deadline %d = %+v, want %+v", i, item, want[i])
+		}
+	}
+	if !got[0].DueAt.Equal(start) || !got[2].DueAt.Equal(late) {
+		t.Fatalf("deadline precision or boundaries lost: %+v", got)
+	}
+}
