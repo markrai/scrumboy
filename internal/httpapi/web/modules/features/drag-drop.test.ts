@@ -209,7 +209,7 @@ describe("drag-drop", () => {
     const state = await import("./board-drag-state.js");
     expect(state.isBoardMoveLocked("alpha")).toBe(true);
     expect(invalidateBoardMock).toHaveBeenCalledWith("alpha", ["bug"], null, null, null, null, null, true);
-    state.completeBoardMoveRecovery("alpha", state.boardDragRevision());
+    state.completeBoardMoveRecovery("alpha", state.boardDragRevision(), performance.now());
     for (const sortable of sortableInstances.slice(-4)) {
       expect(sortable.option).toHaveBeenLastCalledWith("disabled", false);
     }
@@ -566,12 +566,12 @@ describe("drag-drop", () => {
     );
     const state = await import("./board-drag-state.js");
     expect(state.isBoardMoveLocked("alpha")).toBe(true);
-    state.completeBoardMoveRecovery("alpha", state.boardDragRevision());
-    expect(state.isBoardMoveLocked("alpha")).toBe(false);
+    state.completeBoardMoveRecovery("alpha", state.boardDragRevision(), performance.now());
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
   });
 
   it("times out a stalled move, scopes the recovery lock to its board, and requires a fresh read", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
     try {
       const i18n = await import("../i18n/index.js");
       await i18n.initI18n({ locale: "en", loadLocale: vi.fn(async () => enCatalog) });
@@ -603,22 +603,28 @@ describe("drag-drop", () => {
       selectorState.slug = "alpha";
       dragDrop.initDnD();
       expect(getSortableOptions("list_backlog").disabled).toBe(true);
-      state.completeBoardMoveRecovery("alpha", staleRevision);
+      state.completeBoardMoveRecovery("alpha", staleRevision, performance.now());
       expect(state.isBoardMoveLocked("alpha")).toBe(true);
       await vi.advanceTimersByTimeAsync(5000);
       expect(invalidateBoardMock).toHaveBeenCalledWith("alpha", [], null, null, null, null, null, true);
-      state.completeBoardMoveRecovery("alpha", state.boardDragRevision());
+      const firstReadStartedAt = performance.now();
+      state.completeBoardMoveRecovery("alpha", state.boardDragRevision(), firstReadStartedAt);
+      expect(state.isBoardMoveLocked("alpha")).toBe(true);
+      await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+      expect(invalidateBoardMock).toHaveBeenCalledTimes(2);
+      const secondReadStartedAt = performance.now();
+      state.completeBoardMoveRecovery("alpha", state.boardDragRevision(), secondReadStartedAt);
       expect(state.isBoardMoveLocked("alpha")).toBe(false);
       expect(sortableInstances.at(-1)?.option).toHaveBeenLastCalledWith("disabled", false);
       await vi.advanceTimersByTimeAsync(5000);
-      expect(invalidateBoardMock).toHaveBeenCalledTimes(1);
+      expect(invalidateBoardMock).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
   });
 
   it("does not submit a move after a filtered boundary lookup times out", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
     try {
       const i18n = await import("../i18n/index.js");
       await i18n.initI18n({ locale: "en", loadLocale: vi.fn(async () => enCatalog) });
@@ -641,8 +647,58 @@ describe("drag-drop", () => {
       lateResolve({ items: [{ localId: 99 }] });
       await Promise.resolve();
       expect(apiFetchMock).toHaveBeenCalledTimes(1);
-      state.completeBoardMoveRecovery("alpha", state.boardDragRevision());
+      state.completeBoardMoveRecovery("alpha", state.boardDragRevision(), performance.now());
+      expect(state.isBoardMoveLocked("alpha")).toBe(false);
       await vi.advanceTimersByTimeAsync(5000);
+      expect(state.isBoardMoveLocked("alpha")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not start recovery reads after a successful move", async () => {
+    const from = getElement("list_backlog");
+    const to = getElement("list_doing");
+    const item = makeCard(12);
+    to.append(item);
+    const dragDrop = await import("./drag-drop.js");
+    const state = await import("./board-drag-state.js");
+    dragDrop.initDnD();
+
+    await getSortableOptions("list_backlog").onEnd({
+      item,
+      from,
+      to,
+      oldIndex: 0,
+      newIndex: 0,
+    });
+
+    expectMove(12, "doing", null, null);
+    expect(invalidateBoardMock).not.toHaveBeenCalled();
+    expect(state.isBoardMoveLocked("alpha")).toBe(false);
+  });
+
+  it("treats a dispatched move error as an uncertain outcome", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
+    try {
+      const i18n = await import("../i18n/index.js");
+      await i18n.initI18n({ locale: "en", loadLocale: vi.fn(async () => enCatalog) });
+      const dragDrop = await import("./drag-drop.js");
+      const state = await import("./board-drag-state.js");
+      apiFetchMock.mockRejectedValueOnce(new Error("network dropped"));
+      const from = getElement("list_backlog");
+      const to = getElement("list_doing");
+      const item = makeCard(12);
+      to.append(item);
+      dragDrop.initDnD();
+      await getSortableOptions("list_backlog").onEnd({ item, from, to, oldIndex: 0, newIndex: 0 });
+      expect(state.isBoardMoveLocked("alpha")).toBe(true);
+      const firstReadStartedAt = performance.now();
+      state.completeBoardMoveRecovery("alpha", state.boardDragRevision(), firstReadStartedAt);
+      expect(state.isBoardMoveLocked("alpha")).toBe(true);
+      await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+      const secondReadStartedAt = performance.now();
+      state.completeBoardMoveRecovery("alpha", state.boardDragRevision(), secondReadStartedAt);
       expect(state.isBoardMoveLocked("alpha")).toBe(false);
     } finally {
       vi.useRealTimers();

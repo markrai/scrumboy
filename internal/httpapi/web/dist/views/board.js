@@ -1735,6 +1735,7 @@ export async function loadBoardBySlug(slug, tags, search, sprintId = null, assig
     if (requestPriority)
         params.set("priority", requestPriority);
     const qs = params.toString() ? `?${params.toString()}` : "";
+    const readStartedAt = performance.now();
     let board;
     try {
         board = boardMoveRecovery(slug)
@@ -1817,7 +1818,7 @@ export async function loadBoardBySlug(slug, tags, search, sprintId = null, assig
     });
     if (!rendered)
         return;
-    completeBoardMoveRecovery(slug, readRevision);
+    completeBoardMoveRecovery(slug, readRevision, readStartedAt);
     debugLog("loadBoardBySlug end (success)", slug);
     if (!boardSprintsEnabled(board)) {
         sprintVocabularyLoadSequence++;

@@ -1884,6 +1884,7 @@ export async function loadBoardBySlug(slug: string | null, tags: readonly string
   if (requestSort) params.set("sort", requestSort);
   if (requestPriority) params.set("priority", requestPriority);
   const qs = params.toString() ? `?${params.toString()}` : "";
+  const readStartedAt = performance.now();
   let board: Board;
   try {
     board = boardMoveRecovery(slug)
@@ -1958,7 +1959,7 @@ export async function loadBoardBySlug(slug: string | null, tags: readonly string
     },
   });
   if (!rendered) return;
-  completeBoardMoveRecovery(slug, readRevision);
+  completeBoardMoveRecovery(slug, readRevision, readStartedAt);
   debugLog("loadBoardBySlug end (success)", slug);
 
   if (!boardSprintsEnabled(board)) {

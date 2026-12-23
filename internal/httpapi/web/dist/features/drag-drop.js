@@ -5,7 +5,7 @@ import { appendTagParams } from '../state/board-filter-url.js';
 import { showToast } from '../utils.js';
 import { invalidateBoard, setBoardLimitPerLaneFloor } from '../orchestration/board-refresh.js';
 import { recordBoardInteraction, recordLocalMutation } from '../realtime/guard.js';
-import { beginBoardMove, boardMoveRecovery, finishBoardMove, isBoardMoveLocked, recordDragStart, requireBoardMoveRecovery, withBoardRequestDeadline } from './board-drag-state.js';
+import { beginBoardMove, BOARD_MOVE_RECOVERY_RETRY_MS, boardMoveRecovery, finishBoardMove, isBoardMoveLocked, recordDragStart, requireBoardMoveRecovery, withBoardRequestDeadline } from './board-drag-state.js';
 // Module-level state for drag and drop
 export let dragInProgress = false;
 export let dragJustEnded = false;
@@ -186,7 +186,7 @@ function scheduleMoveRecovery(move, delay = 0) {
         finally {
             recoveryScheduled.delete(move);
             if (document.querySelector(".mobile-board-wrapper"))
-                scheduleMoveRecovery(move, 5000);
+                scheduleMoveRecovery(move, BOARD_MOVE_RECOVERY_RETRY_MS);
         }
     };
     if (delay === 0)
@@ -231,6 +231,8 @@ export function initDnD() {
         const move = beginBoardMove(slug, () => syncMoveLock(slug));
         if (!move)
             return;
+        let dispatchedMove = false;
+        let observedMoveSuccess = false;
         try {
             syncMoveLock(slug);
             const item = evt.item;
@@ -278,11 +280,13 @@ export function initDnD() {
                 preserveVisibleLaneCount(toStatus, isTabDrop);
             }
             recordLocalMutation();
+            dispatchedMove = true;
             await withBoardRequestDeadline((signal) => apiFetch(`/api/board/${slug}/todos/${todoLocalId}/move`, {
                 method: "POST",
                 body: JSON.stringify({ toStatus, afterId, beforeId }),
                 signal,
             }));
+            observedMoveSuccess = true;
             if (!callbackIsCurrent()) {
                 requireBoardMoveRecovery(move);
                 scheduleMoveRecovery(move);
@@ -304,7 +308,7 @@ export function initDnD() {
         catch (err) {
             if (getSlug() === slug)
                 showToast(apiErrorMessage(err, { fallbackKey: "board.todo.moveFailed" }));
-            requireBoardMoveRecovery(move);
+            requireBoardMoveRecovery(move, dispatchedMove && !observedMoveSuccess);
             scheduleMoveRecovery(move);
         }
         finally {
@@ -358,5 +362,5 @@ export function initDnD() {
     });
     const recovery = boardMoveRecovery(slug);
     if (recovery)
-        scheduleMoveRecovery(recovery, 5000);
+        scheduleMoveRecovery(recovery, BOARD_MOVE_RECOVERY_RETRY_MS);
 }

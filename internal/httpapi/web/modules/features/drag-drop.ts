@@ -5,7 +5,7 @@ import { appendTagParams } from '../state/board-filter-url.js';
 import { showToast } from '../utils.js';
 import { invalidateBoard, setBoardLimitPerLaneFloor } from '../orchestration/board-refresh.js';
 import { recordBoardInteraction, recordLocalMutation } from '../realtime/guard.js';
-import { beginBoardMove, boardMoveRecovery, finishBoardMove, isBoardMoveLocked, recordDragStart, requireBoardMoveRecovery, withBoardRequestDeadline, type BoardMove } from './board-drag-state.js';
+import { beginBoardMove, BOARD_MOVE_RECOVERY_RETRY_MS, boardMoveRecovery, finishBoardMove, isBoardMoveLocked, recordDragStart, requireBoardMoveRecovery, withBoardRequestDeadline, type BoardMove } from './board-drag-state.js';
 import type { LanePageResponse, TodoStatus } from '../types.js';
 
 // SortableJS is loaded globally
@@ -196,7 +196,7 @@ function scheduleMoveRecovery(move: BoardMove, delay = 0): void {
       if (delay === 0 && getSlug() === move.slug) showToast(apiErrorMessage(err, { fallbackKey: "board.refreshFailed" }));
     } finally {
       recoveryScheduled.delete(move);
-      if (document.querySelector(".mobile-board-wrapper")) scheduleMoveRecovery(move, 5000);
+      if (document.querySelector(".mobile-board-wrapper")) scheduleMoveRecovery(move, BOARD_MOVE_RECOVERY_RETRY_MS);
     }
   };
   if (delay === 0) void attempt();
@@ -239,6 +239,8 @@ export function initDnD(): void {
     if (!slug) return;
     const move = beginBoardMove(slug, () => syncMoveLock(slug));
     if (!move) return;
+    let dispatchedMove = false;
+    let observedMoveSuccess = false;
 
     try {
       syncMoveLock(slug);
@@ -287,11 +289,13 @@ export function initDnD(): void {
       }
 
       recordLocalMutation();
+      dispatchedMove = true;
       await withBoardRequestDeadline((signal) => apiFetch(`/api/board/${slug}/todos/${todoLocalId}/move`, {
         method: "POST",
         body: JSON.stringify({ toStatus, afterId, beforeId }),
         signal,
       }));
+      observedMoveSuccess = true;
       if (!callbackIsCurrent()) {
         requireBoardMoveRecovery(move);
         scheduleMoveRecovery(move);
@@ -313,7 +317,7 @@ export function initDnD(): void {
       // Rely on SSE todo_moved event (debounced ~400ms) to refresh board; avoid double fetch.
     } catch (err: any) {
       if (getSlug() === slug) showToast(apiErrorMessage(err, { fallbackKey: "board.todo.moveFailed" }));
-      requireBoardMoveRecovery(move);
+      requireBoardMoveRecovery(move, dispatchedMove && !observedMoveSuccess);
       scheduleMoveRecovery(move);
     } finally {
       if (!move.recovering) finishBoardMove(move);
@@ -364,5 +368,5 @@ export function initDnD(): void {
     }));
   });
   const recovery = boardMoveRecovery(slug);
-  if (recovery) scheduleMoveRecovery(recovery, 5000);
+  if (recovery) scheduleMoveRecovery(recovery, BOARD_MOVE_RECOVERY_RETRY_MS);
 }

@@ -1,5 +1,7 @@
 const moves = new Map();
 let revision = 0;
+export const BOARD_MOVE_TIMEOUT_MS = 15000;
+export const BOARD_MOVE_RECOVERY_RETRY_MS = 5000;
 export function boardDragRevision() {
     return revision;
 }
@@ -20,7 +22,7 @@ export function boardMoveRecovery(slug) {
 export function beginBoardMove(slug, unlock) {
     if (moves.has(slug))
         return null;
-    const move = { slug, recovering: false, unlock };
+    const move = { slug, recovering: false, uncertain: false, reconciliationReadyAt: null, unlock };
     moves.set(slug, move);
     revision++;
     return move;
@@ -32,18 +34,36 @@ export function finishBoardMove(move) {
     revision++;
     move.unlock();
 }
-export function requireBoardMoveRecovery(move) {
+export function requireBoardMoveRecovery(move, uncertain = false) {
     if (moves.get(move.slug) !== move)
         return;
     move.recovering = true;
+    if (uncertain)
+        move.uncertain = true;
     revision++;
 }
-export function completeBoardMoveRecovery(slug, readRevision) {
+export function completeBoardMoveRecovery(slug, readRevision, readStartedAt) {
     const move = boardMoveRecovery(slug);
-    if (move && readRevision === revision)
-        finishBoardMove(move);
+    if (!move || readRevision !== revision)
+        return;
+    if (move.uncertain) {
+        // The first successful recovery read restores presentation. A later read
+        // qualifies only when that authoritative GET was initiated at or after the
+        // monotonic reconciliation deadline. Completion time is not eligibility.
+        // Missing read-start timestamps cannot unlock and are not replaced with a
+        // completion-time default. This remains bounded best-effort reconciliation,
+        // not proof that the original mutation has settled.
+        if (typeof readStartedAt !== "number" || !Number.isFinite(readStartedAt))
+            return;
+        if (move.reconciliationReadyAt == null) {
+            move.reconciliationReadyAt = performance.now() + BOARD_MOVE_RECOVERY_RETRY_MS;
+            return;
+        }
+        if (readStartedAt < move.reconciliationReadyAt)
+            return;
+    }
+    finishBoardMove(move);
 }
-export const BOARD_MOVE_TIMEOUT_MS = 15000;
 export async function withBoardRequestDeadline(request) {
     const controller = new AbortController();
     let timer;

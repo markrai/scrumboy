@@ -211,7 +211,7 @@ describe("protected drag recovery member hydration", () => {
 
   beforeEach(async () => {
     vi.resetModules();
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
     unhandled.length = 0;
     process.on("unhandledRejection", onUnhandled);
     dragState.inProgress = false;
@@ -277,12 +277,12 @@ describe("protected drag recovery member hydration", () => {
     await flushPromises();
   }
 
-  async function beginRecovery(slug = "alpha"): Promise<() => void> {
+  async function beginRecovery(slug = "alpha", uncertain = false): Promise<() => void> {
     const state = await import("../features/board-drag-state.js");
     const unlock = vi.fn();
     const move = state.beginBoardMove(slug, unlock);
     if (!move) throw new Error(`failed to begin move for ${slug}`);
-    state.requireBoardMoveRecovery(move);
+    state.requireBoardMoveRecovery(move, uncertain);
     return unlock;
   }
 
@@ -879,5 +879,456 @@ describe("protected drag recovery member hydration", () => {
     expect(boardView.getVoiceCreateDryRunBoardPorts().getContext()?.role).toBeNull();
     expect((await import("../state/selectors.js")).getBoardMembers()).toEqual([]);
     expect(initDnDMock).not.toHaveBeenCalled();
+  });
+
+  function boardWithMovedCard(lane: "backlog" | "done"): Board {
+    const next = board("alpha", 1, "Moved card");
+    const card = next.columns.backlog![0];
+    if (lane === "done") {
+      next.columns.backlog = [];
+      next.columns.done = [{ ...card, status: "DONE" }] as any;
+    }
+    return next;
+  }
+
+  it("does not unlock dragging after the first recovery read of a timed-out dispatched move", async () => {
+    await seedLoadedBoard();
+    const state = await import("../features/board-drag-state.js");
+    const boardView = await import("./board.js");
+    const selectors = await import("../state/selectors.js");
+    const unlock = await beginRecovery("alpha", true);
+
+    let committed = false;
+    let boardReads = 0;
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (String(path).includes("/members")) return [maintainer];
+      if (String(path).startsWith("/api/board/alpha")) {
+        boardReads += 1;
+        return committed ? boardWithMovedCard("done") : boardWithMovedCard("backlog");
+      }
+      return null;
+    });
+
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(boardReads).toBe(1);
+    expect(selectors.getBoard()?.columns.backlog?.[0]?.title).toBe("Moved card");
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    expect(unlock).not.toHaveBeenCalled();
+
+    // The original mutation is modeled as committing after the first recovery
+    // read. No realtime notification is delivered.
+    committed = true;
+    await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(boardReads).toBe(2);
+    expect(selectors.getBoard()?.columns.done?.[0]?.title).toBe("Moved card");
+    expect(state.isBoardMoveLocked("alpha")).toBe(false);
+    expect(unlock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not unlock from a recovery GET initiated before the reconciliation deadline even if it resolves later", async () => {
+    await seedLoadedBoard();
+    const state = await import("../features/board-drag-state.js");
+    const boardView = await import("./board.js");
+    const selectors = await import("../state/selectors.js");
+    const unlock = await beginRecovery("alpha", true);
+
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (String(path).includes("/members")) return [maintainer];
+      if (String(path).startsWith("/api/board/alpha")) return boardWithMovedCard("backlog");
+      return null;
+    });
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+
+    let resolveLateRead!: (value: unknown) => void;
+    apiFetchMock.mockImplementation((path: string) => {
+      if (String(path).includes("/members")) return Promise.resolve([maintainer]);
+      if (String(path).startsWith("/api/board/alpha")) {
+        return new Promise((resolve) => {
+          resolveLateRead = resolve;
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    await vi.advanceTimersByTimeAsync(1000);
+    const pendingLateRead = boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+    resolveLateRead(boardWithMovedCard("backlog"));
+    await pendingLateRead;
+    await flushPromises();
+    expect(selectors.getBoard()?.columns.backlog?.[0]?.title).toBe("Moved card");
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    expect(unlock).not.toHaveBeenCalled();
+
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (String(path).includes("/members")) return [maintainer];
+      if (String(path).startsWith("/api/board/alpha")) return boardWithMovedCard("done");
+      return null;
+    });
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(selectors.getBoard()?.columns.done?.[0]?.title).toBe("Moved card");
+    expect(state.isBoardMoveLocked("alpha")).toBe(false);
+    expect(unlock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not unlock when a pre-deadline recovery GET finishes member hydration after the deadline", async () => {
+    await seedLoadedBoard();
+    const membersCache = await import("../members-cache.js");
+    const state = await import("../features/board-drag-state.js");
+    const boardView = await import("./board.js");
+    const unlock = await beginRecovery("alpha", true);
+
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (String(path).includes("/members")) return [maintainer];
+      if (String(path).startsWith("/api/board/alpha")) return board("alpha", 1, "First recovery");
+      return null;
+    });
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+
+    membersCache.invalidateMembersCache(1);
+    const hung = hangMembers();
+    apiFetchMock.mockImplementation((path: string) => {
+      if (String(path).includes("/members")) return hung.promise;
+      if (String(path).startsWith("/api/board/alpha")) return Promise.resolve(board("alpha", 1, "Early hydration card"));
+      return Promise.resolve(null);
+    });
+
+    await vi.advanceTimersByTimeAsync(1000);
+    const pendingHydration = boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+    hung.resolve([maintainer]);
+    await pendingHydration;
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    expect(unlock).not.toHaveBeenCalled();
+  });
+
+  it("does not let a wall-clock jump satisfy the monotonic reconciliation interval", async () => {
+    await seedLoadedBoard();
+    const state = await import("../features/board-drag-state.js");
+    const boardView = await import("./board.js");
+    const unlock = await beginRecovery("alpha", true);
+
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (String(path).includes("/members")) return [maintainer];
+      if (String(path).startsWith("/api/board/alpha")) return board("alpha", 1, "Clock card");
+      return null;
+    });
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+
+    const monotonicNow = performance.now();
+    const wallNow = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => wallNow + 60_000);
+    expect(performance.now()).toBe(monotonicNow);
+
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    expect(unlock).not.toHaveBeenCalled();
+  });
+
+  it("does not unlock uncertain recovery when the read-start timestamp is missing", async () => {
+    await seedLoadedBoard();
+    const state = await import("../features/board-drag-state.js");
+    const boardView = await import("./board.js");
+    const unlock = await beginRecovery("alpha", true);
+
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (String(path).includes("/members")) return [maintainer];
+      if (String(path).startsWith("/api/board/alpha")) return board("alpha", 1, "Missing timestamp");
+      return null;
+    });
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+    state.completeBoardMoveRecovery("alpha", state.boardDragRevision());
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    expect(unlock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the recovery lock when the delayed reconciliation read fails", async () => {
+    await seedLoadedBoard();
+    const state = await import("../features/board-drag-state.js");
+    const boardView = await import("./board.js");
+    const unlock = await beginRecovery("alpha", true);
+
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (String(path).includes("/members")) return [maintainer];
+      if (String(path).startsWith("/api/board/alpha")) return board("alpha", 1, "First recovery");
+      return null;
+    });
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (String(path).includes("/members")) return [maintainer];
+      if (String(path).startsWith("/api/board/alpha")) {
+        const err = new Error("board unavailable") as Error & { status?: number };
+        err.status = 503;
+        throw err;
+      }
+      return null;
+    });
+    await expect(boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true)).rejects.toMatchObject({
+      status: 503,
+    });
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    expect(unlock).not.toHaveBeenCalled();
+
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (String(path).includes("/members")) return [maintainer];
+      if (String(path).startsWith("/api/board/alpha")) return board("alpha", 1, "Reconciled card");
+      return null;
+    });
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(false);
+    expect(unlock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not let realtime refreshes satisfy uncertain reconciliation before the delay", async () => {
+    await seedLoadedBoard();
+    const state = await import("../features/board-drag-state.js");
+    const boardView = await import("./board.js");
+    const selectors = await import("../state/selectors.js");
+    const unlock = await beginRecovery("alpha", true);
+
+    let committed = false;
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (String(path).includes("/members")) return [maintainer];
+      if (String(path).startsWith("/api/board/alpha")) {
+        return committed ? boardWithMovedCard("done") : boardWithMovedCard("backlog");
+      }
+      return null;
+    });
+
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+
+    committed = true;
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(selectors.getBoard()?.columns.done?.[0]?.title).toBe("Moved card");
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    expect(unlock).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(false);
+    expect(unlock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps uncertain reconciliation isolated when navigating to another project", async () => {
+    await seedLoadedBoard();
+    const mutations = await import("../state/mutations.js");
+    const state = await import("../features/board-drag-state.js");
+    const boardView = await import("./board.js");
+    const selectors = await import("../state/selectors.js");
+    const unlock = await beginRecovery("alpha", true);
+
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (String(path).includes("/api/projects/1/members")) return [maintainer];
+      if (String(path).includes("/api/projects/2/members")) return [betaMaintainer];
+      if (String(path).startsWith("/api/board/alpha")) return boardWithMovedCard("backlog");
+      if (String(path).startsWith("/api/board/beta")) return board("beta", 2, "Beta card");
+      return null;
+    });
+
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+
+    mutations.setSlug("beta");
+    mutations.setProjectId(2);
+    window.history.replaceState({}, "", "/beta");
+    await boardView.loadBoardBySlug("beta", [], null, null, null, null, null, false);
+    await flushPromises();
+    expect(selectors.getBoard()?.project.slug).toBe("beta");
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    expect(state.isBoardMoveLocked("beta")).toBe(false);
+    expect(unlock).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(selectors.getSlug()).toBe("beta");
+    expect(selectors.getBoard()?.project.slug).toBe("beta");
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    expect(unlock).not.toHaveBeenCalled();
+  });
+
+  it("does not unlock a recovered project on return until delayed reconciliation completes", async () => {
+    await seedLoadedBoard();
+    const mutations = await import("../state/mutations.js");
+    const state = await import("../features/board-drag-state.js");
+    const boardView = await import("./board.js");
+    const selectors = await import("../state/selectors.js");
+    const unlock = await beginRecovery("alpha", true);
+
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (String(path).includes("/api/projects/1/members")) return [maintainer];
+      if (String(path).includes("/api/projects/2/members")) return [betaMaintainer];
+      if (String(path).startsWith("/api/board/alpha")) return boardWithMovedCard("done");
+      if (String(path).startsWith("/api/board/beta")) return board("beta", 2, "Beta card");
+      return null;
+    });
+
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+
+    mutations.setSlug("beta");
+    mutations.setProjectId(2);
+    window.history.replaceState({}, "", "/beta");
+    await boardView.loadBoardBySlug("beta", [], null, null, null, null, null, false);
+    await flushPromises();
+
+    mutations.setSlug("alpha");
+    mutations.setProjectId(1);
+    window.history.replaceState({}, "", "/alpha");
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(selectors.getBoard()?.columns.done?.[0]?.title).toBe("Moved card");
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    expect(unlock).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(false);
+    expect(unlock).toHaveBeenCalledTimes(1);
+  });
+
+  it("prevents stale recovery completions from unlocking a newer operation", async () => {
+    await seedLoadedBoard();
+    const state = await import("../features/board-drag-state.js");
+    const boardView = await import("./board.js");
+    const firstUnlock = await beginRecovery("alpha", true);
+
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (String(path).includes("/members")) return [maintainer];
+      if (String(path).startsWith("/api/board/alpha")) return board("alpha", 1, "First recovery");
+      return null;
+    });
+    const staleRevision = state.boardDragRevision();
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(false);
+    expect(firstUnlock).toHaveBeenCalledTimes(1);
+
+    const secondUnlock = vi.fn();
+    const nextMove = state.beginBoardMove("alpha", secondUnlock);
+    expect(nextMove).not.toBeNull();
+    state.requireBoardMoveRecovery(nextMove!, true);
+    state.completeBoardMoveRecovery("alpha", staleRevision, performance.now());
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    expect(secondUnlock).not.toHaveBeenCalled();
+  });
+
+  it("keeps uncertain reconciliation bounded when member hydration stalls", async () => {
+    await seedLoadedBoard();
+    const membersCache = await import("../members-cache.js");
+    const state = await import("../features/board-drag-state.js");
+    const boardView = await import("./board.js");
+    const selectors = await import("../state/selectors.js");
+    membersCache.invalidateMembersCache(1);
+    const unlock = await beginRecovery("alpha", true);
+    const hung = hangMembers();
+
+    apiFetchMock.mockImplementation((path: string) => {
+      if (String(path).includes("/members")) return hung.promise;
+      if (String(path).startsWith("/api/board/alpha")) return Promise.resolve(board("alpha", 1, "Bounded card"));
+      return Promise.resolve(null);
+    });
+
+    const firstRecovery = boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_TIMEOUT_MS);
+    await firstRecovery;
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    expect(selectors.getBoard()?.columns.backlog?.[0]?.title).toBe("Bounded card");
+    expect(unlock).not.toHaveBeenCalled();
+
+    membersCache.invalidateMembersCache(1);
+    const hungAgain = hangMembers();
+    apiFetchMock.mockImplementation((path: string) => {
+      if (String(path).includes("/members")) return hungAgain.promise;
+      if (String(path).startsWith("/api/board/alpha")) return Promise.resolve(board("alpha", 1, "Reconciled bounded card"));
+      return Promise.resolve(null);
+    });
+    await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+    const secondRecovery = boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_TIMEOUT_MS);
+    await secondRecovery;
+    expect(state.isBoardMoveLocked("alpha")).toBe(false);
+    expect(unlock).toHaveBeenCalledTimes(1);
+    expect(selectors.getBoard()?.columns.backlog?.[0]?.title).toBe("Reconciled bounded card");
+
+    hung.resolve([maintainer]);
+    hungAgain.resolve([maintainer]);
+    await flushPromises();
+    expect(unhandled).toEqual([]);
+  });
+
+  it("documents best-effort unlock when the mutation settles after the reconciliation interval", async () => {
+    await seedLoadedBoard();
+    const state = await import("../features/board-drag-state.js");
+    const boardView = await import("./board.js");
+    const selectors = await import("../state/selectors.js");
+    const unlock = await beginRecovery("alpha", true);
+
+    let committed = false;
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (String(path).includes("/members")) return [maintainer];
+      if (String(path).startsWith("/api/board/alpha")) {
+        return committed ? boardWithMovedCard("done") : boardWithMovedCard("backlog");
+      }
+      return null;
+    });
+
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    await flushPromises();
+    // The delayed second read is not proof of settlement. If the original
+    // mutation has not committed yet, recovery still unlocks against the
+    // pre-mutation board.
+    expect(selectors.getBoard()?.columns.backlog?.[0]?.title).toBe("Moved card");
+    expect(state.isBoardMoveLocked("alpha")).toBe(false);
+    expect(unlock).toHaveBeenCalledTimes(1);
+
+    committed = true;
+    expect(selectors.getBoard()?.columns.backlog?.[0]?.title).toBe("Moved card");
+    expect(selectors.getBoard()?.columns.done ?? []).toEqual([]);
+
+    await boardView.loadBoardBySlug("alpha", [], null, null, null, null, null, false);
+    await flushPromises();
+    expect(selectors.getBoard()?.columns.done?.[0]?.title).toBe("Moved card");
   });
 });
