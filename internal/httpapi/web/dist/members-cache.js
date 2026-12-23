@@ -17,3 +17,14 @@ export function fetchProjectMembers(projectId) {
 export function invalidateMembersCache(projectId) {
     membersPromiseByProject.delete(projectId);
 }
+/**
+ * Drop a cached members request only when it is still the exact promise supplied.
+ * Used after a bounded recovery wait times out so later loads do not reuse an
+ * abandoned in-flight request, without evicting a newer request created after
+ * invalidation.
+ */
+export function evictProjectMembersRequest(projectId, request) {
+    if (membersPromiseByProject.get(projectId) === request) {
+        membersPromiseByProject.delete(projectId);
+    }
+}

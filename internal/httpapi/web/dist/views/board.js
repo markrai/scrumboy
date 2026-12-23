@@ -1803,6 +1803,17 @@ export async function loadBoardBySlug(slug, tags, search, sprintId = null, assig
         markLoadSuccess: (loadedSlug) => {
             markBoardLoadSucceeded(loadedSlug);
         },
+        boundMemberHydration: !!boardMoveRecovery(slug),
+        canRetainMemberState: () => {
+            const user = getUser();
+            const previousBoard = getBoard();
+            if (!user || previousBoard?.project?.id !== board.project.id)
+                return false;
+            if (getSlug() !== requestSlug)
+                return false;
+            const currentMember = getBoardMembers().find((member) => member.userId === user.id);
+            return !!currentMember && currentMember.role === currentUserProjectRole;
+        },
     });
     if (!rendered)
         return;

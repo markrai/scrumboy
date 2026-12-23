@@ -1,4 +1,5 @@
-import { fetchProjectMembers } from '../members-cache.js';
+import { withBoardRequestDeadline } from '../features/board-drag-state.js';
+import { evictProjectMembersRequest, fetchProjectMembers } from '../members-cache.js';
 import { getAuthStatusAvailable, getUser } from '../state/selectors.js';
 import {
   setBoardLaneMeta,
@@ -59,6 +60,8 @@ export async function bootstrapLoadedBoardView(args: {
   markMembersFetched: (projectId: number) => void;
   renderLoadedBoard: (opts: { projectId: number; backLabel?: string; backLabelKey?: string; backHref: string; minimalTopbar: boolean }) => void;
   markLoadSuccess: (slug: string) => void;
+  boundMemberHydration?: boolean;
+  canRetainMemberState?: () => boolean;
 }): Promise<boolean> {
   const { board, slug, search } = args;
   const projectId = board?.project?.id;
@@ -84,17 +87,36 @@ export async function bootstrapLoadedBoardView(args: {
 
   const user = getUser();
   if (user && projectId && !isAnonymousBoard(board)) {
+    const membersRequest = fetchProjectMembers(projectId);
     try {
-      const members = await fetchProjectMembers(projectId);
+      const members = args.boundMemberHydration
+        ? await withBoardRequestDeadline(() => membersRequest)
+        : await membersRequest;
       if (!canApply()) return false;
       setBoardMembers(members);
       const currentMember = members.find((m) => m.userId === user.id);
       args.setResolvedRole(currentMember ? currentMember.role : null);
       args.markMembersFetched(projectId);
-    } catch {
-      if (!canApply()) return false;
-      setBoardMembers([]);
-      args.setResolvedRole(null);
+    } catch (err) {
+      const timedOut = args.boundMemberHydration === true
+        && typeof err === "object"
+        && err != null
+        && (err as { name?: string }).name === "TimeoutError";
+      if (timedOut) {
+        // Bound the recovery wait without leaving a poisoned cache entry or a
+        // detached render of this captured board response.
+        void membersRequest.then(() => undefined, () => undefined);
+        evictProjectMembersRequest(projectId, membersRequest);
+        if (!canApply()) return false;
+        if (!args.canRetainMemberState?.()) {
+          setBoardMembers([]);
+          args.setResolvedRole(null);
+        }
+      } else {
+        if (!canApply()) return false;
+        setBoardMembers([]);
+        args.setResolvedRole(null);
+      }
     }
   } else {
     if (args.beforeApply && !canApply()) return false;
