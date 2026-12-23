@@ -81,6 +81,9 @@ export function isAgendaEnabled(board) {
 export function agendaEvents(board) {
     return board.agenda?.events ?? [];
 }
+export function agendaDeadlines(board) {
+    return board.agenda?.deadlines ?? [];
+}
 export function agendaLaneTitle(board) {
     const custom = typeof board.agenda?.title === 'string' ? board.agenda.title.trim() : '';
     return custom || t('board.agenda.title');
@@ -259,7 +262,7 @@ function clampRangeToWindow(startMinute, endMinute, window) {
 export function agendaDayWindow() {
     return { startMinute: 0, endMinute: AGENDA_DAY_MINUTES };
 }
-export function agendaInitialFocusMinute(events, timezone, preferredStartMinutes, now = new Date(), dayKey) {
+export function agendaInitialFocusMinute(events, timezone, preferredStartMinutes, now = new Date(), dayKey, deadlines = []) {
     const preferred = Math.min(AGENDA_START_OF_DAY_MAX_MINUTE, Math.max(0, preferredStartMinutes));
     const todayKey = dayKey || agendaCivilTodayKey(timezone, now);
     let earliest = Number.POSITIVE_INFINITY;
@@ -269,6 +272,12 @@ export function agendaInitialFocusMinute(events, timezone, preferredStartMinutes
             continue;
         if (range.startMinute < earliest)
             earliest = range.startMinute;
+    }
+    for (const deadline of deadlines) {
+        const parts = civilPartsFromDate(new Date(deadline.dueAt), timezone);
+        if (!parts || civilDateKey(parts) !== todayKey)
+            continue;
+        earliest = Math.min(earliest, wallClockMinuteOfDay(parts));
     }
     if (!Number.isFinite(earliest))
         return preferred;
@@ -306,12 +315,15 @@ export function layoutAgendaTimedEvents(events, timezone, window, now = new Date
             columnCount: 1,
         });
     }
+    return packAgendaLayouts(prepared, (item) => item.endMinute, (item) => item.event.id);
+}
+function packAgendaLayouts(prepared, packingEnd, key) {
     prepared.sort((a, b) => {
         if (a.startMinute !== b.startMinute)
             return a.startMinute - b.startMinute;
         if (a.endMinute !== b.endMinute)
             return a.endMinute - b.endMinute;
-        return a.event.id.localeCompare(b.event.id);
+        return key(a).localeCompare(key(b));
     });
     const groups = [];
     let current = [];
@@ -319,13 +331,13 @@ export function layoutAgendaTimedEvents(events, timezone, window, now = new Date
     for (const item of prepared) {
         if (current.length === 0 || item.startMinute < groupMaxEnd) {
             current.push(item);
-            if (item.endMinute > groupMaxEnd)
-                groupMaxEnd = item.endMinute;
+            if (packingEnd(item) > groupMaxEnd)
+                groupMaxEnd = packingEnd(item);
         }
         else {
             groups.push(current);
             current = [item];
-            groupMaxEnd = item.endMinute;
+            groupMaxEnd = packingEnd(item);
         }
     }
     if (current.length > 0)
@@ -342,10 +354,10 @@ export function layoutAgendaTimedEvents(events, timezone, window, now = new Date
             }
             if (assigned < 0) {
                 assigned = columnEnds.length;
-                columnEnds.push(item.endMinute);
+                columnEnds.push(packingEnd(item));
             }
             else {
-                columnEnds[assigned] = item.endMinute;
+                columnEnds[assigned] = packingEnd(item);
             }
             item.column = assigned;
         }
@@ -355,6 +367,28 @@ export function layoutAgendaTimedEvents(events, timezone, window, now = new Date
         }
     }
     return prepared;
+}
+export function layoutAgendaTimeline(events, deadlines, timezone, window, now = new Date()) {
+    const layouts = layoutAgendaTimedEvents(events, timezone, window, now);
+    const todayKey = agendaCivilTodayKey(timezone, now);
+    for (const deadline of deadlines) {
+        const parts = civilPartsFromDate(new Date(deadline.dueAt), timezone);
+        if (!parts || civilDateKey(parts) !== todayKey)
+            continue;
+        const minute = wallClockMinuteOfDay(parts);
+        if (minute < window.startMinute || minute >= window.endMinute)
+            continue;
+        layouts.push({
+            deadline,
+            startMinute: minute,
+            endMinute: minute + AGENDA_MIN_DISPLAY_MINUTES,
+            column: 0,
+            columnCount: 1,
+        });
+    }
+    if (!layouts.some((item) => 'deadline' in item))
+        return layouts;
+    return packAgendaLayouts(layouts, (item) => Math.max(item.endMinute, item.startMinute + AGENDA_MIN_DISPLAY_MINUTES), (item) => 'deadline' in item ? `deadline:${item.deadline.localId}` : `event:${item.event.id}`);
 }
 function formatHourLabel(hour) {
     const date = new Date(Date.UTC(2026, 5, 15, hour, 0, 0));
@@ -375,16 +409,33 @@ function renderTimedCard(layout, timezone, window) {
     const style = `--agenda-start-min:${startMin};--agenda-span-min:${spanMin};left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 4px)`;
     return renderAgendaEventCard(layout.event, timezone, { extraClass: 'card--agenda-timed', style });
 }
+function renderDeadlineCard(layout, timezone, window, now) {
+    const deadline = layout.deadline;
+    const dueLabel = t('todo.due.cardLabel', { date: formatAgendaClockTime(deadline.dueAt, timezone) });
+    const overdue = Date.parse(deadline.dueAt) < now.getTime();
+    const widthPct = 100 / layout.columnCount;
+    const leftPct = widthPct * layout.column;
+    const style = `--agenda-start-min:${layout.startMinute - window.startMinute};--agenda-span-min:${AGENDA_MIN_DISPLAY_MINUTES};left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 4px)`;
+    return `
+    <article class="card card--agenda card--agenda-timed card--agenda-deadline${overdue ? ' card--agenda-deadline-overdue' : ''}" style="${escapeHTML(style)}" data-agenda-deadline-id="${escapeHTML(String(deadline.localId))}">
+      <div class="card__agenda-copy">
+        <div class="card__title" title="${escapeHTML(deadline.title)}">#${escapeHTML(String(deadline.localId))} ${escapeHTML(deadline.title)}</div>
+        <div class="card__agenda-meta">${escapeHTML(overdue ? t('todo.due.overdueWarning', { date: formatAgendaClockTime(deadline.dueAt, timezone) }) : dueLabel)}</div>
+      </div>
+    </article>
+  `;
+}
 function renderDayGrid(window, layouts, timezone, now = new Date()) {
     const hours = [];
     for (let minute = window.startMinute; minute < window.endMinute; minute += 60) {
         const hour = Math.floor(minute / 60) % 24;
         hours.push(`<div class="agenda-hour"><span class="agenda-hour__label muted">${escapeHTML(formatHourLabel(hour))}</span></div>`);
     }
-    const cards = layouts.map((layout) => renderTimedCard(layout, timezone, window)).join('');
+    const cards = layouts.map((layout) => 'deadline' in layout ? renderDeadlineCard(layout, timezone, window, now) : renderTimedCard(layout, timezone, window)).join('');
+    const deadlineOverflow = layouts.some((layout) => 'deadline' in layout && layout.endMinute > window.endMinute);
     const todayKey = agendaCivilTodayKey(timezone, now);
     return `
-    <div class="agenda-day" data-agenda-day="${escapeHTML(todayKey)}">
+    <div class="agenda-day${deadlineOverflow ? ' agenda-day--deadline-overflow' : ''}" data-agenda-day="${escapeHTML(todayKey)}">
       <div class="agenda-day__hours">${hours.join('')}</div>
       <div class="agenda-day__events">${cards}</div>
       <div class="agenda-now-line" hidden aria-hidden="true"></div>
@@ -408,7 +459,7 @@ export function buildAgendaColumnHtml(board, activeMobileTab, now = new Date()) 
     const allDayHtml = allDayEvents.length > 0
         ? `<div class="agenda-allday">${allDayEvents.map((event) => renderAgendaEventCard(event, timezone)).join('')}</div>`
         : '';
-    const timedLayouts = layoutAgendaTimedEvents(events, timezone, window, now);
+    const timedLayouts = layoutAgendaTimeline(events, agendaDeadlines(board), timezone, window, now);
     const timedHtml = renderDayGrid(window, timedLayouts, timezone, now);
     const title = escapeHTML(agendaLaneTitle(board));
     const color = escapeHTML(agendaLaneColor(board));
@@ -456,7 +507,7 @@ function applyInitialFocusToList(list, board, now) {
     const day = list.querySelector('.agenda-day');
     const gridDay = day instanceof HTMLElement ? day.getAttribute('data-agenda-day') : null;
     const todayKey = agendaCivilTodayKey(timezone, clock);
-    const baseline = agendaInitialFocusMinute(events, timezone, agendaStartOfDayMinutes(), clock, gridDay || todayKey);
+    const baseline = agendaInitialFocusMinute(events, timezone, agendaStartOfDayMinutes(), clock, gridDay || todayKey, agendaDeadlines(board));
     const viewportMinutes = (list.clientHeight / hourHeight) * 60;
     const focus = agendaSmartFocusMinute({
         baselineMinute: baseline,

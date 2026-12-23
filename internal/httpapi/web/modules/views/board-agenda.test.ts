@@ -25,6 +25,7 @@ import {
   captureAgendaListScroll,
   flushAgendaInitialScroll,
   layoutAgendaTimedEvents,
+  layoutAgendaTimeline,
   renderAgendaEventCard,
   syncAgendaNowLine,
   syncOpenBoardAgendaLayout,
@@ -101,6 +102,52 @@ describe('agenda virtual lane', () => {
     expect(html).toContain('Calendar may be out of date.');
     expect(html).toContain('Agenda');
     expect(html).not.toContain('data-i18n-text="board.agenda.title"');
+  });
+
+  it('renders escaped deadline cards at their actual due time without task drag identifiers', async () => {
+    const i18n = await import('../i18n/index.js');
+    await i18n.initI18n({ locale: 'en', loadLocale: vi.fn(async () => enCatalog) });
+    const board = agendaBoard();
+    board.agenda = { ...board.agenda!, timezone: 'America/New_York', deadlines: [
+      { localId: 42, title: '<img src=x>', columnKey: 'doing', dueAt: '2026-08-17T16:00:00Z' },
+      { localId: 43, title: 'Tomorrow', columnKey: 'backlog', dueAt: '2026-08-18T16:00:00Z' },
+    ] };
+    const root = document.createElement('div');
+    root.innerHTML = buildAgendaColumnHtml(board, null, new Date('2026-08-17T17:00:00Z'));
+    const card = root.querySelector('[data-agenda-deadline-id="42"]')!;
+    expect(card.classList.contains('card--agenda-deadline-overdue')).toBe(true);
+    expect(card.getAttribute('style')).toContain('--agenda-start-min:720');
+    expect(card.textContent).toContain('#42 <img src=x>');
+    expect(card.textContent).toContain('Overdue');
+    expect(card.querySelector('img')).toBeNull();
+    expect(card.hasAttribute('data-todo-id')).toBe(false);
+    expect(root.querySelector('[data-agenda-deadline-id="43"]')).toBeNull();
+  });
+
+  it('packs deadlines against the visible footprint of short events and simultaneous deadlines', () => {
+    const board = agendaBoard();
+    const event = { ...board.agenda!.events![0], startsAt: '2026-08-17T10:00:00Z', endsAt: '2026-08-17T10:05:00Z' };
+    const deadlines = [1, 2].map((localId) => ({ localId, title: 'Due', columnKey: 'doing', dueAt: '2026-08-17T10:20:00Z' }));
+    const layouts = layoutAgendaTimeline([event], deadlines, 'UTC', agendaDayWindow(), new Date('2026-08-17T09:00:00Z'));
+    expect(layouts.map((item) => item.columnCount)).toEqual([3, 3, 3]);
+    expect(new Set(layouts.map((item) => item.column)).size).toBe(3);
+    expect(layouts.filter((item) => 'deadline' in item).map((item) => item.startMinute)).toEqual([620, 620]);
+  });
+
+  it('includes an early deadline in the existing initial-focus policy', () => {
+    const deadline = { localId: 1, title: 'Early', columnKey: 'doing', dueAt: '2026-08-17T11:30:00Z' };
+    expect(agendaInitialFocusMinute([], 'America/New_York', 480, new Date('2026-08-17T10:00:00Z'), undefined, [deadline])).toBe(450);
+  });
+
+  it('preserves the exact late-night deadline position and reserves scroll space', () => {
+    const board = agendaBoard();
+    board.agenda = { ...board.agenda!, events: [], deadlines: [
+      { localId: 1, title: 'Late', columnKey: 'doing', dueAt: '2026-08-17T23:59:00Z' },
+    ] };
+    const html = buildAgendaColumnHtml(board, null, new Date('2026-08-17T12:00:00Z'));
+    expect(html).toContain('agenda-day--deadline-overflow');
+    expect(html).toContain('--agenda-start-min:1439');
+    expect(html).not.toContain('card--agenda-deadline-overdue');
   });
 
   it('applies the saved agenda lane color to the header, cards, and CSS variable', async () => {

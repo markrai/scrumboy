@@ -456,6 +456,7 @@ type storeAPI interface {
 	customfieldapp.MutationStore
 	calendarapp.SourceStore
 	calendarapp.SnapshotStore
+	calendarapp.DeadlineStore
 	membershipapp.MutationStore
 	CountTodosByColumnKey(ctx context.Context, projectID int64) (map[string]int, error)
 	CountTodosByPriorityKey(ctx context.Context, projectID int64) (map[string]int, error)
@@ -1206,6 +1207,7 @@ func NewServer(st storeAPI, opts Options) *Server {
 	server.agenda = calendarapp.NewAgendaService(calendarapp.AgendaServiceDependencies{
 		Sources:   st,
 		Snapshots: st,
+		Deadlines: st,
 		Cipher:    st,
 		Fetcher:   fetcher,
 		Refresh:   refreshPublisher,
