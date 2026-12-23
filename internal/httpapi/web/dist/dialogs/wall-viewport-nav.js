@@ -150,7 +150,7 @@ export function cancelWallNavigationGestures() {
     activeNavigationKind = "none";
 }
 function onWheel(ev) {
-    if (isNavigationSuppressed(ev.target))
+    if (isNavigationSuppressed(ev.target, false))
         return;
     ev.preventDefault();
     const { dx, dy } = wheelPixels(ev);

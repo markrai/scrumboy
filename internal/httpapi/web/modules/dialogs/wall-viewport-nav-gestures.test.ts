@@ -69,6 +69,21 @@ describe("wall-viewport-nav pan-mode gestures", () => {
     dispatchPointer(document, "pointerup", { button: 0, pointerId: 1, pointerType, clientX: 150, clientY: 120 });
   });
 
+  it("wheel pans and zooms the canvas even when a drawing tool retains focus", () => {
+    bindWallNavigation(surface, abort.signal);
+    const tool = document.createElement("button");
+    surface.appendChild(tool);
+    tool.focus();
+    expect(document.activeElement).toBe(tool);
+    const before = getViewportState();
+    tool.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 120 }));
+    expect(getViewportState()).toEqual(before);
+    surface.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 120 }));
+    expect(getViewportState().panY).toBe(before.panY - 120);
+    surface.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -100, clientX: 400, clientY: 300 }));
+    expect(getViewportState().zoom).toBeGreaterThan(before.zoom);
+  });
+
   it("pinch zooms in Pan mode", () => {
     setWallCanvasMode("pan");
     bindWallNavigation(surface, abort.signal);

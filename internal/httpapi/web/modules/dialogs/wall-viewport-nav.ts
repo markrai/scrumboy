@@ -172,7 +172,7 @@ export function cancelWallNavigationGestures(): void {
 }
 
 function onWheel(ev: WheelEvent): void {
-  if (isNavigationSuppressed(ev.target)) return;
+  if (isNavigationSuppressed(ev.target, false)) return;
   ev.preventDefault();
   const { dx, dy } = wheelPixels(ev);
   // Shift is the primary zoom modifier; Ctrl/Cmd also zoom because browsers

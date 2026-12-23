@@ -294,7 +294,7 @@ export function resetView() {
 /**
  * True when pan/zoom navigation must not run (editing, inputs, etc.).
  */
-export function isNavigationSuppressed(target) {
+export function isNavigationSuppressed(target, checkFocus = true) {
     if (!target || !(target instanceof Node))
         return false;
     const el = target instanceof Element ? target : target.parentElement;
@@ -304,6 +304,8 @@ export function isNavigationSuppressed(target) {
         return true;
     if (el.closest("textarea, input, select, button, [contenteditable='true']"))
         return true;
+    if (!checkFocus)
+        return false;
     const active = document.activeElement;
     if (active instanceof HTMLElement) {
         if (active.closest(".wall-note--editing"))
