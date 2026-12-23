@@ -5725,6 +5725,38 @@ label:has(input[type="radio"][name="importMode"]:disabled) {
   height: max(2.75rem, calc(var(--agenda-span-min) / 60 * var(--agenda-hour-height)));
 }
 
+.agenda-day--deadline-overflow {
+  margin-bottom: var(--agenda-hour-height);
+}
+
+.card--agenda-deadline,
+.card--agenda-deadline:hover {
+  border-color: #b7791f;
+  border-inline-start-width: 3px;
+  background: color-mix(in srgb, var(--panel) 92%, #b7791f);
+}
+
+.card--agenda-deadline-overdue,
+.card--agenda-deadline-overdue:hover {
+  border-color: var(--danger);
+}
+
+.card--agenda-deadline .card__agenda-meta {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card--agenda-deadline-overdue .card__agenda-meta {
+  color: var(--danger);
+}
+
+.card--agenda-deadline .card__title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .card--agenda-timed:hover,
 .card--agenda-timed:focus-within {
   z-index: 2;
