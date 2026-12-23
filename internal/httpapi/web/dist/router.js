@@ -141,7 +141,7 @@ async function routeOnce() {
         isDocumentColdStart = false;
     }
 }
-async function routeOnceBody() {
+async function routeOnceBody(recheckAuth = true) {
     // Determine auth/bootstrap state deterministically via /api/auth/status.
     // In anonymous mode, returns 200 with user: null, bootstrapAvailable: false (no console errors, clear contract).
     // In full mode, returns 200 with user info and bootstrapAvailable flag.
@@ -196,6 +196,15 @@ async function routeOnceBody() {
         if (newUser) {
             try {
                 const me = await apiFetch("/api/me");
+                if (!getAuthStatusChecked() || getUser() !== newUser)
+                    return;
+                if (me && me.id !== newUser.id) {
+                    if (recheckAuth) {
+                        setAuthStatusChecked(false);
+                        await routeOnceBody(false);
+                    }
+                    return;
+                }
                 if (me)
                     setUser(me);
             }
@@ -205,9 +214,63 @@ async function routeOnceBody() {
         }
         // Load user preferences if user is logged in (full mode only)
         if (newUser) {
+            const startupUser = getUser();
+            const isCurrentUser = () => getAuthStatusChecked() === true && getUser() === startupUser;
+            if (startupUser?.id !== newUser.id || !isCurrentUser())
+                return;
+            const preferenceKeys = [
+                "tagColors", "theme", "wallpaper", "projectView", "projectsTab", "dashboardTodoSort",
+                VOICE_FLOW_ENABLED_PREFERENCE_KEY, VOICE_FLOW_MODE_PREFERENCE_KEY,
+                VOICE_FLOW_HANDS_FREE_CONFIRMATION_PREFERENCE_KEY, VOICE_FLOW_CONTINUE_CONVERSATION_PREFERENCE_KEY,
+                CARDS_PER_LANE_PREFERENCE_KEY, WRAP_LANES_PREFERENCE_KEY, BOARD_FILTER_LAYOUT_PREFERENCE_KEY,
+                AGENDA_START_OF_DAY_PREFERENCE_KEY, AGENDA_NOW_LINE_PREFERENCE_KEY, BOARD_TODO_SORT_PREFERENCE_KEY,
+                "emailNotifications",
+            ];
+            let snapshot;
+            let useLegacyReads = false;
+            let sessionChanged = false;
+            try {
+                const query = new URLSearchParams(preferenceKeys.map(key => ["keys", key]));
+                const result = await apiFetch(`/api/user/preferences?${query}`, { cache: "no-store" });
+                if (typeof result?.userId === "number" && result.userId !== startupUser.id) {
+                    sessionChanged = true;
+                }
+                else if (result?.userId === startupUser.id && result.values && preferenceKeys.every(key => Object.prototype.hasOwnProperty.call(result.values, key) && typeof result.values[key] === "string")) {
+                    snapshot = result.values;
+                }
+            }
+            catch (error) {
+                const err = error;
+                sessionChanged = err?.status === 401;
+                // The previous server treats the batch URL as a single read with no key.
+                useLegacyReads = err?.status === 400 && err.data?.error?.code === "BAD_REQUEST" &&
+                    err.data.error.message === "missing key parameter";
+            }
+            if (!isCurrentUser())
+                return;
+            const readPreference = async (key) => {
+                if (!isCurrentUser() || sessionChanged)
+                    throw new Error("Preference user changed");
+                if (snapshot)
+                    return { value: snapshot[key] };
+                if (!useLegacyReads)
+                    throw new Error("Startup preferences unavailable");
+                try {
+                    const response = await apiFetch("/api/user/preferences?key=" + encodeURIComponent(key), { cache: "no-store" });
+                    if (!isCurrentUser())
+                        throw new Error("Preference user changed");
+                    return response;
+                }
+                catch (error) {
+                    // Stop a failing legacy sequence, especially after expiry or throttling.
+                    useLegacyReads = false;
+                    sessionChanged = error?.status === 401;
+                    throw error;
+                }
+            };
             // Load tag colors
             try {
-                const resp = await apiFetch("/api/user/preferences?key=tagColors");
+                const resp = await readPreference("tagColors");
                 if (resp && resp.value) {
                     const tagColors = JSON.parse(resp.value);
                     setTagColors(tagColors);
@@ -217,12 +280,14 @@ async function routeOnceBody() {
                 // Ignore errors loading preferences (might not exist yet)
             }
             // Load theme
-            await loadUserTheme();
+            await loadUserTheme(() => readPreference("theme"));
             // Load wallpaper
-            await loadUserWallpaper();
+            await loadUserWallpaper(() => readPreference("wallpaper"), isCurrentUser, !!snapshot);
+            if (!isCurrentUser())
+                return;
             // Load UI preferences (projectView, projectsTab)
             try {
-                const projectViewResp = await apiFetch("/api/user/preferences?key=projectView");
+                const projectViewResp = await readPreference("projectView");
                 if (projectViewResp && projectViewResp.value) {
                     localStorage.setItem("projectView", projectViewResp.value);
                 }
@@ -231,7 +296,7 @@ async function routeOnceBody() {
                 // Ignore errors
             }
             try {
-                const projectsTabResp = await apiFetch("/api/user/preferences?key=projectsTab");
+                const projectsTabResp = await readPreference("projectsTab");
                 if (projectsTabResp && projectsTabResp.value) {
                     localStorage.setItem("projectsTab", projectsTabResp.value);
                 }
@@ -240,7 +305,7 @@ async function routeOnceBody() {
                 // Ignore errors
             }
             try {
-                const sortResp = await apiFetch('/api/user/preferences?key=dashboardTodoSort');
+                const sortResp = await readPreference("dashboardTodoSort");
                 const v = sortResp?.value;
                 if (v === 'board' || v === 'activity') {
                     hydrateDashboardTodoSortFromServer(v);
@@ -250,7 +315,7 @@ async function routeOnceBody() {
                 // Ignore errors
             }
             try {
-                const enabledResp = await apiFetch(`/api/user/preferences?key=${VOICE_FLOW_ENABLED_PREFERENCE_KEY}`);
+                const enabledResp = await readPreference(VOICE_FLOW_ENABLED_PREFERENCE_KEY);
                 if (enabledResp?.value)
                     hydrateVoiceFlowEnabledFromServer(enabledResp.value);
             }
@@ -258,7 +323,7 @@ async function routeOnceBody() {
                 // Ignore errors
             }
             try {
-                const modeResp = await apiFetch(`/api/user/preferences?key=${VOICE_FLOW_MODE_PREFERENCE_KEY}`);
+                const modeResp = await readPreference(VOICE_FLOW_MODE_PREFERENCE_KEY);
                 if (modeResp?.value)
                     hydrateVoiceFlowModeFromServer(modeResp.value);
             }
@@ -266,7 +331,7 @@ async function routeOnceBody() {
                 // Ignore errors
             }
             try {
-                const confirmationResp = await apiFetch(`/api/user/preferences?key=${VOICE_FLOW_HANDS_FREE_CONFIRMATION_PREFERENCE_KEY}`);
+                const confirmationResp = await readPreference(VOICE_FLOW_HANDS_FREE_CONFIRMATION_PREFERENCE_KEY);
                 if (confirmationResp?.value)
                     hydrateVoiceFlowHandsFreeConfirmationFromServer(confirmationResp.value);
             }
@@ -274,7 +339,7 @@ async function routeOnceBody() {
                 // Ignore errors
             }
             try {
-                const continuationResp = await apiFetch(`/api/user/preferences?key=${VOICE_FLOW_CONTINUE_CONVERSATION_PREFERENCE_KEY}`);
+                const continuationResp = await readPreference(VOICE_FLOW_CONTINUE_CONVERSATION_PREFERENCE_KEY);
                 if (continuationResp?.value)
                     hydrateVoiceFlowContinueConversationFromServer(continuationResp.value);
             }
@@ -282,7 +347,7 @@ async function routeOnceBody() {
                 // Ignore errors
             }
             try {
-                const cardsPerLaneResp = await apiFetch(`/api/user/preferences?key=${CARDS_PER_LANE_PREFERENCE_KEY}`);
+                const cardsPerLaneResp = await readPreference(CARDS_PER_LANE_PREFERENCE_KEY);
                 const n = cardsPerLaneResp?.value ? parseInt(cardsPerLaneResp.value, 10) : NaN;
                 if (Number.isFinite(n))
                     setDefaultCardsPerLane(n);
@@ -290,14 +355,24 @@ async function routeOnceBody() {
             catch (err) {
                 // Ignore errors
             }
-            await loadWrapLanesPreferenceFromServer(() => apiFetch(`/api/user/preferences?key=${WRAP_LANES_PREFERENCE_KEY}`));
-            await loadBoardFilterLayoutPreferenceFromServer(() => apiFetch(`/api/user/preferences?key=${BOARD_FILTER_LAYOUT_PREFERENCE_KEY}`));
-            await loadAgendaStartOfDayPreferenceFromServer(() => apiFetch(`/api/user/preferences?key=${AGENDA_START_OF_DAY_PREFERENCE_KEY}`));
-            await loadAgendaNowLinePreferenceFromServer(() => apiFetch(`/api/user/preferences?key=${AGENDA_NOW_LINE_PREFERENCE_KEY}`));
-            await loadBoardTodoSortPreferenceFromServer(() => apiFetch(`/api/user/preferences?key=${BOARD_TODO_SORT_PREFERENCE_KEY}`));
-            await loadUserEmailNotifyPref();
+            await loadWrapLanesPreferenceFromServer(() => readPreference(WRAP_LANES_PREFERENCE_KEY));
+            await loadBoardFilterLayoutPreferenceFromServer(() => readPreference(BOARD_FILTER_LAYOUT_PREFERENCE_KEY));
+            await loadAgendaStartOfDayPreferenceFromServer(() => readPreference(AGENDA_START_OF_DAY_PREFERENCE_KEY));
+            await loadAgendaNowLinePreferenceFromServer(() => readPreference(AGENDA_NOW_LINE_PREFERENCE_KEY));
+            await loadBoardTodoSortPreferenceFromServer(() => readPreference(BOARD_TODO_SORT_PREFERENCE_KEY));
+            await loadUserEmailNotifyPref(() => readPreference("emailNotifications"));
+            if (!isCurrentUser())
+                return;
+            if (sessionChanged && recheckAuth) {
+                setAuthStatusChecked(false);
+                await routeOnceBody(false);
+                return;
+            }
             await widgetIdentity;
-            hydrateDashboardWidgetFromNetwork({ skipIfDashboardRoute: true });
+            if (!isCurrentUser())
+                return;
+            if (!sessionChanged)
+                hydrateDashboardWidgetFromNetwork({ skipIfDashboardRoute: true });
         }
         if (getAuthStatusAvailable()) {
             initNotificationBadge();

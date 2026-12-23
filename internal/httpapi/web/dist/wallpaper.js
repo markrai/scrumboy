@@ -97,41 +97,69 @@ async function saveWallpaperPreferenceToBackend(json) {
         // ignore
     }
 }
-export async function loadUserWallpaper() {
-    if (!getUser())
+function fetchWallpaperPreference() {
+    return apiFetch(`/api/user/preferences?key=${encodeURIComponent(WALLPAPER_PREF_KEY)}`, { cache: 'no-store' });
+}
+export async function loadUserWallpaper(fetchPreference = fetchWallpaperPreference, isCurrentUser = () => true, supportsBatchPreferences = false) {
+    const user = getUser();
+    if (!user || !isCurrentUser())
         return;
+    const generation = wallpaperResourceGeneration;
+    const isCurrent = () => getUser() === user && isCurrentUser() && generation === wallpaperResourceGeneration;
     try {
-        const resp = await apiFetch(`/api/user/preferences?key=${encodeURIComponent(WALLPAPER_PREF_KEY)}`);
-        if (resp && resp.value) {
-            const st = parseWallpaperState(resp.value);
-            setStoredWallpaperState(st);
-            if (st.mode === 'image' && st.rev) {
-                const ok = await verifyWallpaperImageOnServer(st.rev);
-                if (!ok) {
-                    const off = defaultOff();
-                    setStoredWallpaperState(off);
-                    applyWallpaperState(off);
-                    await saveWallpaperPreferenceToBackend(serializeWallpaperState(off));
-                    return;
+        const resp = await fetchPreference();
+        if (!isCurrent() || !resp?.value)
+            return;
+        let st = parseWallpaperState(resp.value);
+        if (st.mode === 'image' && st.rev) {
+            const image = await getAppRuntime().transport().request(`/api/user/wallpaper/image?rev=${encodeURIComponent(String(st.rev))}`, {
+                method: supportsBatchPreferences ? 'HEAD' : 'GET',
+                credentials: 'same-origin',
+                cache: 'no-store',
+            });
+            if (!isCurrent())
+                return;
+            if (image.status === 404) {
+                if (supportsBatchPreferences) {
+                    try {
+                        await apiFetch('/api/user/preferences', {
+                            method: 'PUT',
+                            body: JSON.stringify({
+                                key: WALLPAPER_PREF_KEY,
+                                value: serializeWallpaperState(defaultOff()),
+                                recoverWallpaper: { userId: user.id, value: resp.value },
+                            }),
+                        });
+                        st = defaultOff();
+                    }
+                    catch (error) {
+                        if (error?.status !== 409 || !isCurrent())
+                            return;
+                        st = parseWallpaperState((await fetchWallpaperPreference())?.value);
+                    }
+                }
+                else {
+                    const latest = await fetchWallpaperPreference();
+                    if (!isCurrent())
+                        return;
+                    st = parseWallpaperState(latest?.value);
+                    if (latest?.value === resp.value) {
+                        st = defaultOff();
+                        await saveWallpaperPreferenceToBackend(serializeWallpaperState(st));
+                    }
                 }
             }
-            applyWallpaperState(st);
+            else if (!image.ok) {
+                return;
+            }
         }
+        if (!isCurrent())
+            return;
+        setStoredWallpaperState(st);
+        applyWallpaperState(st);
     }
     catch {
         // ignore
-    }
-}
-async function verifyWallpaperImageOnServer(rev) {
-    try {
-        const res = await getAppRuntime().transport().request(`/api/user/wallpaper/image?rev=${encodeURIComponent(String(rev))}`, {
-            method: 'GET',
-            credentials: 'same-origin',
-        });
-        return res.ok;
-    }
-    catch {
-        return false;
     }
 }
 /** Clear wallpaper visuals only; does not read or write preferences (anonymous deployment). */

@@ -133,6 +133,13 @@ async function loadRouterModule() {
   return import('./router.js');
 }
 
+function legacyPreferenceBatchError(): Error {
+  return Object.assign(new Error('missing key parameter'), {
+    status: 400,
+    data: { error: { code: 'BAD_REQUEST', message: 'missing key parameter' } },
+  });
+}
+
 describe('router repeated board tags', () => {
   afterEach(() => {
     window.history.replaceState({}, '', '/');
@@ -215,6 +222,7 @@ describe('router push autosubscribe gate', () => {
       if (url.startsWith('/api/user/preferences?key=')) {
         return {};
       }
+      if (url.startsWith('/api/user/preferences?keys=')) throw legacyPreferenceBatchError();
       throw new Error(`unexpected apiFetch url: ${url}`);
     });
   }
@@ -430,6 +438,7 @@ describe('router cold-start boardData handoff', () => {
       if (url.startsWith('/api/user/preferences?key=')) {
         return {};
       }
+      if (url.startsWith('/api/user/preferences?keys=')) throw legacyPreferenceBatchError();
       throw new Error(`unexpected apiFetch url: ${url}`);
     });
   });
@@ -507,6 +516,7 @@ describe('router wrap lanes hydration', () => {
       if (url.startsWith('/api/user/preferences?key=')) {
         return { value: '' };
       }
+      if (url.startsWith('/api/user/preferences?keys=')) throw legacyPreferenceBatchError();
       throw new Error(`unexpected apiFetch url: ${url}`);
     });
   }
@@ -527,6 +537,74 @@ describe('router wrap lanes hydration', () => {
     window.history.replaceState({}, '', '/');
     localStorage.clear();
     vi.restoreAllMocks();
+  });
+
+  it('hydrates from one batch without individual preference reads', async () => {
+    const prefs = await import('./core/wrap-lanes-preferences.js');
+    installSignedInAuth(userBob(), '');
+    const legacy = apiFetchMock.getMockImplementation()!;
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.startsWith('/api/user/preferences?keys=')) {
+        const keys = new URL(url, window.location.origin).searchParams.getAll('keys');
+        return { userId: userBob().id, values: Object.fromEntries(keys.map(key => [key, key === 'wrapLanes' ? 'true' : key === 'boardFilterLayout' ? 'legacy' : ''])) };
+      }
+      return legacy(url);
+    });
+    const mod = await loadRouterModule();
+    await mod.router();
+    expect(prefs.getWrapLanesPreference()).toBe(true);
+    expect(apiFetchMock.mock.calls.filter(call => call[0].startsWith('/api/user/preferences?keys='))).toHaveLength(1);
+    expect(apiFetchMock.mock.calls.filter(call => call[0].startsWith('/api/user/preferences?key='))).toHaveLength(0);
+  });
+
+  it.each([403, 429, 500])('does not start compatibility reads after batch HTTP %d', async (status) => {
+    installSignedInAuth(userBob(), 'true');
+    const legacy = apiFetchMock.getMockImplementation()!;
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.startsWith('/api/user/preferences?keys=')) throw Object.assign(new Error('batch failed'), { status });
+      return legacy(url);
+    });
+    await (await loadRouterModule()).router();
+    expect(apiFetchMock.mock.calls.filter(call => call[0].startsWith('/api/user/preferences?key='))).toHaveLength(0);
+    expect(renderProjectsMock).toHaveBeenCalledOnce();
+  });
+
+  it.each(['unauthorized', 'different user'])('rechecks auth after a batch responds %s', async (failure) => {
+    installSignedInAuth(userBob(), 'true');
+    const legacy = apiFetchMock.getMockImplementation()!;
+    let expired = false;
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.startsWith('/api/user/preferences?keys=')) {
+        expired = true;
+        if (failure === 'unauthorized') throw Object.assign(new Error('expired'), { status: 401 });
+        return { userId: userStatus().id, values: { theme: 'light' } };
+      }
+      const response = await legacy(url);
+      return url === '/api/auth/status' && expired ? { ...response, user: null } : response;
+    });
+    await (await loadRouterModule()).router();
+    const { getUser } = await import('./state/selectors.js');
+    expect(getUser()).toBeNull();
+    expect(apiFetchMock.mock.calls.filter(call => call[0] === '/api/auth/status')).toHaveLength(2);
+    expect(apiFetchMock.mock.calls.filter(call => call[0].startsWith('/api/user/preferences?key='))).toHaveLength(0);
+    expect(renderProjectsMock).not.toHaveBeenCalled();
+  });
+
+  it('stops hydration when the local session changes while the batch is pending', async () => {
+    installSignedInAuth(userBob(), 'true');
+    const legacy = apiFetchMock.getMockImplementation()!;
+    const { setUser } = await import('./state/mutations.js');
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.startsWith('/api/user/preferences?keys=')) {
+        setUser(null);
+        return { userId: userBob().id, values: { theme: 'light' } };
+      }
+      return legacy(url);
+    });
+    await (await loadRouterModule()).router();
+    expect(loadUserThemeMock).not.toHaveBeenCalled();
+    expect(loadUserWallpaperMock).not.toHaveBeenCalled();
+    expect(renderProjectsMock).not.toHaveBeenCalled();
   });
 
   it('resets stale local true when signed-in server preference is missing', async () => {
@@ -609,6 +687,7 @@ describe('router agenda start of day hydration', () => {
       if (url.startsWith('/api/user/preferences?key=')) {
         return { value: '' };
       }
+      if (url.startsWith('/api/user/preferences?keys=')) throw legacyPreferenceBatchError();
       throw new Error(`unexpected apiFetch url: ${url}`);
     });
   }
@@ -691,6 +770,7 @@ describe('router agenda start of day hydration', () => {
       if (url.startsWith('/api/user/preferences?key=')) {
         return { value: '' };
       }
+      if (url.startsWith('/api/user/preferences?keys=')) throw legacyPreferenceBatchError();
       throw new Error(`unexpected apiFetch url: ${url}`);
     });
     await mod.router();
@@ -727,6 +807,7 @@ describe('router agenda start of day hydration', () => {
       if (url.startsWith('/api/user/preferences?key=')) {
         return { value: '' };
       }
+      if (url.startsWith('/api/user/preferences?keys=')) throw legacyPreferenceBatchError();
       throw new Error(`unexpected apiFetch url: ${url}`);
     });
     const mod = await loadRouterModule();
@@ -771,6 +852,7 @@ describe('router agenda start of day hydration', () => {
       if (url.startsWith('/api/user/preferences?key=')) {
         return { value: '' };
       }
+      if (url.startsWith('/api/user/preferences?keys=')) throw legacyPreferenceBatchError();
       throw new Error(`unexpected apiFetch url: ${url}`);
     });
     await mod.router();
@@ -816,6 +898,7 @@ describe('router agenda now-line hydration', () => {
       if (url.startsWith('/api/user/preferences?key=')) {
         return { value: '' };
       }
+      if (url.startsWith('/api/user/preferences?keys=')) throw legacyPreferenceBatchError();
       throw new Error(`unexpected apiFetch url: ${url}`);
     });
   }
@@ -903,6 +986,7 @@ describe('router board todo sort hydration', () => {
       if (url.startsWith('/api/user/preferences?key=')) {
         return { value: '' };
       }
+      if (url.startsWith('/api/user/preferences?keys=')) throw legacyPreferenceBatchError();
       throw new Error(`unexpected apiFetch url: ${url}`);
     });
   }
@@ -1139,6 +1223,7 @@ describe('router invalid URL redirect', () => {
       if (url.startsWith('/api/user/preferences?key=')) {
         return {};
       }
+      if (url.startsWith('/api/user/preferences?keys=')) throw legacyPreferenceBatchError();
       throw new Error(`unexpected apiFetch url: ${url}`);
     });
   }

@@ -57,7 +57,7 @@ func (s *Server) handleUserWallpaper(w http.ResponseWriter, r *http.Request, use
 		s.deleteUserWallpaper(w, r, ctx, userID)
 		return
 
-	case len(rest) == 2 && rest[0] == "wallpaper" && rest[1] == "image" && r.Method == http.MethodGet:
+	case len(rest) == 2 && rest[0] == "wallpaper" && rest[1] == "image" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		s.serveUserWallpaperImage(w, r, ctx, userID)
 		return
 
@@ -101,13 +101,16 @@ func (s *Server) serveUserWallpaperImage(w http.ResponseWriter, r *http.Request,
 	defer f.Close()
 
 	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("ETag", strconv.FormatInt(p.Rev, 10))
 	if inm := r.Header.Get("If-None-Match"); inm != "" && inm == strconv.FormatInt(p.Rev, 10) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
 	_, _ = io.Copy(w, f)
 }
 

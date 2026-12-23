@@ -78,6 +78,50 @@ SELECT value FROM user_preferences WHERE user_id = ? AND key = ?
 	return value, nil
 }
 
+// GetUserPreferences reads one user's requested values, including empty strings for missing keys.
+func (s *Store) GetUserPreferences(ctx context.Context, userID int64, keys []string) (map[string]string, error) {
+	values := make(map[string]string, len(keys))
+	if len(keys) == 0 {
+		return values, nil
+	}
+	args := make([]any, 0, len(keys)+1)
+	args = append(args, userID)
+	for _, key := range keys {
+		values[key] = ""
+		args = append(args, key)
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",")
+	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM user_preferences WHERE user_id = ? AND key IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("get user preferences: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			return nil, fmt.Errorf("scan user preference: %w", err)
+		}
+		values[key] = value
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("get user preferences: %w", err)
+	}
+	return values, nil
+}
+
+// RecoverMissingWallpaperPreference clears only the wallpaper that the caller verified was missing.
+func (s *Store) RecoverMissingWallpaperPreference(ctx context.Context, userID int64, expected, off string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `
+UPDATE user_preferences SET value = ?, updated_at = ?, provenance = ?
+WHERE user_id = ? AND key = 'wallpaper' AND value = ?
+`, off, time.Now().UTC().UnixMilli(), preferenceProvenanceUser, userID, expected)
+	if err != nil {
+		return false, fmt.Errorf("recover missing wallpaper preference: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	return changed != 0, err
+}
+
 // SetUserPreference sets or updates a user preference.
 func (s *Store) SetUserPreference(ctx context.Context, userID int64, key, value string) error {
 	if key == "tagColors" {
