@@ -44,6 +44,31 @@ describe("wall-viewport-nav pan-mode gestures", () => {
     localStorage.clear();
   });
 
+  it.each(["mouse", "touch", "pen"])("does not pan from story cards or their descendants (%s)", (pointerType) => {
+    setWallCanvasMode("pan");
+    bindWallNavigation(surface, abort.signal);
+    const story = document.createElement("div");
+    story.className = "wall-story";
+    story.setAttribute("role", "button");
+    const title = document.createElement("span");
+    story.appendChild(title);
+    surface.appendChild(story);
+
+    const initial = { ...getViewportState() };
+    for (const target of [story, title]) {
+      dispatchPointer(target, "pointerdown", { button: 0, pointerId: 1, pointerType, clientX: 50, clientY: 50 });
+      dispatchPointer(document, "pointermove", { button: 0, pointerId: 1, pointerType, clientX: 150, clientY: 120 });
+      expect(getViewportState()).toEqual(initial);
+      expect(surface.classList.contains("wall-surface--panning")).toBe(false);
+      dispatchPointer(document, "pointerup", { button: 0, pointerId: 1, pointerType, clientX: 150, clientY: 120 });
+    }
+
+    dispatchPointer(surface, "pointerdown", { button: 0, pointerId: 1, pointerType, clientX: 50, clientY: 50 });
+    dispatchPointer(document, "pointermove", { button: 0, pointerId: 1, pointerType, clientX: 150, clientY: 120 });
+    expect(getViewportState()).toEqual({ panX: initial.panX + 100, panY: initial.panY + 70, zoom: initial.zoom });
+    dispatchPointer(document, "pointerup", { button: 0, pointerId: 1, pointerType, clientX: 150, clientY: 120 });
+  });
+
   it("pinch zooms in Pan mode", () => {
     setWallCanvasMode("pan");
     bindWallNavigation(surface, abort.signal);

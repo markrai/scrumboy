@@ -120,6 +120,8 @@ function isEmptyCanvasGestureTarget(surface, target) {
         return false;
     if (target.closest(".wall-note"))
         return false;
+    if (target.closest(".wall-story"))
+        return false;
     if (target.closest(".wall-note__resize-handle"))
         return false;
     if (target.closest(".wall-edge-hit"))
