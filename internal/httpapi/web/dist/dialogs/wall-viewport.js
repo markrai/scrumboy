@@ -294,7 +294,7 @@ export function resetView() {
 /**
  * True when pan/zoom navigation must not run (editing, inputs, etc.).
  */
-export function isNavigationSuppressed(target, checkFocus = true) {
+export function isNavigationSuppressed(target, allowDrawingFocus = false) {
     if (!target || !(target instanceof Node))
         return false;
     const el = target instanceof Element ? target : target.parentElement;
@@ -304,12 +304,12 @@ export function isNavigationSuppressed(target, checkFocus = true) {
         return true;
     if (el.closest("textarea, input, select, button, [contenteditable='true']"))
         return true;
-    if (!checkFocus)
-        return false;
     const active = document.activeElement;
     if (active instanceof HTMLElement) {
         if (active.closest(".wall-note--editing"))
             return true;
+        if (allowDrawingFocus && active.matches("button.wall-draw-palette__btn, button.wall-draw-toggle-btn"))
+            return false;
         if (active.matches("textarea, input, select, button, [contenteditable='true']"))
             return true;
     }

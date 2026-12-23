@@ -72,6 +72,7 @@ describe("wall-viewport-nav pan-mode gestures", () => {
   it("wheel pans and zooms the canvas even when a drawing tool retains focus", () => {
     bindWallNavigation(surface, abort.signal);
     const tool = document.createElement("button");
+    tool.className = "wall-draw-palette__btn wall-draw-palette__tool";
     surface.appendChild(tool);
     tool.focus();
     expect(document.activeElement).toBe(tool);
@@ -82,6 +83,28 @@ describe("wall-viewport-nav pan-mode gestures", () => {
     expect(getViewportState().panY).toBe(before.panY - 120);
     dispatchPointer(surface, "wheel", { deltaMode: 0, deltaX: 0, deltaY: -100, ctrlKey: true, clientX: 400, clientY: 300 });
     expect(getViewportState().zoom).toBeGreaterThan(before.zoom);
+  });
+
+  it("preserves wheel suppression while editing a sticky note or focusing other controls", () => {
+    bindWallNavigation(surface, abort.signal);
+    const note = document.createElement("div");
+    note.className = "wall-note wall-note--editing";
+    const editor = document.createElement("textarea");
+    note.appendChild(editor);
+    surface.appendChild(note);
+    editor.focus();
+    const before = getViewportState();
+    dispatchPointer(surface, "wheel", { deltaMode: 0, deltaX: 0, deltaY: 120 });
+    dispatchPointer(surface, "wheel", { deltaMode: 0, deltaX: 0, deltaY: -100, ctrlKey: true });
+    expect(getViewportState()).toEqual(before);
+    const other = document.createElement("button");
+    surface.appendChild(other);
+    other.focus();
+    dispatchPointer(surface, "wheel", { deltaMode: 0, deltaX: 0, deltaY: 120 });
+    expect(getViewportState()).toEqual(before);
+    other.blur();
+    dispatchPointer(surface, "wheel", { deltaMode: 0, deltaX: 0, deltaY: 120 });
+    expect(getViewportState().panY).toBe(before.panY - 120);
   });
 
   it("pinch zooms in Pan mode", () => {
