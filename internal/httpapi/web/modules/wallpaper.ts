@@ -127,39 +127,64 @@ async function saveWallpaperPreferenceToBackend(json: string): Promise<void> {
   }
 }
 
-export async function loadUserWallpaper(fetchPreference = () => apiFetch<{ value: string }>(`/api/user/preferences?key=${encodeURIComponent(WALLPAPER_PREF_KEY)}`)): Promise<void> {
-  if (!getUser()) return;
-  try {
-    const resp = await fetchPreference();
-    if (resp && resp.value) {
-      const st = parseWallpaperState(resp.value);
-      setStoredWallpaperState(st);
-      if (st.mode === 'image' && st.rev) {
-        const ok = await verifyWallpaperImageOnServer(st.rev);
-        if (!ok) {
-          const off = defaultOff();
-          setStoredWallpaperState(off);
-          applyWallpaperState(off);
-          await saveWallpaperPreferenceToBackend(serializeWallpaperState(off));
-          return;
-        }
-      }
-      applyWallpaperState(st);
-    }
-  } catch {
-    // ignore
-  }
+function fetchWallpaperPreference(): Promise<{ value: string }> {
+  return apiFetch(`/api/user/preferences?key=${encodeURIComponent(WALLPAPER_PREF_KEY)}`, { cache: 'no-store' });
 }
 
-async function verifyWallpaperImageOnServer(rev: number): Promise<boolean> {
+export async function loadUserWallpaper(
+  fetchPreference = fetchWallpaperPreference,
+  isCurrentUser = () => true,
+  supportsConditionalRecovery = false,
+): Promise<void> {
+  const user = getUser();
+  if (!user || !isCurrentUser()) return;
+  const generation = wallpaperResourceGeneration;
+  const isCurrent = () => getUser() === user && isCurrentUser() && generation === wallpaperResourceGeneration;
   try {
-    const res = await getAppRuntime().transport().request(`/api/user/wallpaper/image?rev=${encodeURIComponent(String(rev))}`, {
-      method: 'GET',
-      credentials: 'same-origin',
-    });
-    return res.ok;
+    const resp = await fetchPreference();
+    if (!isCurrent() || !resp?.value) return;
+    let st = parseWallpaperState(resp.value);
+    if (st.mode === 'image' && st.rev) {
+      const image = await getAppRuntime().transport().request(`/api/user/wallpaper/image?rev=${encodeURIComponent(String(st.rev))}`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!isCurrent()) return;
+      if (image.status === 404) {
+        if (supportsConditionalRecovery) {
+          try {
+            await apiFetch('/api/user/preferences', {
+              method: 'PUT',
+              body: JSON.stringify({
+                key: WALLPAPER_PREF_KEY,
+                value: serializeWallpaperState(defaultOff()),
+                recoverWallpaper: { userId: user.id, value: resp.value },
+              }),
+            });
+            st = defaultOff();
+          } catch (error) {
+            if ((error as { status?: number })?.status !== 409 || !isCurrent()) return;
+            st = parseWallpaperState((await fetchWallpaperPreference())?.value);
+          }
+        } else {
+          const latest = await fetchWallpaperPreference();
+          if (!isCurrent()) return;
+          st = parseWallpaperState(latest?.value);
+          if (latest?.value === resp.value) {
+            st = defaultOff();
+            await saveWallpaperPreferenceToBackend(serializeWallpaperState(st));
+          }
+        }
+      } else if (!image.ok) {
+        return;
+      }
+    }
+    if (!isCurrent()) return;
+    setStoredWallpaperState(st);
+    applyWallpaperState(st);
   } catch {
-    return false;
+    // ignore
   }
 }
 

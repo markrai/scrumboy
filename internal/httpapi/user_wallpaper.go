@@ -101,7 +101,7 @@ func (s *Server) serveUserWallpaperImage(w http.ResponseWriter, r *http.Request,
 	defer f.Close()
 
 	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("ETag", strconv.FormatInt(p.Rev, 10))
 	if inm := r.Header.Get("If-None-Match"); inm != "" && inm == strconv.FormatInt(p.Rev, 10) {
 		w.WriteHeader(http.StatusNotModified)

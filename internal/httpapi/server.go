@@ -562,6 +562,8 @@ type storeAPI interface {
 	ImportTrelloProject(ctx context.Context, data *store.ExportData, projectImportMetadata string, todoImportMetadataByLocalID map[int64]string, mode store.Mode) (store.Project, error)
 
 	GetUserPreference(ctx context.Context, userID int64, key string) (string, error)
+	GetUserPreferences(ctx context.Context, userID int64, keys []string) (map[string]string, error)
+	RecoverMissingWallpaperPreference(ctx context.Context, userID int64, expected, off string) (bool, error)
 	SetUserPreference(ctx context.Context, userID int64, key, value string) error
 	GetEmailNotifyPref(ctx context.Context, userID int64) (store.EmailNotifyPref, error)
 	GetEmailNotifyOrgDefault(ctx context.Context) (store.EmailNotifyPref, bool, error)
