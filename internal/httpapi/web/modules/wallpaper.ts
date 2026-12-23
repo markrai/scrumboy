@@ -134,7 +134,7 @@ function fetchWallpaperPreference(): Promise<{ value: string }> {
 export async function loadUserWallpaper(
   fetchPreference = fetchWallpaperPreference,
   isCurrentUser = () => true,
-  supportsConditionalRecovery = false,
+  supportsBatchPreferences = false,
 ): Promise<void> {
   const user = getUser();
   if (!user || !isCurrentUser()) return;
@@ -146,13 +146,13 @@ export async function loadUserWallpaper(
     let st = parseWallpaperState(resp.value);
     if (st.mode === 'image' && st.rev) {
       const image = await getAppRuntime().transport().request(`/api/user/wallpaper/image?rev=${encodeURIComponent(String(st.rev))}`, {
-        method: 'GET',
+        method: supportsBatchPreferences ? 'HEAD' : 'GET',
         credentials: 'same-origin',
         cache: 'no-store',
       });
       if (!isCurrent()) return;
       if (image.status === 404) {
-        if (supportsConditionalRecovery) {
+        if (supportsBatchPreferences) {
           try {
             await apiFetch('/api/user/preferences', {
               method: 'PUT',

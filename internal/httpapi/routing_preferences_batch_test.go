@@ -4,6 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -110,7 +113,8 @@ func TestUserPreferencesBatchMatchesSingleReads(t *testing.T) {
 }
 
 func TestMissingWallpaperRecoveryPreservesConcurrentChanges(t *testing.T) {
-	ts, db, cleanup := newTestHTTPServerWithOptions(t, Options{DataDir: t.TempDir()})
+	dataDir := t.TempDir()
+	ts, db, cleanup := newTestHTTPServerWithOptions(t, Options{DataDir: dataDir})
 	defer cleanup()
 	client := newCookieClient(t)
 	bootstrapUserClient(t, client, ts.URL, "Owner", "wallpaper-recovery@example.com", "password123")
@@ -145,4 +149,26 @@ func TestMissingWallpaperRecoveryPreservesConcurrentChanges(t *testing.T) {
 			}
 		})
 	}
+	t.Run("present image supports a body-free verification", func(t *testing.T) {
+		if err := st.SetUserPreference(t.Context(), user.ID, "wallpaper", image); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(dataDir, "user-wallpapers")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		content := []byte("stored wallpaper image")
+		if err := os.WriteFile(filepath.Join(dir, strconv.FormatInt(user.ID, 10)+".jpg"), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		endpoint := ts.URL + "/api/user/wallpaper/image?rev=1"
+		resp, body := doJSON(t, client, http.MethodHead, endpoint, nil, nil)
+		if resp.StatusCode != http.StatusOK || len(body) != 0 || resp.Header.Get("Cache-Control") != "private, no-store" {
+			t.Fatalf("verify image: status=%d Cache-Control=%q body=%q", resp.StatusCode, resp.Header.Get("Cache-Control"), body)
+		}
+		resp, body = doJSON(t, client, http.MethodGet, endpoint, nil, nil)
+		if resp.StatusCode != http.StatusOK || string(body) != string(content) {
+			t.Fatalf("get image: status=%d body=%q", resp.StatusCode, body)
+		}
+	})
 }
