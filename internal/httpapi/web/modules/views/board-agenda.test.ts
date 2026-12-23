@@ -1024,8 +1024,12 @@ describe('agenda day grid HTML', () => {
     const html = buildAgendaColumnHtml(board, null, now);
     expect(html).toContain('--agenda-start-min:360');
     expect(html).toContain('--agenda-span-min:60');
-    expect(html).toMatch(/card__agenda-meta">[^<]* - /);
-    expect(html).toMatch(/card__agenda-meta">[^<]*\(1h\)/);
+    const root = document.createElement('div');
+    root.innerHTML = html;
+    const meta = root.querySelector('.card__agenda-meta')!;
+    expect(meta.textContent).toContain(' - ');
+    expect(meta.textContent).toContain('(1h)');
+    expect(meta.getAttribute('title')).toBe(meta.textContent);
     expect(html).not.toContain(`height:${AGENDA_HOUR_HEIGHT_PX}px`);
     expect(html).not.toMatch(/style="[^"]*top:\d/);
   });
@@ -1044,8 +1048,12 @@ describe('agenda day grid HTML', () => {
     expect(html).toContain('--agenda-start-min:900');
     expect(html).toContain('--agenda-span-min:60');
     expect(html).not.toMatch(/style="[^"]*height:/);
-    expect(html).not.toMatch(/card__agenda-meta">[^<]* - /);
-    expect(html).not.toMatch(/card__agenda-meta">[^<]*\(/);
+    const root = document.createElement('div');
+    root.innerHTML = html;
+    const meta = root.querySelector('.card__agenda-meta')!;
+    expect(meta.textContent).not.toContain(' - ');
+    expect(meta.textContent).not.toContain('(');
+    expect(meta.getAttribute('title')).toBe(meta.textContent);
   });
 
   it('paints a 15-minute event as a 60-minute CSS span and keeps the range label', async () => {
@@ -1061,8 +1069,12 @@ describe('agenda day grid HTML', () => {
     const html = buildAgendaColumnHtml(board, null, now);
     expect(html).toContain('--agenda-start-min:900');
     expect(html).toContain('--agenda-span-min:60');
-    expect(html).toMatch(/card__agenda-meta">[^<]* - /);
-    expect(html).toMatch(/card__agenda-meta">[^<]*\(15m\)/);
+    const root = document.createElement('div');
+    root.innerHTML = html;
+    const meta = root.querySelector('.card__agenda-meta')!;
+    expect(meta.textContent).toContain(' - ');
+    expect(meta.textContent).toContain('(15m)');
+    expect(meta.getAttribute('title')).toBe(meta.textContent);
     expect(html).not.toMatch(/style="[^"]*height:/);
   });
 
