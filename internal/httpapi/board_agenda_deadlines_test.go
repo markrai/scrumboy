@@ -10,9 +10,11 @@ import (
 )
 
 func TestBoardGet_AgendaDeadlinesIndependentOfFilters(t *testing.T) {
+	now := time.Date(2026, 8, 17, 23, 59, 59, 0, time.UTC)
 	ts, sqlDB, cleanup := newTestHTTPServerWithOptions(t, Options{
 		ScrumboyMode:          "full",
 		PublicProjectsEnabled: true,
+		AgendaNow:             func() time.Time { return now },
 	})
 	defer cleanup()
 	client := newCookieClient(t)
@@ -27,7 +29,6 @@ func TestBoardGet_AgendaDeadlinesIndependentOfFilters(t *testing.T) {
 	if _, err := st.UpdateProjectAgendaSettings(ctx, project.ID, boolPtr(true), strPtr("UTC"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC()
 	due := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 123000000, time.UTC)
 	for _, title := range []string{"First deadline", "Second deadline"} {
 		if _, err := st.CreateTodo(ctx, project.ID, store.CreateTodoInput{Title: title, ColumnKey: store.DefaultColumnBacklog, DueAt: &due}, store.ModeFull); err != nil {

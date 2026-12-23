@@ -80,7 +80,7 @@ func TestAgendaDeadlinesReflectStoryMutations(t *testing.T) {
 	}
 	start := time.Date(2026, 8, 17, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 0, 1)
-	todo, err := st.CreateTodo(ctx, project.ID, CreateTodoInput{Title: "Deadline", ColumnKey: DefaultColumnBacklog}, ModeFull)
+	todo, err := st.CreateTodo(ctx, project.ID, CreateTodoInput{Title: "Deadline", Body: "Preserved notes", Tags: []string{"agenda"}, ColumnKey: DefaultColumnBacklog}, ModeFull)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +100,23 @@ func TestAgendaDeadlinesReflectStoryMutations(t *testing.T) {
 	}
 	setDue := func(due *time.Time) {
 		t.Helper()
-		if _, err := st.UpdateTodo(ctx, todo.ID, UpdateTodoInput{DueAtPresent: true, DueAt: due}, ModeFull); err != nil {
+		updated, err := st.UpdateTodo(ctx, todo.ID, UpdateTodoInput{
+			KeepTitle:            true,
+			KeepBody:             true,
+			KeepTags:             true,
+			KeepEstimationPoints: true,
+			KeepAssigneeUserID:   true,
+			DueAtPresent:         true,
+			DueAt:                due,
+		}, ModeFull)
+		if err != nil {
 			t.Fatal(err)
+		}
+		if updated.Title != todo.Title || updated.Body != todo.Body || len(updated.Tags) != 1 || updated.Tags[0] != "agenda" {
+			t.Fatalf("deadline update changed unrelated fields: %+v", updated)
+		}
+		if !sameTimePtr(updated.DueAt, due) {
+			t.Fatalf("updated dueAt = %v, want %v", updated.DueAt, due)
 		}
 	}
 	move := func(column string) {

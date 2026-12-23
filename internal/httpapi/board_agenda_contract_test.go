@@ -43,6 +43,7 @@ func (f *agendaHTTPFetchFake) callCount() int {
 }
 
 func TestBoardGet_AgendaIsAdditiveAndCacheOnly(t *testing.T) {
+	today := time.Date(2026, 8, 17, 23, 59, 59, 0, time.UTC)
 	fetcher := &agendaHTTPFetchFake{body: []byte(`BEGIN:VCALENDAR
 VERSION:2.0
 BEGIN:VEVENT
@@ -58,6 +59,7 @@ END:VCALENDAR
 		ScrumboyMode:        "full",
 		EncryptionKey:       testEncryptionKey,
 		CalendarFeedFetcher: fetcher,
+		AgendaNow:           func() time.Time { return today },
 	})
 	defer cleanup()
 
@@ -88,7 +90,6 @@ END:VCALENDAR
 	if err != nil {
 		t.Fatalf("CreateCalendarSource: %v", err)
 	}
-	today := time.Now().UTC()
 	startsAt := time.Date(today.Year(), today.Month(), today.Day(), 15, 0, 0, 0, time.UTC)
 	endsAt := startsAt.Add(time.Hour)
 	if err := st.UpsertCalendarFeedSnapshot(ctxOwner, store.CalendarFeedSnapshot{
