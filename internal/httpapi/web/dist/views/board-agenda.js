@@ -132,7 +132,7 @@ export function renderAgendaEventCard(event, timezone, options) {
     <article class="card card--agenda${extraClass}"${styleAttr} data-agenda-event-id="${escapeHTML(event.id)}">
       <div class="card__agenda-copy">
         <div class="card__title">${escapeHTML(event.title || '')}</div>
-        ${timeLabel ? `<div class="muted card__agenda-meta">${escapeHTML(timeLabel)}</div>` : ''}
+        ${timeLabel ? `<div class="muted card__agenda-meta" title="${escapeHTML(timeLabel)}">${escapeHTML(timeLabel)}</div>` : ''}
       </div>
       ${location}
     </article>
@@ -437,18 +437,22 @@ function renderTimedCard(layout, timezone, window) {
     return renderAgendaEventCard(layout.event, timezone, { extraClass: 'card--agenda-timed', style });
 }
 function agendaDeadlineLabel(dueAt, timezone, overdue) {
-    return t(overdue ? 'todo.due.overdueWarning' : 'todo.due.cardLabel', { date: formatAgendaClockTime(dueAt, timezone) });
+    return t(overdue ? 'todo.due.overdueWarning' : 'todo.due.cardLabel', { date: formatAgendaClockTime(dueAt, timezone, false) });
 }
 function renderDeadlineCard(layout, timezone, window, now) {
     const deadline = layout.deadline;
     const overdue = Date.parse(deadline.dueAt) < now.getTime();
+    const offset = agendaAmbiguousOffset(new Date(deadline.dueAt), timezone).trim();
     const widthPct = 100 / layout.columnCount;
     const leftPct = widthPct * layout.column;
     const style = `--agenda-start-min:${layout.startMinute - window.startMinute};--agenda-span-min:${AGENDA_MIN_DISPLAY_MINUTES};left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 4px)`;
     return `
     <button type="button" class="card card--agenda card--agenda-timed card--agenda-deadline${overdue ? ' card--agenda-deadline-overdue' : ''}" style="${escapeHTML(style)}" data-agenda-deadline-id="${escapeHTML(String(deadline.localId))}" data-agenda-due-at="${escapeHTML(deadline.dueAt)}">
       <span class="card__agenda-copy">
-        <span class="card__title" title="${escapeHTML(deadline.title)}">#${escapeHTML(String(deadline.localId))} ${escapeHTML(deadline.title)}</span>
+        <span class="card__agenda-heading">
+          <span class="card__title" title="${escapeHTML(deadline.title)}">#${escapeHTML(String(deadline.localId))} ${escapeHTML(deadline.title)}</span>
+          ${offset ? `<span class="card__agenda-offset">${escapeHTML(offset)}</span>` : ''}
+        </span>
         <span class="card__agenda-meta">${escapeHTML(agendaDeadlineLabel(deadline.dueAt, timezone, overdue))}</span>
       </span>
     </button>
@@ -852,7 +856,7 @@ function agendaAmbiguousOffset(date, timezone) {
     const absolute = Math.abs(offset);
     return ` UTC${offset < 0 ? '-' : '+'}${String(Math.floor(absolute / 60)).padStart(2, '0')}:${String(absolute % 60).padStart(2, '0')}`;
 }
-function formatAgendaClockTime(iso, timezone) {
+function formatAgendaClockTime(iso, timezone, includeOffset = true) {
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) {
         return '';
@@ -863,7 +867,7 @@ function formatAgendaClockTime(iso, timezone) {
         timeZone: timezone || 'UTC',
     };
     try {
-        return date.toLocaleTimeString(undefined, options) + agendaAmbiguousOffset(date, timezone);
+        return date.toLocaleTimeString(undefined, options) + (includeOffset ? agendaAmbiguousOffset(date, timezone) : '');
     }
     catch {
         return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });

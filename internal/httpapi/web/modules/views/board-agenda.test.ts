@@ -175,8 +175,8 @@ describe('agenda virtual lane', () => {
     const first = root.querySelector<HTMLElement>('[data-agenda-deadline-id="1"]')!;
     const second = root.querySelector<HTMLElement>('[data-agenda-deadline-id="2"]')!;
     const third = root.querySelector<HTMLElement>('[data-agenda-deadline-id="3"]')!;
-    expect(first.textContent).toContain('UTC-04:00');
-    expect(second.textContent).toContain('UTC-05:00');
+    expect(first.querySelector('.card__agenda-offset')?.textContent).toBe('UTC-04:00');
+    expect(second.querySelector('.card__agenda-offset')?.textContent).toBe('UTC-05:00');
     expect(third.textContent).not.toContain('UTC');
     expect(first.style.getPropertyValue('--agenda-start-min')).toBe('90');
     expect(second.style.getPropertyValue('--agenda-start-min')).toBe('90');

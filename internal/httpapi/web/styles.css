@@ -5786,7 +5786,22 @@ label:has(input[type="radio"][name="importMode"]:disabled) {
   color: var(--danger);
 }
 
+.card__agenda-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+
+.card__agenda-offset {
+  flex: none;
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+
 .card--agenda-deadline .card__title {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
