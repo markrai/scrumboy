@@ -153,9 +153,9 @@ export function mountWallDrawing(ctx) {
     status.append(statusText, retryBtn, discardBtn);
     const toolButtons = new Map();
     for (const [key, icon, text] of [
-      ["pen", "pencil", label("drawing.tool.pen", "Pen")],
-      ["highlighter", "highlighter", label("drawing.tool.highlighter", "Highlighter")],
-      ["eraser", "eraser", label("drawing.tool.eraser", "Eraser")],
+        ["pen", "pencil", label("drawing.tool.pen", "Pen")],
+        ["highlighter", "highlighter", label("drawing.tool.highlighter", "Highlighter")],
+        ["eraser", "eraser", label("drawing.tool.eraser", "Eraser")],
     ]) {
         const b = document.createElement("button");
         b.type = "button";
