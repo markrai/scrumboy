@@ -8490,6 +8490,26 @@ button.omni-tag-pill:focus-visible {
   border-color: #f9fafb;
 }
 
+.wall-draw-palette__btn:focus-visible {
+  outline: 2px solid #f9fafb;
+  outline-offset: 1px;
+}
+
+.wall-draw-palette__tool {
+  align-items: center;
+  display: inline-flex;
+  justify-content: center;
+  padding: 0;
+}
+
+.wall-draw-palette__tool svg {
+  pointer-events: none;
+}
+
+.wall-draw-palette__size[aria-pressed="true"] {
+  box-shadow: 0 0 0 1px #f9fafb;
+}
+
 .wall-draw-palette__swatch,
 .wall-draw-palette__size {
   padding: 0;
@@ -8507,8 +8527,9 @@ button.omni-tag-pill:focus-visible {
 }
 
 .wall-draw-palette__size::before {
-  background: currentColor;
+  background: var(--brush-color, currentColor);
   border-radius: 999px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.4);
   content: "";
   display: block;
   height: var(--dot);
