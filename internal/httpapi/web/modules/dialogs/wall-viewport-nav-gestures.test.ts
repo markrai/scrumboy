@@ -76,11 +76,11 @@ describe("wall-viewport-nav pan-mode gestures", () => {
     tool.focus();
     expect(document.activeElement).toBe(tool);
     const before = getViewportState();
-    tool.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 120 }));
+    dispatchPointer(tool, "wheel", { deltaMode: 0, deltaX: 0, deltaY: 120 });
     expect(getViewportState()).toEqual(before);
-    surface.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 120 }));
+    dispatchPointer(surface, "wheel", { deltaMode: 0, deltaX: 0, deltaY: 120 });
     expect(getViewportState().panY).toBe(before.panY - 120);
-    surface.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -100, clientX: 400, clientY: 300 }));
+    dispatchPointer(surface, "wheel", { deltaMode: 0, deltaX: 0, deltaY: -100, ctrlKey: true, clientX: 400, clientY: 300 });
     expect(getViewportState().zoom).toBeGreaterThan(before.zoom);
   });
 
