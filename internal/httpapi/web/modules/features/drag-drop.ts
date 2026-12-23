@@ -176,6 +176,13 @@ async function getFilteredLaneEndMove(status: string): Promise<{ afterId: number
   return { afterId, beforeId };
 }
 
+function setMoveInFlight(active: boolean): void {
+  moveInFlight = active;
+  for (const sortable of activeSortables) {
+    sortable.option("disabled", active);
+  }
+}
+
 export function initDnD(): void {
   const cancelledActiveDrag = dragInProgress;
   const generation = ++dragDropGeneration;
@@ -185,6 +192,7 @@ export function initDnD(): void {
     try { s.destroy(); } catch (_) { /* element may already be removed */ }
   }
   activeSortables = [];
+  document.querySelectorAll("body > .card--fallback").forEach((ghost) => ghost.remove());
   clearMobileTabIntroGlow();
   setMobileDragging(false);
   dragInProgress = false;
@@ -206,6 +214,7 @@ export function initDnD(): void {
     recordBoardInteraction();
 
     if (moveInFlight) return;
+    setMoveInFlight(true);
 
     try {
       const item = evt.item;
@@ -252,7 +261,6 @@ export function initDnD(): void {
         preserveVisibleLaneCount(toStatus, isTabDrop);
       }
 
-      moveInFlight = true;
       recordLocalMutation();
       await apiFetch(`/api/board/${getSlug()}/todos/${todoLocalId}/move`, {
         method: "POST",
@@ -277,7 +285,7 @@ export function initDnD(): void {
       invalidateBoard(getSlug(), getTagsFromUrl(), getSearch(), getSprintIdFromUrl(), getAssigneeFromUrl(), getSortFromUrl(), getPriorityFromUrl())
         .catch((e: any) => showToast(apiErrorMessage(e, { fallbackKey: "board.refreshFailed" })));
     } finally {
-      moveInFlight = false;
+      setMoveInFlight(false);
     }
   };
 
@@ -286,6 +294,7 @@ export function initDnD(): void {
     if (!el) return;
     activeSortables.push(Sortable.create(el, {
       group,
+      disabled: moveInFlight,
       sort: !chronological,
       handle: ".card__drag-handle",
       animation: 150,
@@ -315,6 +324,7 @@ export function initDnD(): void {
     if (!el) return;
     activeSortables.push(Sortable.create(el, {
       group,
+      disabled: moveInFlight,
       animation: 150,
       ghostClass: "card--ghost-tab",
       dragClass: "card--drag",

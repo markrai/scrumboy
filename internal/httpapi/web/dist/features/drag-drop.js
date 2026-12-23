@@ -160,6 +160,12 @@ async function getFilteredLaneEndMove(status) {
     const beforeId = await getHiddenLaneBoundaryLocalId(status);
     return { afterId, beforeId };
 }
+function setMoveInFlight(active) {
+    moveInFlight = active;
+    for (const sortable of activeSortables) {
+        sortable.option("disabled", active);
+    }
+}
 export function initDnD() {
     const cancelledActiveDrag = dragInProgress;
     const generation = ++dragDropGeneration;
@@ -172,6 +178,7 @@ export function initDnD() {
         catch (_) { /* element may already be removed */ }
     }
     activeSortables = [];
+    document.querySelectorAll("body > .card--fallback").forEach((ghost) => ghost.remove());
     clearMobileTabIntroGlow();
     setMobileDragging(false);
     dragInProgress = false;
@@ -190,6 +197,7 @@ export function initDnD() {
         recordBoardInteraction();
         if (moveInFlight)
             return;
+        setMoveInFlight(true);
         try {
             const item = evt.item;
             if (!item)
@@ -235,7 +243,6 @@ export function initDnD() {
             if (filteredSubsetActive) {
                 preserveVisibleLaneCount(toStatus, isTabDrop);
             }
-            moveInFlight = true;
             recordLocalMutation();
             await apiFetch(`/api/board/${getSlug()}/todos/${todoLocalId}/move`, {
                 method: "POST",
@@ -260,7 +267,7 @@ export function initDnD() {
                 .catch((e) => showToast(apiErrorMessage(e, { fallbackKey: "board.refreshFailed" })));
         }
         finally {
-            moveInFlight = false;
+            setMoveInFlight(false);
         }
     };
     boardColumns.forEach((c) => {
@@ -269,6 +276,7 @@ export function initDnD() {
             return;
         activeSortables.push(Sortable.create(el, {
             group,
+            disabled: moveInFlight,
             sort: !chronological,
             handle: ".card__drag-handle",
             animation: 150,
@@ -298,6 +306,7 @@ export function initDnD() {
             return;
         activeSortables.push(Sortable.create(el, {
             group,
+            disabled: moveInFlight,
             animation: 150,
             ghostClass: "card--ghost-tab",
             dragClass: "card--drag",

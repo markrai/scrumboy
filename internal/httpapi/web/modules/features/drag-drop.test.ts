@@ -7,7 +7,7 @@ const invalidateBoardMock = vi.hoisted(() => vi.fn());
 const sortableCreateMock = vi.hoisted(() => vi.fn());
 const recordBoardInteractionMock = vi.hoisted(() => vi.fn());
 const recordLocalMutationMock = vi.hoisted(() => vi.fn());
-const sortableInstances: Array<{ destroy: ReturnType<typeof vi.fn> }> = [];
+const sortableInstances: Array<{ destroy: ReturnType<typeof vi.fn>; option: ReturnType<typeof vi.fn> }> = [];
 const selectorState = vi.hoisted(() => ({
   slug: "alpha",
   tags: [] as string[],
@@ -69,6 +69,7 @@ const pseudoCatalog = {
 type SortableOptions = {
   group: string;
   sort?: boolean;
+  disabled?: boolean;
   onStart?: () => void;
   onEnd: (evt: any) => Promise<void>;
 };
@@ -138,7 +139,7 @@ describe("drag-drop", () => {
     sortableCreateMock.mockReset();
     sortableInstances.length = 0;
     sortableCreateMock.mockImplementation(() => {
-      const instance = { destroy: vi.fn() };
+      const instance = { destroy: vi.fn(), option: vi.fn() };
       sortableInstances.push(instance);
       return instance;
     });
@@ -151,6 +152,63 @@ describe("drag-drop", () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     document.body.innerHTML = "";
+  });
+
+  it("removes orphaned body fallback ghosts without removing real lane cards", async () => {
+    const dragDrop = await import("./drag-drop.js");
+    const card = makeCard(2);
+    getElement("list_backlog").append(card);
+    dragDrop.initDnD();
+    getSortableOptions("list_backlog").onStart?.();
+
+    const ghost = card.cloneNode(true) as HTMLElement;
+    ghost.classList.add("card--fallback");
+    document.body.append(ghost);
+
+    dragDrop.initDnD();
+
+    expect(document.body.querySelector(".card--fallback")).toBeNull();
+    expect(getElement("list_backlog").firstElementChild).toBe(card);
+    expect(dragDrop.dragInProgress).toBe(false);
+  });
+
+  it("disables every drop surface while resolving filtered anchors and saving a move", async () => {
+    selectorState.tags = ["bug"];
+    selectorState.laneMeta.doing = { hasMore: true, nextCursor: "next-page", loading: false };
+    let resolveBoundary!: (value: { items: Array<{ localId: number }> }) => void;
+    let resolveMove!: (value: object) => void;
+    apiFetchMock
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveBoundary = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveMove = resolve; }));
+
+    const from = getElement("list_backlog");
+    const to = getElement("list_doing");
+    const item = makeCard(2);
+    to.append(item);
+    const dragDrop = await import("./drag-drop.js");
+    dragDrop.initDnD();
+
+    const pending = getSortableOptions("list_backlog").onEnd({ item, from, to, oldIndex: 0, newIndex: 0 });
+    expect(sortableInstances.length).toBe(4);
+    for (const sortable of sortableInstances) {
+      expect(sortable.option).toHaveBeenLastCalledWith("disabled", true);
+    }
+    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+
+    resolveBoundary({ items: [{ localId: 99 }] });
+    await vi.waitFor(() => expectMove(2, "doing", null, 99));
+    for (const sortable of sortableInstances) {
+      expect(sortable.option).toHaveBeenLastCalledWith("disabled", true);
+    }
+
+    dragDrop.initDnD();
+    expect(getSortableOptions("list_backlog").disabled).toBe(true);
+    expect(getSortableOptions("tab_drop_doing").disabled).toBe(true);
+    resolveMove({});
+    await pending;
+    for (const sortable of sortableInstances.slice(-4)) {
+      expect(sortable.option).toHaveBeenLastCalledWith("disabled", false);
+    }
   });
 
   it("preserves manual same-lane rank anchors", async () => {
