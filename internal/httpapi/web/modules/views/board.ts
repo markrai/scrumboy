@@ -73,7 +73,7 @@ import {
   type RenderTodoCardOpts,
   type SprintChipData,
 } from './board-rendering.js';
-import { AGENDA_COLUMN_KEY, agendaItemCount, agendaLaneColor, agendaLaneTitle, agendaMobileTabAriaLabel, agendaMobileTabInnerHtml, applyAgendaScrollAfterRender, buildAgendaColumnHtml, captureAgendaListScroll, flushAgendaInitialScroll, isAgendaEnabled } from './board-agenda.js';
+import { AGENDA_COLUMN_KEY, agendaItemCount, agendaLaneColor, agendaLaneTitle, agendaMobileTabAriaLabel, agendaMobileTabInnerHtml, applyAgendaScrollAfterRender, buildAgendaColumnHtml, captureAgendaListScroll, flushAgendaInitialScroll, isAgendaEnabled, registerAgendaDayRefresh } from './board-agenda.js';
 import {
   clearTodoMultiSelection,
   ensureBulkEditUi,
@@ -108,6 +108,7 @@ import {
   debugLog,
   disconnectBoardEvents,
   markBoardLoadSucceeded,
+  refetchBoardFromRealtime,
   runWhileTodoDialogOpening,
   setInitialBoardLoadInFlight,
 } from './board-realtime.js';
@@ -1937,6 +1938,13 @@ export async function loadBoardBySlug(slug: string | null, tags: readonly string
     void loadSprintVocabulary(slug, () => requestSeq === boardLoadSequence && getSlug() === requestSlug);
   }
 }
+
+registerAgendaDayRefresh((board) => {
+  const slug = getSlug();
+  if (slug && getBoard()?.project.id === board.project.id && (!board.project.slug || board.project.slug === slug)) {
+    refetchBoardFromRealtime(slug);
+  }
+});
 
 // Register board refresher with orchestration layer
 registerBoardRefresher(async (slug: string, tags: readonly string[], search?: string, sprintId?: string | null, assignee?: string | null, sort?: string | null, priority?: string | null) => {

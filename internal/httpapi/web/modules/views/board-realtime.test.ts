@@ -164,6 +164,19 @@ describe("board-realtime drag refresh guards", () => {
     expect(invalidateBoardMock).toHaveBeenCalledTimes(1);
   });
 
+  it("coalesces an Agenda rollover with a story refresh and retains board filters", async () => {
+    const mod = await loadBoardRealtimeModule();
+    dragState.value = true;
+    mod.refetchBoardFromRealtime("alpha");
+    mod.refetchBoardFromRealtime("alpha");
+    vi.advanceTimersByTime(mod.__getMaxRefreshDelayMsForTest() + 500);
+    expect(invalidateBoardMock).not.toHaveBeenCalled();
+    dragState.value = false;
+    vi.advanceTimersByTime(mod.__getRealtimeRefreshDebounceMsForTest() + 5);
+    expect(invalidateBoardMock).toHaveBeenCalledTimes(1);
+    expect(invalidateBoardMock).toHaveBeenCalledWith("alpha", ["bug"], "login", "7", null, null, null);
+  });
+
   it("coalesces multiple queued refreshes during drag into one post-drag invalidate", async () => {
     const mod = await loadBoardRealtimeModule();
     dragState.value = true;

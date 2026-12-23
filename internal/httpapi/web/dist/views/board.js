@@ -22,12 +22,12 @@ import { boardSprintsEnabled, normalizeSprints } from '../sprints.js';
 import { on, off } from '../events.js';
 import { recordLocalMutation, } from '../realtime/guard.js';
 import { buildBoardColumnsHtml, buildFiltersHtml, buildNoResultsHtml, buildOmniFilterRowHtml, buildTopbarHtml, buildPriorityTierMap, buildDoneColumnKeys, getBoardColumns, visibleBoardLaneCount, renderVoiceCommandTriggerHtml, renderTodoCard, } from './board-rendering.js';
-import { AGENDA_COLUMN_KEY, agendaItemCount, agendaLaneColor, agendaLaneTitle, agendaMobileTabAriaLabel, agendaMobileTabInnerHtml, applyAgendaScrollAfterRender, buildAgendaColumnHtml, captureAgendaListScroll, flushAgendaInitialScroll, isAgendaEnabled } from './board-agenda.js';
+import { AGENDA_COLUMN_KEY, agendaItemCount, agendaLaneColor, agendaLaneTitle, agendaMobileTabAriaLabel, agendaMobileTabInnerHtml, applyAgendaScrollAfterRender, buildAgendaColumnHtml, captureAgendaListScroll, flushAgendaInitialScroll, isAgendaEnabled, registerAgendaDayRefresh } from './board-agenda.js';
 import { clearTodoMultiSelection, ensureBulkEditUi, getSelectedTodoIds, isSelectMode, pruneSelectionToRenderedBoard, selectRangeTo, syncSelectionClasses, toggleTodoSelection, updateBulkEditBar, } from './board-selection.js';
 import { bootstrapLoadedBoardView } from './board-load-bootstrap.js';
 import { bindBoardFilterUi, clearSprintChipData, clearSprintChipDataIfSlugChanged, computeBoardChipsRender, ensureSprintSubscription, getSprintChipDataForSlug, hasSprintChipDataForSlug, cancelPendingSearchReload, resetBoardFilterUiState, setSprintChipDataForSlug, updateChipsOnly, updateOmniTagPills, } from './board-filters.js';
 export { notifySprintStateChanged } from './board-filters.js';
-import { attachBoardInteractionListeners, clearPendingRealtimeRefresh, connectBoardEvents, debugLog, disconnectBoardEvents, markBoardLoadSucceeded, runWhileTodoDialogOpening, setInitialBoardLoadInFlight, } from './board-realtime.js';
+import { attachBoardInteractionListeners, clearPendingRealtimeRefresh, connectBoardEvents, debugLog, disconnectBoardEvents, markBoardLoadSucceeded, refetchBoardFromRealtime, runWhileTodoDialogOpening, setInitialBoardLoadInFlight, } from './board-realtime.js';
 import { canShowVoiceCommands } from './board-command-capabilities.js';
 import { getVoiceFlowEnabledPreference } from '../core/voiceflow-preferences.js';
 import { applyWrapLanesClass } from '../core/wrap-lanes-preferences.js';
@@ -1790,6 +1790,12 @@ export async function loadBoardBySlug(slug, tags, search, sprintId = null, assig
         void loadSprintVocabulary(slug, () => requestSeq === boardLoadSequence && getSlug() === requestSlug);
     }
 }
+registerAgendaDayRefresh((board) => {
+    const slug = getSlug();
+    if (slug && getBoard()?.project.id === board.project.id && (!board.project.slug || board.project.slug === slug)) {
+        refetchBoardFromRealtime(slug);
+    }
+});
 // Register board refresher with orchestration layer
 registerBoardRefresher(async (slug, tags, search, sprintId, assignee, sort, priority) => {
     await loadBoardBySlug(slug, tags, search || null, sprintId ?? null, assignee ?? null, sort ?? null, priority ?? null);

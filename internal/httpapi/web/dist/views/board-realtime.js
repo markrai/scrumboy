@@ -208,7 +208,7 @@ export function disconnectBoardEvents() {
     }
     boardEventsSlug = null;
 }
-function refetchBoardFromRealtime(slug) {
+export function refetchBoardFromRealtime(slug) {
     if (isBulkUpdating())
         return;
     if (pendingRealtimeRefreshSlug === slug)

@@ -64,3 +64,71 @@ func TestListAgendaDeadlines(t *testing.T) {
 		t.Fatalf("deadline precision or boundaries lost: %+v", got)
 	}
 }
+
+func TestAgendaDeadlinesReflectStoryMutations(t *testing.T) {
+	st, cleanup := newTestStore(t)
+	defer cleanup()
+	ctx := context.Background()
+	owner, err := st.BootstrapUser(ctx, "agenda-deadline-mutations@example.com", "password", "Owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = WithUserID(ctx, owner.ID)
+	project, err := st.CreateProject(ctx, "Agenda mutations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 8, 17, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 0, 1)
+	todo, err := st.CreateTodo(ctx, project.ID, CreateTodoInput{Title: "Deadline", ColumnKey: DefaultColumnBacklog}, ModeFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want *time.Time) {
+		t.Helper()
+		got, err := st.ListAgendaDeadlines(ctx, project.ID, start, end)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == nil {
+			if len(got) != 0 {
+				t.Fatalf("unexpected deadlines: %+v", got)
+			}
+		} else if len(got) != 1 || got[0].LocalID != todo.LocalID || !got[0].DueAt.Equal(*want) {
+			t.Fatalf("deadlines = %+v, want local ID %d at %s", got, todo.LocalID, want)
+		}
+	}
+	setDue := func(due *time.Time) {
+		t.Helper()
+		if _, err := st.UpdateTodo(ctx, todo.ID, UpdateTodoInput{DueAtPresent: true, DueAt: due}, ModeFull); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move := func(column string) {
+		t.Helper()
+		if _, err := st.MoveTodo(ctx, todo.ID, column, nil, nil, ModeFull); err != nil {
+			t.Fatal(err)
+		}
+	}
+	due := start.Add(12 * time.Hour)
+	later := due.Add(time.Hour)
+	check(nil)
+	setDue(&due)
+	check(&due)
+	setDue(&later)
+	check(&later)
+	setDue(&end)
+	check(nil)
+	setDue(&later)
+	move(DefaultColumnDone)
+	check(nil)
+	move(DefaultColumnBacklog)
+	check(&later)
+	setDue(nil)
+	check(nil)
+	setDue(&due)
+	if err := st.DeleteTodo(ctx, todo.ID, ModeFull); err != nil {
+		t.Fatal(err)
+	}
+	check(nil)
+}

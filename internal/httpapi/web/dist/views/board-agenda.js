@@ -84,8 +84,11 @@ export function agendaEvents(board) {
 export function agendaDeadlines(board) {
     return board.agenda?.deadlines ?? [];
 }
-export function agendaItemCount(board) {
-    return agendaEvents(board).length + agendaDeadlines(board).length;
+function agendaSnapshotIsCurrent(board, now) {
+    return !board.agenda?.day || board.agenda.day === agendaCivilTodayKey(board.agenda.timezone || 'UTC', now);
+}
+export function agendaItemCount(board, now = new Date()) {
+    return agendaSnapshotIsCurrent(board, now) ? agendaEvents(board).length + agendaDeadlines(board).length : 0;
 }
 export function agendaLaneTitle(board) {
     const custom = typeof board.agenda?.title === 'string' ? board.agenda.title.trim() : '';
@@ -415,18 +418,20 @@ function renderTimedCard(layout, timezone, window) {
     const style = `--agenda-start-min:${startMin};--agenda-span-min:${spanMin};left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 4px)`;
     return renderAgendaEventCard(layout.event, timezone, { extraClass: 'card--agenda-timed', style });
 }
+function agendaDeadlineLabel(dueAt, timezone, overdue) {
+    return t(overdue ? 'todo.due.overdueWarning' : 'todo.due.cardLabel', { date: formatAgendaClockTime(dueAt, timezone) });
+}
 function renderDeadlineCard(layout, timezone, window, now) {
     const deadline = layout.deadline;
-    const dueLabel = t('todo.due.cardLabel', { date: formatAgendaClockTime(deadline.dueAt, timezone) });
     const overdue = Date.parse(deadline.dueAt) < now.getTime();
     const widthPct = 100 / layout.columnCount;
     const leftPct = widthPct * layout.column;
     const style = `--agenda-start-min:${layout.startMinute - window.startMinute};--agenda-span-min:${AGENDA_MIN_DISPLAY_MINUTES};left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 4px)`;
     return `
-    <button type="button" class="card card--agenda card--agenda-timed card--agenda-deadline${overdue ? ' card--agenda-deadline-overdue' : ''}" style="${escapeHTML(style)}" data-agenda-deadline-id="${escapeHTML(String(deadline.localId))}">
+    <button type="button" class="card card--agenda card--agenda-timed card--agenda-deadline${overdue ? ' card--agenda-deadline-overdue' : ''}" style="${escapeHTML(style)}" data-agenda-deadline-id="${escapeHTML(String(deadline.localId))}" data-agenda-due-at="${escapeHTML(deadline.dueAt)}">
       <span class="card__agenda-copy">
         <span class="card__title" title="${escapeHTML(deadline.title)}">#${escapeHTML(String(deadline.localId))} ${escapeHTML(deadline.title)}</span>
-        <span class="card__agenda-meta">${escapeHTML(overdue ? t('todo.due.overdueWarning', { date: formatAgendaClockTime(deadline.dueAt, timezone) }) : dueLabel)}</span>
+        <span class="card__agenda-meta">${escapeHTML(agendaDeadlineLabel(deadline.dueAt, timezone, overdue))}</span>
       </span>
     </button>
   `;
@@ -451,7 +456,8 @@ function renderDayGrid(window, layouts, timezone, now = new Date()) {
 export function buildAgendaColumnHtml(board, activeMobileTab, now = new Date()) {
     if (!isAgendaEnabled(board))
         return '';
-    const events = agendaEvents(board);
+    const current = agendaSnapshotIsCurrent(board, now);
+    const events = current ? agendaEvents(board) : [];
     const timezone = board.agenda?.timezone || 'UTC';
     const isMobileActive = activeMobileTab === AGENDA_COLUMN_KEY;
     const stale = board.agenda?.stale || !!board.agenda?.error;
@@ -465,7 +471,7 @@ export function buildAgendaColumnHtml(board, activeMobileTab, now = new Date()) 
     const allDayHtml = allDayEvents.length > 0
         ? `<div class="agenda-allday">${allDayEvents.map((event) => renderAgendaEventCard(event, timezone)).join('')}</div>`
         : '';
-    const timedLayouts = layoutAgendaTimeline(events, agendaDeadlines(board), timezone, window, now);
+    const timedLayouts = layoutAgendaTimeline(events, current ? agendaDeadlines(board) : [], timezone, window, now);
     const timedHtml = renderDayGrid(window, timedLayouts, timezone, now);
     const title = escapeHTML(agendaLaneTitle(board));
     const color = escapeHTML(agendaLaneColor(board));
@@ -634,6 +640,55 @@ export function syncAgendaNowLine(opts = {}) {
     line.hidden = false;
     line.style.setProperty('--agenda-now-min', String(minute));
 }
+let agendaDayRefresh = null;
+let lastAgendaDayRefresh = null;
+export function registerAgendaDayRefresh(handler) {
+    agendaDayRefresh = handler;
+    lastAgendaDayRefresh = null;
+}
+function syncAgendaLifecycle(line, board, now) {
+    const col = line.closest('.col--agenda');
+    if (!col)
+        return;
+    const timezone = board.agenda?.timezone || 'UTC';
+    if (!agendaSnapshotIsCurrent(board, now)) {
+        if (!col.hasAttribute('data-agenda-day-expired')) {
+            col.setAttribute('data-agenda-day-expired', '');
+            col.querySelector('.agenda-day__events')?.replaceChildren();
+            col.querySelector('.agenda-allday')?.remove();
+            col.querySelector('.col__agenda-hosts')?.replaceChildren();
+            const tab = document.querySelector('.mobile-tab[data-tab="agenda"]');
+            const count = tab?.querySelector('.mobile-tab__count');
+            if (count)
+                count.textContent = '0';
+            tab?.setAttribute('aria-label', `${agendaLaneTitle(board)} 0`);
+        }
+        if (!agendaDayRefresh || document.visibilityState === 'hidden')
+            return;
+        const day = agendaCivilTodayKey(timezone, now);
+        const at = now.getTime();
+        if (lastAgendaDayRefresh?.projectId === board.project.id && lastAgendaDayRefresh.day === day && at >= lastAgendaDayRefresh.at && at - lastAgendaDayRefresh.at < 30000)
+            return;
+        lastAgendaDayRefresh = { projectId: board.project.id, day, at };
+        agendaDayRefresh(board);
+        return;
+    }
+    if (lastAgendaDayRefresh?.projectId === board.project.id)
+        lastAgendaDayRefresh = null;
+    col.querySelectorAll('[data-agenda-due-at]').forEach((card) => {
+        const dueAt = card.dataset.agendaDueAt ?? '';
+        const timestamp = Date.parse(dueAt);
+        if (!Number.isFinite(timestamp))
+            return;
+        const overdue = timestamp < now.getTime();
+        if (card.classList.contains('card--agenda-deadline-overdue') === overdue)
+            return;
+        card.classList.toggle('card--agenda-deadline-overdue', overdue);
+        const meta = card.querySelector('.card__agenda-meta');
+        if (meta)
+            meta.textContent = agendaDeadlineLabel(dueAt, timezone, overdue);
+    });
+}
 export function bindAgendaNowLine(opts = {}) {
     abortAgendaNowLine();
     const line = document.querySelector('.agenda-now-line');
@@ -641,10 +696,19 @@ export function bindAgendaNowLine(opts = {}) {
         return;
     agendaNowBind = new AbortController();
     const { signal } = agendaNowBind;
-    syncAgendaNowLine(opts);
-    const timer = window.setInterval(() => {
-        syncAgendaNowLine({ board: opts.board ?? getBoard() });
-    }, 1000);
+    const tick = (now = new Date()) => {
+        if (!line.isConnected) {
+            abortAgendaNowLine();
+            return;
+        }
+        const board = opts.board ?? getBoard();
+        syncAgendaNowLine({ board, now });
+        if (board)
+            syncAgendaLifecycle(line, board, now);
+    };
+    tick(opts.now);
+    const timer = window.setInterval(() => tick(), 1000);
+    document.addEventListener('visibilitychange', () => tick(), { signal });
     signal.addEventListener('abort', () => window.clearInterval(timer));
 }
 export function applyAgendaScrollAfterRender(opts = {}) {

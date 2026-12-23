@@ -14,6 +14,7 @@ import {
   AGENDA_SMART_NOW_OFFSET_FRACTION,
   agendaDayWindow,
   agendaItemCount,
+  registerAgendaDayRefresh,
   agendaMobileTabAriaLabel,
   agendaHourHeightPx,
   agendaInitialFocusMinute,
@@ -1507,6 +1508,67 @@ describe('agenda day grid HTML', () => {
       4,
     );
     expect(line.style.getPropertyValue('--agenda-now-min')).not.toBe('720');
+  });
+
+  it('updates overdue labels in place as the deadline passes', async () => {
+    const i18n = await import('../i18n/index.js');
+    await i18n.initI18n({ locale: 'en', loadLocale: vi.fn(async () => enCatalog) });
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-17T12:00:00Z'));
+    const board = agendaBoard();
+    board.agenda!.day = '2026-08-17';
+    board.agenda!.deadlines = [{ localId: 12, title: 'Due', columnKey: 'backlog', dueAt: '2026-08-17T12:00:01Z' }];
+    setBoard(board);
+    document.body.innerHTML = buildAgendaColumnHtml(board, null, new Date());
+    bindAgendaNowLine({ board });
+    const card = document.querySelector('[data-agenda-deadline-id="12"]')!;
+    expect(card.classList.contains('card--agenda-deadline-overdue')).toBe(false);
+    vi.advanceTimersByTime(2000);
+    expect(card.classList.contains('card--agenda-deadline-overdue')).toBe(true);
+    expect(card.textContent).toContain('Overdue');
+    expect(document.querySelector('[data-agenda-deadline-id="12"]')).toBe(card);
+  });
+
+  it('expires yesterday at board-local midnight, retries a stale snapshot at a bounded cadence, and renders the next day', async () => {
+    const i18n = await import('../i18n/index.js');
+    await i18n.initI18n({ locale: 'en', loadLocale: vi.fn(async () => enCatalog) });
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-18T03:59:59Z'));
+    const board = agendaBoard();
+    board.agenda!.timezone = 'America/New_York';
+    board.agenda!.day = '2026-08-17';
+    board.agenda!.deadlines = [{ localId: 12, title: 'Yesterday', columnKey: 'backlog', dueAt: '2026-08-18T03:00:00Z' }];
+    const refresh = vi.fn();
+    registerAgendaDayRefresh(refresh);
+    try {
+      setBoard(board);
+      document.body.innerHTML = '<button class="mobile-tab" data-tab="agenda"><span class="mobile-tab__count">2</span></button>' + buildAgendaColumnHtml(board, null, new Date());
+      bindAgendaNowLine({ board });
+      expect(document.querySelector('[data-agenda-deadline-id="12"]')).not.toBeNull();
+      expect(refresh).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(2000);
+      expect(document.querySelector('[data-agenda-deadline-id="12"]')).toBeNull();
+      expect(document.querySelector('[data-agenda-event-id]')).toBeNull();
+      expect(document.querySelector('.mobile-tab__count')?.textContent).toBe('0');
+      expect(agendaItemCount(board, new Date())).toBe(0);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(10000);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(20000);
+      expect(refresh).toHaveBeenCalledTimes(2);
+      const next = { ...board, agenda: { ...board.agenda!, day: '2026-08-18', events: [], deadlines: [
+        { localId: 13, title: 'Today', columnKey: 'backlog', dueAt: '2026-08-18T12:00:00Z' },
+      ] } };
+      setBoard(next);
+      document.body.innerHTML = buildAgendaColumnHtml(next, null, new Date());
+      bindAgendaNowLine({ board: next });
+      expect(document.querySelector('[data-agenda-deadline-id="13"]')).not.toBeNull();
+      expect(agendaItemCount(next, new Date())).toBe(1);
+      vi.advanceTimersByTime(31000);
+      expect(refresh).toHaveBeenCalledTimes(2);
+    } finally {
+      registerAgendaDayRefresh(null);
+    }
   });
 
   it('does not mutate list scrollTop when the now-line ticks', async () => {
