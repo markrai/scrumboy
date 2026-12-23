@@ -326,6 +326,7 @@ export function agendaInitialFocusMinute(
   preferredStartMinutes: number,
   now: Date = new Date(),
   dayKey?: string,
+  deadlines: AgendaDeadline[] = [],
 ): number {
   const preferred = Math.min(
     AGENDA_START_OF_DAY_MAX_MINUTE,
@@ -337,6 +338,11 @@ export function agendaInitialFocusMinute(
     const range = timedRangeOnDay(event, timezone, todayKey);
     if (!range) continue;
     if (range.startMinute < earliest) earliest = range.startMinute;
+  }
+  for (const deadline of deadlines) {
+    const parts = civilPartsFromDate(new Date(deadline.dueAt), timezone);
+    if (!parts || civilDateKey(parts) !== todayKey) continue;
+    earliest = Math.min(earliest, wallClockMinuteOfDay(parts));
   }
   if (!Number.isFinite(earliest)) return preferred;
   return Math.min(preferred, Math.min(AGENDA_START_OF_DAY_MAX_MINUTE, Math.max(0, earliest)));
@@ -611,6 +617,7 @@ function applyInitialFocusToList(list: HTMLElement, board: Board, now?: Date): b
     agendaStartOfDayMinutes(),
     clock,
     gridDay || todayKey,
+    agendaDeadlines(board),
   );
   const viewportMinutes = (list.clientHeight / hourHeight) * 60;
   const focus = agendaSmartFocusMinute({

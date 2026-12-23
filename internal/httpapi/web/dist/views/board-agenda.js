@@ -262,7 +262,7 @@ function clampRangeToWindow(startMinute, endMinute, window) {
 export function agendaDayWindow() {
     return { startMinute: 0, endMinute: AGENDA_DAY_MINUTES };
 }
-export function agendaInitialFocusMinute(events, timezone, preferredStartMinutes, now = new Date(), dayKey) {
+export function agendaInitialFocusMinute(events, timezone, preferredStartMinutes, now = new Date(), dayKey, deadlines = []) {
     const preferred = Math.min(AGENDA_START_OF_DAY_MAX_MINUTE, Math.max(0, preferredStartMinutes));
     const todayKey = dayKey || agendaCivilTodayKey(timezone, now);
     let earliest = Number.POSITIVE_INFINITY;
@@ -272,6 +272,12 @@ export function agendaInitialFocusMinute(events, timezone, preferredStartMinutes
             continue;
         if (range.startMinute < earliest)
             earliest = range.startMinute;
+    }
+    for (const deadline of deadlines) {
+        const parts = civilPartsFromDate(new Date(deadline.dueAt), timezone);
+        if (!parts || civilDateKey(parts) !== todayKey)
+            continue;
+        earliest = Math.min(earliest, wallClockMinuteOfDay(parts));
     }
     if (!Number.isFinite(earliest))
         return preferred;
@@ -311,7 +317,6 @@ export function layoutAgendaTimedEvents(events, timezone, window, now = new Date
     }
     return packAgendaLayouts(prepared, (item) => item.endMinute, (item) => item.event.id);
 }
-
 function packAgendaLayouts(prepared, packingEnd, key) {
     prepared.sort((a, b) => {
         if (a.startMinute !== b.startMinute)
@@ -502,7 +507,7 @@ function applyInitialFocusToList(list, board, now) {
     const day = list.querySelector('.agenda-day');
     const gridDay = day instanceof HTMLElement ? day.getAttribute('data-agenda-day') : null;
     const todayKey = agendaCivilTodayKey(timezone, clock);
-    const baseline = agendaInitialFocusMinute(events, timezone, agendaStartOfDayMinutes(), clock, gridDay || todayKey);
+    const baseline = agendaInitialFocusMinute(events, timezone, agendaStartOfDayMinutes(), clock, gridDay || todayKey, agendaDeadlines(board));
     const viewportMinutes = (list.clientHeight / hourHeight) * 60;
     const focus = agendaSmartFocusMinute({
         baselineMinute: baseline,

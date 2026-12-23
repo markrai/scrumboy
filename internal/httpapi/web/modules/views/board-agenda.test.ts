@@ -134,6 +134,11 @@ describe('agenda virtual lane', () => {
     expect(layouts.filter((item) => 'deadline' in item).map((item) => item.startMinute)).toEqual([620, 620]);
   });
 
+  it('includes an early deadline in the existing initial-focus policy', () => {
+    const deadline = { localId: 1, title: 'Early', columnKey: 'doing', dueAt: '2026-08-17T11:30:00Z' };
+    expect(agendaInitialFocusMinute([], 'America/New_York', 480, new Date('2026-08-17T10:00:00Z'), undefined, [deadline])).toBe(450);
+  });
+
   it('preserves the exact late-night deadline position and reserves scroll space', () => {
     const board = agendaBoard();
     board.agenda = { ...board.agenda!, events: [], deadlines: [
