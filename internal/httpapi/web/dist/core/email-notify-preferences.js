@@ -121,14 +121,14 @@ export function hydrateEmailNotifyFromServer(value, userId) {
     setEmailNotifyPreferenceState({ userId: ownerUserId, status: 'ready', value: pref });
     return pref;
 }
-export async function loadUserEmailNotifyPref() {
+export async function loadUserEmailNotifyPref(fetchPreference = () => apiFetch(`/api/user/preferences?key=${encodeURIComponent(EMAIL_NOTIFY_PREF_KEY)}`)) {
     const user = getUser();
     if (!user)
         return false;
     const userId = user.id;
     setEmailNotifyPreferenceState({ userId, status: 'loading', value: null });
     try {
-        const response = await apiFetch(`/api/user/preferences?key=${encodeURIComponent(EMAIL_NOTIFY_PREF_KEY)}`);
+        const response = await fetchPreference();
         if (getUser()?.id !== userId)
             return false;
         hydrateEmailNotifyFromServer(response?.value, userId);

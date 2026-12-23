@@ -189,6 +189,26 @@ func (s *Server) handleUserPreferences(w http.ResponseWriter, r *http.Request, u
 
 	switch r.Method {
 	case http.MethodGet:
+		if keys, batch := r.URL.Query()["keys"]; batch {
+			w.Header().Set("Cache-Control", "private, no-store")
+			if _, single := r.URL.Query()["key"]; single || len(keys) == 0 || len(keys) > 32 {
+				writeError(w, http.StatusBadRequest, "BAD_REQUEST", "provide 1 to 32 keys without key", nil)
+				return
+			}
+			for _, key := range keys {
+				if len(key) == 0 || len(key) > 128 {
+					writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid preference key", nil)
+					return
+				}
+			}
+			values, err := s.store.GetUserPreferences(ctx, userID, keys)
+			if err != nil {
+				writeInternal(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]map[string]string{"values": values})
+			return
+		}
 		// GET /api/user/preferences?key=tagColors
 		key := r.URL.Query().Get("key")
 		if key == "" {

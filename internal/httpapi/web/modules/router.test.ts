@@ -529,6 +529,24 @@ describe('router wrap lanes hydration', () => {
     vi.restoreAllMocks();
   });
 
+  it('hydrates from one batch without individual preference reads', async () => {
+    const prefs = await import('./core/wrap-lanes-preferences.js');
+    installSignedInAuth(userBob(), '');
+    const legacy = apiFetchMock.getMockImplementation()!;
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.startsWith('/api/user/preferences?keys=')) {
+        const keys = new URL(url, window.location.origin).searchParams.getAll('keys');
+        return { values: Object.fromEntries(keys.map(key => [key, key === 'wrapLanes' ? 'true' : key === 'boardFilterLayout' ? 'legacy' : ''])) };
+      }
+      return legacy(url);
+    });
+    const mod = await loadRouterModule();
+    await mod.router();
+    expect(prefs.getWrapLanesPreference()).toBe(true);
+    expect(apiFetchMock.mock.calls.filter(call => call[0].startsWith('/api/user/preferences?keys='))).toHaveLength(1);
+    expect(apiFetchMock.mock.calls.filter(call => call[0].startsWith('/api/user/preferences?key='))).toHaveLength(0);
+  });
+
   it('resets stale local true when signed-in server preference is missing', async () => {
     const prefs = await import('./core/wrap-lanes-preferences.js');
     localStorage.setItem(prefs.WRAP_LANES_STORAGE_KEY, 'true');

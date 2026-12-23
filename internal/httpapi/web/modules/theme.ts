@@ -38,10 +38,10 @@ async function saveThemeToBackend(theme: string): Promise<void> {
   }
 }
 
-export async function loadUserTheme(): Promise<void> {
+export async function loadUserTheme(fetchPreference = () => apiFetch<{ value: string }>("/api/user/preferences?key=theme")): Promise<void> {
   if (getUser()) {
     try {
-      const resp = await apiFetch<{ value: string }>("/api/user/preferences?key=theme");
+      const resp = await fetchPreference();
       if (resp && resp.value) {
         cachedTheme = resp.value;
         applyTheme(cachedTheme);

@@ -127,12 +127,10 @@ async function saveWallpaperPreferenceToBackend(json: string): Promise<void> {
   }
 }
 
-export async function loadUserWallpaper(): Promise<void> {
+export async function loadUserWallpaper(fetchPreference = () => apiFetch<{ value: string }>(`/api/user/preferences?key=${encodeURIComponent(WALLPAPER_PREF_KEY)}`)): Promise<void> {
   if (!getUser()) return;
   try {
-    const resp = await apiFetch<{ value: string }>(
-      `/api/user/preferences?key=${encodeURIComponent(WALLPAPER_PREF_KEY)}`
-    );
+    const resp = await fetchPreference();
     if (resp && resp.value) {
       const st = parseWallpaperState(resp.value);
       setStoredWallpaperState(st);
