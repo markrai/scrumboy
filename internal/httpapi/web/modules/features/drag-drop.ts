@@ -186,7 +186,7 @@ function syncMoveLock(slug: string): void {
 }
 
 function scheduleMoveRecovery(move: BoardMove, delay = 0): void {
-  if (recoveryScheduled.has(move) || boardMoveRecovery(move.slug) !== move || getSlug() !== move.slug) return;
+  if (recoveryScheduled.has(move) || boardMoveRecovery(move.slug) !== move || getSlug() !== move.slug || activeSortableSlug !== move.slug) return;
   recoveryScheduled.add(move);
   const attempt = async () => {
     try {
@@ -239,9 +239,9 @@ export function initDnD(): void {
     if (!slug) return;
     const move = beginBoardMove(slug, () => syncMoveLock(slug));
     if (!move) return;
-    syncMoveLock(slug);
 
     try {
+      syncMoveLock(slug);
       const item = evt.item;
       if (!item) return;
       const todoLocalId = parseLocalId(item);
@@ -292,7 +292,11 @@ export function initDnD(): void {
         body: JSON.stringify({ toStatus, afterId, beforeId }),
         signal,
       }));
-      if (!callbackIsCurrent()) return;
+      if (!callbackIsCurrent()) {
+        requireBoardMoveRecovery(move);
+        scheduleMoveRecovery(move);
+        return;
+      }
 
       const targetCol = boardColumns.find((c) => c.key === toStatus);
       if (targetCol) {

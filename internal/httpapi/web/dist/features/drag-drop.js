@@ -170,7 +170,7 @@ function syncMoveLock(slug) {
     }
 }
 function scheduleMoveRecovery(move, delay = 0) {
-    if (recoveryScheduled.has(move) || boardMoveRecovery(move.slug) !== move || getSlug() !== move.slug)
+    if (recoveryScheduled.has(move) || boardMoveRecovery(move.slug) !== move || getSlug() !== move.slug || activeSortableSlug !== move.slug)
         return;
     recoveryScheduled.add(move);
     const attempt = async () => {
@@ -231,8 +231,8 @@ export function initDnD() {
         const move = beginBoardMove(slug, () => syncMoveLock(slug));
         if (!move)
             return;
-        syncMoveLock(slug);
         try {
+            syncMoveLock(slug);
             const item = evt.item;
             if (!item)
                 return;
@@ -283,8 +283,11 @@ export function initDnD() {
                 body: JSON.stringify({ toStatus, afterId, beforeId }),
                 signal,
             }));
-            if (!callbackIsCurrent())
+            if (!callbackIsCurrent()) {
+                requireBoardMoveRecovery(move);
+                scheduleMoveRecovery(move);
                 return;
+            }
             const targetCol = boardColumns.find((c) => c.key === toStatus);
             if (targetCol) {
                 const cardEl = item.classList.contains('card') ? item : item.closest('.card');

@@ -1784,7 +1784,7 @@ export async function loadBoardBySlug(slug, tags, search, sprintId = null, assig
         slug,
         search,
         isCurrent: () => requestSeq === boardLoadSequence && getSlug() === requestSlug,
-        beforeApply: guardedRefresh ? () => requestSeq === boardLoadSequence && getSlug() === requestSlug && window.location.search === currentUrl.search && !deferDragRefresh() : undefined,
+        beforeApply: guardedRefresh ? () => requestSeq === boardLoadSequence && getSlug() === requestSlug && window.location.pathname === currentUrl.pathname && window.location.search === currentUrl.search && !deferDragRefresh() : undefined,
         setResolvedRole: (role) => {
             currentUserProjectRole = role;
         },
