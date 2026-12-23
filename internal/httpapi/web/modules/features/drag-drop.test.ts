@@ -558,7 +558,91 @@ describe("drag-drop", () => {
       null,
       null,
       null,
+      true,
     );
+    const state = await import("./board-drag-state.js");
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    state.completeBoardMoveRecovery("alpha", state.boardDragRevision());
+    expect(state.isBoardMoveLocked("alpha")).toBe(false);
+  });
+
+  it("times out a stalled move, scopes the recovery lock to its board, and requires a fresh read", async () => {
+    vi.useFakeTimers();
+    try {
+      const i18n = await import("../i18n/index.js");
+      await i18n.initI18n({ locale: "en", loadLocale: vi.fn(async () => enCatalog) });
+      const dragDrop = await import("./drag-drop.js");
+      const state = await import("./board-drag-state.js");
+      let lateResolve!: (value: object) => void;
+      apiFetchMock.mockImplementationOnce(() => new Promise((resolve) => { lateResolve = resolve; }));
+      const from = getElement("list_backlog");
+      const to = getElement("list_doing");
+      const item = makeCard(12);
+      to.append(item);
+      dragDrop.initDnD();
+      const pending = getSortableOptions("list_backlog").onEnd({ item, from, to, oldIndex: 0, newIndex: 0 });
+      const staleRevision = state.boardDragRevision();
+      expect(state.isBoardMovePending("alpha")).toBe(true);
+      selectorState.slug = "beta";
+      dragDrop.initDnD();
+      expect(getSortableOptions("list_backlog").disabled).toBe(false);
+      await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_TIMEOUT_MS);
+      await pending;
+      expect(apiFetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+      expect(state.isBoardMovePending("alpha")).toBe(false);
+      expect(state.isBoardMoveLocked("alpha")).toBe(true);
+      expect(state.isBoardMoveLocked("beta")).toBe(false);
+      expect(invalidateBoardMock).not.toHaveBeenCalled();
+      lateResolve({});
+      await Promise.resolve();
+      expect(apiFetchMock).toHaveBeenCalledTimes(1);
+      selectorState.slug = "alpha";
+      dragDrop.initDnD();
+      expect(getSortableOptions("list_backlog").disabled).toBe(true);
+      state.completeBoardMoveRecovery("alpha", staleRevision);
+      expect(state.isBoardMoveLocked("alpha")).toBe(true);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(invalidateBoardMock).toHaveBeenCalledWith("alpha", [], null, null, null, null, null, true);
+      state.completeBoardMoveRecovery("alpha", state.boardDragRevision());
+      expect(state.isBoardMoveLocked("alpha")).toBe(false);
+      expect(sortableInstances.at(-1)?.option).toHaveBeenLastCalledWith("disabled", false);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(invalidateBoardMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not submit a move after a filtered boundary lookup times out", async () => {
+    vi.useFakeTimers();
+    try {
+      const i18n = await import("../i18n/index.js");
+      await i18n.initI18n({ locale: "en", loadLocale: vi.fn(async () => enCatalog) });
+      const dragDrop = await import("./drag-drop.js");
+      const state = await import("./board-drag-state.js");
+      selectorState.tags = ["bug"];
+      selectorState.laneMeta.doing = { hasMore: true, nextCursor: "next-page", loading: false };
+      let lateResolve!: (value: object) => void;
+      apiFetchMock.mockImplementationOnce(() => new Promise((resolve) => { lateResolve = resolve; }));
+      const from = getElement("list_backlog");
+      const to = getElement("list_doing");
+      const item = makeCard(12);
+      to.append(item);
+      dragDrop.initDnD();
+      const pending = getSortableOptions("list_backlog").onEnd({ item, from, to, oldIndex: 0, newIndex: 0 });
+      await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_TIMEOUT_MS);
+      await pending;
+      expect(apiFetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+      expect(state.isBoardMoveLocked("alpha")).toBe(true);
+      lateResolve({ items: [{ localId: 99 }] });
+      await Promise.resolve();
+      expect(apiFetchMock).toHaveBeenCalledTimes(1);
+      state.completeBoardMoveRecovery("alpha", state.boardDragRevision());
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(state.isBoardMoveLocked("alpha")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not attach Sortable to an agenda list or tab drop", async () => {

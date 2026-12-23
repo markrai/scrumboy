@@ -41,15 +41,29 @@ export async function bootstrapLoadedBoardView(args) {
     if (!projectId) {
         throw new Error("Invalid board response");
     }
-    setSlug(slug);
-    setProjectId(projectId);
-    setSearch(search || "");
-    setBoardLaneMeta(buildLaneMetaFromBoard(board));
+    const applyIdentity = () => {
+        setSlug(slug);
+        setProjectId(projectId);
+        setSearch(search || "");
+        setBoardLaneMeta(buildLaneMetaFromBoard(board));
+    };
+    if (!args.beforeApply)
+        applyIdentity();
+    const canApply = () => {
+        if (!args.isCurrent())
+            return false;
+        if (args.beforeApply) {
+            if (!args.beforeApply())
+                return false;
+            applyIdentity();
+        }
+        return true;
+    };
     const user = getUser();
     if (user && projectId && !isAnonymousBoard(board)) {
         try {
             const members = await fetchProjectMembers(projectId);
-            if (!args.isCurrent())
+            if (!canApply())
                 return false;
             setBoardMembers(members);
             const currentMember = members.find((m) => m.userId === user.id);
@@ -57,13 +71,15 @@ export async function bootstrapLoadedBoardView(args) {
             args.markMembersFetched(projectId);
         }
         catch {
-            if (!args.isCurrent())
+            if (!canApply())
                 return false;
             setBoardMembers([]);
             args.setResolvedRole(null);
         }
     }
     else {
+        if (args.beforeApply && !canApply())
+            return false;
         args.setResolvedRole(null);
     }
     const showBackToProjects = !!getAuthStatusAvailable();
