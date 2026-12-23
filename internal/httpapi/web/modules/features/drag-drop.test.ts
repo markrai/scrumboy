@@ -206,6 +206,10 @@ describe("drag-drop", () => {
     expect(getSortableOptions("tab_drop_doing").disabled).toBe(true);
     resolveMove({});
     await pending;
+    const state = await import("./board-drag-state.js");
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    expect(invalidateBoardMock).toHaveBeenCalledWith("alpha", ["bug"], null, null, null, null, null, true);
+    state.completeBoardMoveRecovery("alpha", state.boardDragRevision());
     for (const sortable of sortableInstances.slice(-4)) {
       expect(sortable.option).toHaveBeenLastCalledWith("disabled", false);
     }
