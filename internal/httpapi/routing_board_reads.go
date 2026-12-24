@@ -149,6 +149,18 @@ func agendaViewToJSON(view calendarapp.AgendaView) *agendaJSON {
 		Color:    view.Color,
 		Stale:    view.Stale,
 		Events:   make([]agendaEventJSON, 0, len(view.Events)),
+		Day:      view.Day,
+	}
+	if !view.AsOf.IsZero() {
+		out.AsOf = view.AsOf.UTC().Format(time.RFC3339Nano)
+	}
+	for _, deadline := range view.Deadlines {
+		out.Deadlines = append(out.Deadlines, agendaDeadlineJSON{
+			LocalID:   deadline.LocalID,
+			Title:     deadline.Title,
+			ColumnKey: deadline.ColumnKey,
+			DueAt:     deadline.DueAt.UTC().Format(time.RFC3339Nano),
+		})
 	}
 	if view.FetchedAt != nil && !view.FetchedAt.IsZero() {
 		fetched := view.FetchedAt.UTC().Format(time.RFC3339)

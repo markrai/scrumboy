@@ -5725,6 +5725,88 @@ label:has(input[type="radio"][name="importMode"]:disabled) {
   height: max(2.75rem, calc(var(--agenda-span-min) / 60 * var(--agenda-hour-height)));
 }
 
+.agenda-day--deadline-overflow {
+  margin-bottom: var(--agenda-hour-height);
+}
+
+.agenda-day--dense {
+  min-width: calc(var(--agenda-hour-gutter) + var(--agenda-track-count) * 144px);
+}
+
+.col--agenda .col__list:has(.agenda-day--dense) {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.col--agenda .col__list:has(.agenda-day--dense)::-webkit-scrollbar {
+  height: 6px;
+}
+
+.col--agenda .col__list:has(.agenda-day--dense)::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text) 22%, var(--bg));
+  border-radius: 3px;
+}
+
+.col__agenda-status--unavailable {
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+}
+
+.card--agenda-deadline,
+.card--agenda-deadline:hover {
+  border-color: #b7791f;
+  border-inline-start-width: 3px;
+  background: color-mix(in srgb, var(--panel) 92%, #b7791f);
+}
+
+.card--agenda-deadline {
+  cursor: pointer;
+  text-align: start;
+  color: var(--text);
+  font: inherit;
+}
+
+.card.card--agenda-deadline:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.card--agenda-deadline-overdue,
+.card--agenda-deadline-overdue:hover {
+  border-color: var(--danger);
+}
+
+.card--agenda-deadline .card__agenda-meta {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card--agenda-deadline-overdue .card__agenda-meta {
+  color: var(--danger);
+}
+
+.card__agenda-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+
+.card__agenda-offset {
+  flex: none;
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+
+.card--agenda-deadline .card__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .card--agenda-timed:hover,
 .card--agenda-timed:focus-within {
   z-index: 2;
@@ -8149,14 +8231,17 @@ button.omni-tag-pill:focus-visible {
   -webkit-user-select: none;
 }
 
+.wall-draw-capture[data-tool="pen"],
 .notes-ink-layer--drawing[data-tool="pen"] {
   cursor: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23e5e7eb%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M21.174%206.812a1%201%200%200%200-3.986-3.987L3.842%2016.174a2%202%200%200%200-.5.83l-1.321%204.352a.5.5%200%200%200%20.623.622l4.353-1.32a2%202%200%200%200%20.83-.497z%22%2F%3E%3Cpath%20d%3D%22m15%205%204%204%22%2F%3E%3C%2Fsvg%3E") 2 22, crosshair;
 }
 
+.wall-draw-capture[data-tool="highlighter"],
 .notes-ink-layer--drawing[data-tool="highlighter"] {
   cursor: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23e5e7eb%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m9%2011-6%206v3h9l3-3%22%2F%3E%3Cpath%20d%3D%22m22%2012-4.6%204.6a2%202%200%200%201-2.8%200l-5.2-5.2a2%202%200%200%201%200-2.8L14%204%22%2F%3E%3C%2Fsvg%3E") 3 20, crosshair;
 }
 
+.wall-draw-capture[data-tool="eraser"],
 .notes-ink-layer--drawing[data-tool="eraser"] {
   cursor: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23e5e7eb%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M21%2021H8a2%202%200%200%201-1.42-.587l-3.994-3.999a2%202%200%200%201%200-2.828l10-10a2%202%200%200%201%202.829%200l5.999%206a2%202%200%200%201%200%202.828L12.834%2021%22%2F%3E%3Cpath%20d%3D%22m5.082%2011.09%208.828%208.828%22%2F%3E%3C%2Fsvg%3E") 8 21, crosshair;
 }
@@ -8368,10 +8453,6 @@ button.omni-tag-pill:focus-visible {
   z-index: 1200;
 }
 
-.wall-draw-capture[data-tool="eraser"] {
-  cursor: cell;
-}
-
 .wall-draw-toggle-btn {
   align-items: center;
   background: transparent;
@@ -8490,6 +8571,26 @@ button.omni-tag-pill:focus-visible {
   border-color: #f9fafb;
 }
 
+.wall-draw-palette__btn:focus-visible {
+  outline: 2px solid #f9fafb;
+  outline-offset: 1px;
+}
+
+.wall-draw-palette__tool {
+  align-items: center;
+  display: inline-flex;
+  justify-content: center;
+  padding: 0;
+}
+
+.wall-draw-palette__tool svg {
+  pointer-events: none;
+}
+
+.wall-draw-palette__size[aria-pressed="true"] {
+  box-shadow: 0 0 0 1px #f9fafb;
+}
+
 .wall-draw-palette__swatch,
 .wall-draw-palette__size {
   padding: 0;
@@ -8507,8 +8608,9 @@ button.omni-tag-pill:focus-visible {
 }
 
 .wall-draw-palette__size::before {
-  background: currentColor;
+  background: var(--brush-color, currentColor);
   border-radius: 999px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.4);
   content: "";
   display: block;
   height: var(--dot);
@@ -9449,20 +9551,6 @@ button.omni-tag-pill:focus-visible {
    PUBLIC READ-ONLY BOARD
    ============================================ */
 
-.public-board-badge {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  padding: var(--s-2) var(--s-10);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--panel2);
-  color: var(--muted);
-  font-size: var(--fs-12);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 /* The public search is type="search"; drop the browser's native cancel
    button so only the app's clear button shows beside the filter chevron. */
 .page--public-board #publicSearchInput::-webkit-search-cancel-button {
@@ -9478,11 +9566,6 @@ button.omni-tag-pill:focus-visible {
 
 .public-board__filter-error .btn {
   margin-top: var(--s-12);
-}
-
-.public-board__empty-lane {
-  padding: var(--s-10);
-  text-align: center;
 }
 
 .card--public:focus-visible {
@@ -9529,9 +9612,4 @@ button.omni-tag-pill:focus-visible {
     order: 1;
   }
 
-  /* Public board only: the view-only badge is desktop-only. Sprint/priority
-     filters live in the search input's popover, which stays available. */
-  .page--public-board .public-board-badge {
-    display: none;
-  }
 }

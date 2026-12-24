@@ -145,6 +145,7 @@ function isEmptyCanvasGestureTarget(surface: HTMLElement, target: EventTarget | 
   if (!(target instanceof Element)) return false;
   if (!surface.contains(target)) return false;
   if (target.closest(".wall-note")) return false;
+  if (target.closest(".wall-story")) return false;
   if (target.closest(".wall-note__resize-handle")) return false;
   if (target.closest(".wall-edge-hit")) return false;
   if (target.closest(".wall-note-context-menu")) return false;
@@ -171,7 +172,7 @@ export function cancelWallNavigationGestures(): void {
 }
 
 function onWheel(ev: WheelEvent): void {
-  if (isNavigationSuppressed(ev.target)) return;
+  if (isNavigationSuppressed(ev.target, true)) return;
   ev.preventDefault();
   const { dx, dy } = wheelPixels(ev);
   // Shift is the primary zoom modifier; Ctrl/Cmd also zoom because browsers

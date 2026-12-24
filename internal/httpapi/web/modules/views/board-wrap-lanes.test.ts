@@ -26,6 +26,7 @@ vi.mock('../api.js', () => ({
 vi.mock('../members-cache.js', () => ({
   fetchProjectMembers: vi.fn(async () => []),
   invalidateMembersCache: vi.fn(),
+  evictProjectMembersRequest: vi.fn(),
 }));
 
 vi.mock('../router.js', () => ({

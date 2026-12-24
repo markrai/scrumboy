@@ -182,7 +182,7 @@ describe('public board view', () => {
     expect(getBoard()).toBeNull();
     expect(getProjectId()).toBeNull();
     expect(isPublicBoardSessionFor('ignite')).toBe(true);
-    expect(appEl.querySelector('.public-board-badge')).not.toBeNull();
+    expect(appEl.querySelector('.public-board-badge')).toBeNull();
     expect(appEl.querySelector('[data-public-board]')).not.toBeNull();
     // User content is escaped, never parsed into elements.
     expect(appEl.querySelector('img[src="x"]')).toBeNull();

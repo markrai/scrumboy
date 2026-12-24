@@ -670,15 +670,25 @@ type agendaEventJSON struct {
 	HostKind     string `json:"hostKind"`
 }
 
+type agendaDeadlineJSON struct {
+	LocalID   int64  `json:"localId"`
+	Title     string `json:"title"`
+	ColumnKey string `json:"columnKey"`
+	DueAt     string `json:"dueAt"`
+}
+
 type agendaJSON struct {
-	Enabled   bool              `json:"enabled"`
-	Timezone  string            `json:"timezone,omitempty"`
-	Title     string            `json:"title,omitempty"`
-	Color     string            `json:"color,omitempty"`
-	Stale     bool              `json:"stale,omitempty"`
-	FetchedAt *string           `json:"fetchedAt,omitempty"`
-	Error     *string           `json:"error,omitempty"`
-	Events    []agendaEventJSON `json:"events,omitempty"`
+	Enabled   bool                 `json:"enabled"`
+	Timezone  string               `json:"timezone,omitempty"`
+	Title     string               `json:"title,omitempty"`
+	Color     string               `json:"color,omitempty"`
+	Stale     bool                 `json:"stale,omitempty"`
+	FetchedAt *string              `json:"fetchedAt,omitempty"`
+	Error     *string              `json:"error,omitempty"`
+	Events    []agendaEventJSON    `json:"events,omitempty"`
+	Day       string               `json:"day,omitempty"`
+	AsOf      string               `json:"asOf,omitempty"`
+	Deadlines []agendaDeadlineJSON `json:"deadlines,omitempty"`
 }
 
 type boardJSON struct {

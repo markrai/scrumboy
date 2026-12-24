@@ -1255,6 +1255,38 @@ test("12. Wall: draw, keep alignment through zoom, erase, and keep note interact
   await expect(page.locator("#wallDialog")).toBeVisible();
   await page.locator(".wall-draw-toggle-btn").click();
   await expect(page.locator(".wall-draw-capture")).toBeVisible();
+  const originalTheme = await page.locator("html").getAttribute("data-theme");
+  try {
+    for (const theme of ["", "light"]) {
+      await page.locator("html").evaluate((el, value) => el.setAttribute("data-theme", value), theme);
+      for (const [tool, x, y] of [["pen", 2, 22], ["highlighter", 3, 20], ["eraser", 8, 21]] as const) {
+        const button = page.locator(".wall-draw-palette__tool--" + tool);
+        await button.click();
+        const toolbarPaths = await button.locator("svg path").evaluateAll((paths) => paths.map((path) => path.getAttribute("d")));
+        const cursor = await page.locator(".wall-draw-capture").evaluate((el) => getComputedStyle(el).cursor);
+        const match = cursor.match(/url\("data:image\/svg\+xml,([^"]+)"\) (\d+) (\d+), crosshair/);
+        expect(match).not.toBeNull();
+        const image = await page.evaluate((encoded) => {
+          const icon = new DOMParser().parseFromString(decodeURIComponent(encoded), "image/svg+xml").documentElement;
+          return {
+            paths: Array.from(icon.children).map((path) => path.getAttribute("d")),
+            stroke: icon.getAttribute("stroke"),
+            fill: icon.getAttribute("fill"),
+          };
+        }, match![1]);
+        expect(image.paths).toEqual(toolbarPaths);
+        expect(image.stroke).toBe("#e5e7eb");
+        expect(image.fill).toBe("none");
+        expect([Number(match![2]), Number(match![3])]).toEqual([x, y]);
+      }
+    }
+  } finally {
+    await page.locator("html").evaluate((el, value) => {
+      if (value === null) el.removeAttribute("data-theme");
+      else el.setAttribute("data-theme", value);
+    }, originalTheme);
+  }
+  await page.locator(".wall-draw-palette__tool--pen").click();
   const commit = page.waitForResponse((r) => r.url().endsWith("/wall/drawings") && r.request().method() === "POST");
   await drawStroke(page, ".wall-draw-capture", [0.3, 0.4], [0.5, 0.45]);
   expect((await commit).status()).toBe(200);

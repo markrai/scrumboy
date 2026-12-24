@@ -215,6 +215,59 @@ describe("wall drawing controller", () => {
     expect(toggle.textContent).toBe("");
   });
 
+  it("uses the same accessible Lucide drawing tool icons as Notes", () => {
+    const board = open("a");
+    board.ctl.setDrawMode(true);
+    for (const [tool, icon, label] of [
+      ["pen", "pencil", "Pen"],
+      ["highlighter", "highlighter", "Highlighter"],
+      ["eraser", "eraser", "Eraser"],
+    ]) {
+      const button = board.host.querySelector<HTMLButtonElement>(`.wall-draw-palette__tool--${tool}`)!;
+      const svg = button.querySelector(`svg.lucide-${icon}`)!;
+      expect(svg.getAttribute("width")).toBe("18");
+      expect(svg.getAttribute("aria-hidden")).toBe("true");
+      expect(button.textContent).toBe("");
+      expect(button.getAttribute("aria-label")).toBe(label);
+      expect(button.title).toBe(label);
+      button.click();
+      expect(button.getAttribute("aria-pressed")).toBe("true");
+      expect(capture(board).dataset.tool).toBe(tool);
+    }
+  });
+
+  it("previews the chosen ink color while preserving separate pen and highlighter sizes", () => {
+    const board = open("a");
+    board.ctl.setDrawMode(true);
+    const palette = board.host.querySelector<HTMLElement>(".wall-draw-palette")!;
+    const click = (selector: string) => palette.querySelector<HTMLButtonElement>(selector)!.click();
+    const activeSize = () => palette.querySelector('.wall-draw-palette__size[aria-pressed="true"]')?.getAttribute("data-size");
+    const brushColor = () => palette.style.getPropertyValue("--brush-color");
+    expect(brushColor()).toBe(palette.querySelector<HTMLElement>('.wall-draw-palette__swatch[aria-pressed="true"]')?.dataset.color);
+    expect(activeSize()).toBe("4");
+    click('.wall-draw-palette__swatch[data-color="#2563eb"]');
+    expect(brushColor()).toBe("#2563eb");
+    click('.wall-draw-palette__size[data-size="8"]');
+    expect(activeSize()).toBe("8");
+    click(".wall-draw-palette__tool--highlighter");
+    expect(brushColor()).toBe("#2563eb");
+    expect(activeSize()).toBe("16");
+    click('.wall-draw-palette__swatch[data-color="#111827"]');
+    expect(brushColor()).toBe("#111827");
+    click('.wall-draw-palette__size[data-size="2"]');
+    expect(activeSize()).toBe("2");
+    click(".wall-draw-palette__tool--pen");
+    expect(activeSize()).toBe("8");
+    expect(brushColor()).toBe("#111827");
+    click(".wall-draw-palette__tool--eraser");
+    expect(activeSize()).toBeUndefined();
+    expect(palette.querySelector('.wall-draw-palette__swatch[aria-pressed="true"]')).toBeNull();
+    click('.wall-draw-palette__swatch[data-color="#ffffff"]');
+    expect(capture(board).dataset.tool).toBe("pen");
+    expect(brushColor()).toBe("#ffffff");
+    expect(activeSize()).toBe("8");
+  });
+
   it("refetches, rebases and retries once on a stale version", async () => {
     let calls = 0;
     api.postWallDrawings.mockImplementation(async (_slug: string, body: any) => {

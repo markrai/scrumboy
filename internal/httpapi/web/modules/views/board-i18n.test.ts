@@ -27,6 +27,7 @@ vi.mock("../api.js", () => ({
 vi.mock("../members-cache.js", () => ({
   fetchProjectMembers: vi.fn(async () => []),
   invalidateMembersCache: vi.fn(),
+  evictProjectMembersRequest: vi.fn(),
 }));
 
 vi.mock("../router.js", () => ({
@@ -295,6 +296,27 @@ describe("board i18n locale switching", () => {
     vi.restoreAllMocks();
   });
 
+  it("navigates from an Agenda deadline absent from the filtered lanes while preserving the query", async () => {
+    const i18n = await import("../i18n/index.js");
+    await i18n.initI18n({ locale: "en", loadLocale: vi.fn(async () => realEnCatalog) });
+    const fixture = board();
+    fixture.agenda = {
+      enabled: true,
+      timezone: "UTC",
+      events: [],
+      deadlines: [{ localId: 42, title: "Hidden deadline", columnKey: "backlog", dueAt: new Date().toISOString() }],
+    };
+    const mod = await import("./board.js");
+    const router = await import("../router.js");
+    vi.mocked(router.navigate).mockClear();
+    await mod.renderBoard("alpha", [], "needle", null, null, null, null, null, null, { prefetchedBoard: fixture });
+    await flushPromises();
+    const deadline = domElements.app.querySelector<HTMLButtonElement>('button[data-agenda-deadline-id="42"]');
+    expect(deadline).not.toBeNull();
+    deadline!.click();
+    expect(router.navigate).toHaveBeenCalledWith("/alpha/t/42?search=needle");
+  });
+
   it("does not initialize usable card dragging for viewers in chronological mode", async () => {
     const i18n = await import("../i18n/index.js");
     await i18n.initI18n({
@@ -326,6 +348,21 @@ describe("board i18n locale switching", () => {
 
     expect(document.querySelector(".card__drag-handle")).not.toBeNull();
     expect(initDnDMock).not.toHaveBeenCalled();
+  });
+
+  it.each([1024, 390])("uses the unified localized Search placeholder at width %i", async (width) => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    const i18n = await import("../i18n/index.js");
+    await i18n.initI18n({
+      locale: "en",
+      loadLocale: vi.fn(async (locale: "en" | "pseudo") => (locale === "pseudo" ? pseudoCatalog : enCatalog)),
+    });
+    const mod = await import("./board.js");
+    await renderPrefetchedBoard(mod);
+    expect(document.querySelector("#searchInput")?.getAttribute("placeholder")).toBe("Search");
+    await i18n.setLocale("pseudo");
+    await flushPromises();
+    expect(document.querySelector("#searchInput")?.getAttribute("placeholder")).toBe(pseudoCatalog["board.search.placeholder.mobile"]);
   });
 
   it("updates the default back label after locale change without refetching", async () => {

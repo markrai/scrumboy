@@ -198,6 +198,7 @@ type Options struct {
 	// CalendarFeedFetcher overrides ICS feed HTTP fetches. Tests inject fakes
 	// so board GET and refresh can assert zero or controlled network use.
 	CalendarFeedFetcher calendarapp.FeedFetcher
+	AgendaNow           func() time.Time
 
 	// AllowLoopbackCalendarFeeds permits configuring and fetching ICS URLs on
 	// loopback hosts. Production must leave this false so URL acceptance matches
@@ -456,6 +457,7 @@ type storeAPI interface {
 	customfieldapp.MutationStore
 	calendarapp.SourceStore
 	calendarapp.SnapshotStore
+	calendarapp.DeadlineStore
 	membershipapp.MutationStore
 	CountTodosByColumnKey(ctx context.Context, projectID int64) (map[string]int, error)
 	CountTodosByPriorityKey(ctx context.Context, projectID int64) (map[string]int, error)
@@ -1206,9 +1208,11 @@ func NewServer(st storeAPI, opts Options) *Server {
 	server.agenda = calendarapp.NewAgendaService(calendarapp.AgendaServiceDependencies{
 		Sources:   st,
 		Snapshots: st,
+		Deadlines: st,
 		Cipher:    st,
 		Fetcher:   fetcher,
 		Refresh:   refreshPublisher,
+		Now:       opts.AgendaNow,
 	})
 	server.membershipMutations = membershipapp.NewRESTMutationService(membershipapp.RESTMutationServiceDependencies{
 		Mutations: st,

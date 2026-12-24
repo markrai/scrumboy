@@ -110,7 +110,7 @@ test("landing at / links to the /_app workspace, which shows sign-in without a l
 test("a private board is not public before publication", async ({ page }) => {
   await page.goto(`${baseUrl}/${slug}`);
   await expect(page.locator("#authForm")).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator(".public-board-badge")).toHaveCount(0);
+  await expect(page.locator("[data-public-board]")).toHaveCount(0);
 });
 
 test("a Maintainer publishes from Settings → Sharing, copies the link, and visitors can read it", async ({ browser }) => {
@@ -131,7 +131,7 @@ test("a Maintainer publishes from Settings → Sharing, copies the link, and vis
 
   const visitor = await browser.newPage();
   await visitor.goto(`${baseUrl}/${slug}`);
-  await expect(visitor.locator(".public-board-badge")).toBeVisible({ timeout: 30_000 });
+  await expect(visitor.locator("[data-public-board]")).toBeVisible({ timeout: 30_000 });
   await visitor.close();
   await context.close();
 });
@@ -140,7 +140,7 @@ test("a visitor signs in from a public deep link and returns to it with ordinary
   // Member: lands back on the same story with the editable member board.
   const memberPage = await browser.newPage();
   await memberPage.goto(`${baseUrl}/${slug}/t/1?tag=none`);
-  await expect(memberPage.locator(".public-board-badge")).toBeVisible({ timeout: 30_000 });
+  await expect(memberPage.locator("[data-public-board]")).toBeVisible({ timeout: 30_000 });
   // The story view is open on a deep link; Sign In is offered inside it.
   await expect(memberPage.locator("#publicTodoDialog")).toBeVisible();
   await memberPage.locator("[data-public-todo-sign-in]").click();
@@ -148,19 +148,19 @@ test("a visitor signs in from a public deep link and returns to it with ordinary
   await signIn(memberPage, OWNER);
   await expect(memberPage).toHaveURL(new RegExp(`/${slug}/t/1\\?tag=none`), { timeout: 30_000 });
   await expect(memberPage.locator("#newTodoBtn")).toBeVisible({ timeout: 30_000 });
-  await expect(memberPage.locator(".public-board-badge")).toHaveCount(0);
+  await expect(memberPage.locator("[data-public-board]")).toHaveCount(0);
   await memberPage.close();
 
   // Nonmember: returns to the same story, still read-only.
   const outsiderPage = await browser.newPage();
   await outsiderPage.goto(`${baseUrl}/${slug}`);
-  await expect(outsiderPage.locator(".public-board-badge")).toBeVisible({ timeout: 30_000 });
+  await expect(outsiderPage.locator("[data-public-board]")).toBeVisible({ timeout: 30_000 });
   await outsiderPage.locator("[data-public-local-id]").first().click();
   await expect(outsiderPage).toHaveURL(new RegExp(`/${slug}/t/1`));
   await outsiderPage.locator("[data-public-todo-sign-in]").click();
   await signIn(outsiderPage, OUTSIDER);
   await expect(outsiderPage).toHaveURL(new RegExp(`/${slug}/t/1`), { timeout: 30_000 });
-  await expect(outsiderPage.locator(".public-board-badge")).toBeVisible({ timeout: 30_000 });
+  await expect(outsiderPage.locator("[data-public-board]")).toBeVisible({ timeout: 30_000 });
   await expect(outsiderPage.locator("#publicTodoDialog")).toBeVisible();
   await expect(outsiderPage.locator("#newTodoBtn, #publicSignInBtn")).toHaveCount(0);
   await expect(outsiderPage.locator("[data-public-todo-sign-in]")).toBeHidden();
@@ -177,7 +177,7 @@ test("unsafe sign-in return destinations stay same-origin", async ({ page }) => 
 test("unpublishing from Sharing disconnects a live public reader immediately", async ({ browser }) => {
   const visitor = await browser.newPage();
   await visitor.goto(`${baseUrl}/${slug}`);
-  await expect(visitor.locator(".public-board-badge")).toBeVisible({ timeout: 30_000 });
+  await expect(visitor.locator("[data-public-board]")).toBeVisible({ timeout: 30_000 });
 
   const context = await browser.newContext();
   await signedInContext(context, OWNER);

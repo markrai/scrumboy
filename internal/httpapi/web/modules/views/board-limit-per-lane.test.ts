@@ -156,6 +156,7 @@ vi.mock("./board-realtime.js", () => ({
   debugLog: vi.fn(),
   disconnectBoardEvents: vi.fn(),
   markBoardLoadSucceeded: vi.fn(),
+  refetchBoardFromRealtime: vi.fn(),
   runWhileTodoDialogOpening: vi.fn(async (task: () => Promise<void>) => task()),
   setInitialBoardLoadInFlight: vi.fn(),
 }));
@@ -193,6 +194,39 @@ describe("getRequestedBoardLimitPerLane", () => {
 
   afterEach(() => {
     vi.resetModules();
+  });
+
+  it("discards an in-flight refresh after a drag starts and queues a fresh read", async () => {
+    const board = await import("./board.js");
+    const dragState = await import("../features/board-drag-state.js");
+    const realtime = await import("./board-realtime.js");
+    state.slug = "alpha";
+    window.history.replaceState({}, "", "/alpha");
+    let resolveRead!: (value: unknown) => void;
+    apiFetchMock.mockReturnValueOnce(new Promise((resolve) => { resolveRead = resolve; }));
+    const pending = board.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    dragState.recordDragStart();
+    resolveRead({ project: { id: 1, slug: "alpha" }, tags: [], columns: {} });
+    await pending;
+    expect(bootstrapLoadedBoardViewMock).not.toHaveBeenCalled();
+    expect(realtime.refetchBoardFromRealtime).toHaveBeenCalledWith("alpha", true);
+  });
+
+  it("discards a refresh if a move begins and settles while its read is in flight", async () => {
+    const board = await import("./board.js");
+    const dragState = await import("../features/board-drag-state.js");
+    const realtime = await import("./board-realtime.js");
+    state.slug = "alpha";
+    window.history.replaceState({}, "", "/alpha");
+    let resolveRead!: (value: unknown) => void;
+    apiFetchMock.mockReturnValueOnce(new Promise((resolve) => { resolveRead = resolve; }));
+    const pending = board.loadBoardBySlug("alpha", [], null, null, null, null, null, true);
+    const move = dragState.beginBoardMove("alpha", vi.fn())!;
+    dragState.finishBoardMove(move);
+    resolveRead({ project: { id: 1, slug: "alpha" }, tags: [], columns: {} });
+    await pending;
+    expect(bootstrapLoadedBoardViewMock).not.toHaveBeenCalled();
+    expect(realtime.refetchBoardFromRealtime).toHaveBeenCalledWith("alpha", true);
   });
 
   it("drops an already-started stale search response after a later tag selection load", async () => {

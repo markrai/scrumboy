@@ -24,6 +24,7 @@ import { SseConnectionManager } from '../core/sse-client.js';
 import { registerAnonymousSseRestart } from '../core/realtime.js';
 import { invalidateBoard } from '../orchestration/board-refresh.js';
 import { dragInProgress } from '../features/drag-drop.js';
+import { isBoardMovePending } from '../features/board-drag-state.js';
 import { clearTodoMultiSelection, updateBulkEditBar } from './board-selection.js';
 import { t } from '../i18n/index.js';
 
@@ -44,6 +45,7 @@ const assignmentToastLastByTodoId = new Map<number, number>();
 let realtimeRefetchTimeoutId: ReturnType<typeof setTimeout> | null = null;
 let realtimeForceRefreshTimeoutId: ReturnType<typeof setTimeout> | null = null;
 let pendingRealtimeRefreshSlug: string | null = null;
+let pendingRealtimeForceRead = false;
 let boardPointerInteractionActive = false;
 let boardPointerReleaseTimeoutId: ReturnType<typeof setTimeout> | null = null;
 let todoDialogOpeningInProgress = false;
@@ -148,6 +150,7 @@ function clearRealtimeForceRefreshTimer(): void {
 
 export function clearPendingRealtimeRefresh(): void {
   pendingRealtimeRefreshSlug = null;
+  pendingRealtimeForceRead = false;
   clearRealtimeRefetchTimer();
   clearRealtimeForceRefreshTimer();
 }
@@ -168,7 +171,7 @@ function getBoardInteractionGuardRemaining(): number {
 }
 
 function isRealtimeRefreshBlockedByDrag(): boolean {
-  return dragInProgress;
+  return dragInProgress || isBoardMovePending(getSlug());
 }
 
 function isRealtimeRefreshBlockedByNonDragGuard(): boolean {
@@ -232,9 +235,12 @@ function flushPendingRealtimeRefresh(force = false): void {
     return;
   }
 
+  const forceRead = pendingRealtimeForceRead;
   clearPendingRealtimeRefresh();
   debugLog(force ? "flushPendingRealtimeRefresh forcing invalidateBoard" : "flushPendingRealtimeRefresh running invalidateBoard", slug);
-  invalidateBoard(slug, getTagsFromUrl(), getSearch(), getSprintIdFromUrl(), getAssigneeFromUrl(), getSortFromUrl(), getPriorityFromUrl()).catch((err: any) => {
+  const args = [slug, getTagsFromUrl(), getSearch(), getSprintIdFromUrl(), getAssigneeFromUrl(), getSortFromUrl(), getPriorityFromUrl()] as const;
+  const refresh = forceRead ? invalidateBoard(...args, true) : invalidateBoard(...args);
+  refresh.catch((err: any) => {
     console.warn("Realtime board refresh failed:", err?.message || err);
   });
 }
@@ -257,10 +263,14 @@ export function disconnectBoardEvents(): void {
   boardEventsSlug = null;
 }
 
-function refetchBoardFromRealtime(slug: string): void {
+export function refetchBoardFromRealtime(slug: string, forceRead = false): void {
   if (isBulkUpdating()) return;
-  if (pendingRealtimeRefreshSlug === slug) return;
+  if (pendingRealtimeRefreshSlug === slug) {
+    pendingRealtimeForceRead = pendingRealtimeForceRead || forceRead;
+    return;
+  }
   pendingRealtimeRefreshSlug = slug;
+  pendingRealtimeForceRead = forceRead;
   debugLog("refetchBoardFromRealtime queued invalidateBoard", slug);
   scheduleRealtimeRefreshAttempt(getRealtimeRefreshDelay());
   if (!isRealtimeRefreshBlockedByDrag()) {

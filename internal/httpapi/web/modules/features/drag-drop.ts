@@ -5,6 +5,7 @@ import { appendTagParams } from '../state/board-filter-url.js';
 import { showToast } from '../utils.js';
 import { invalidateBoard, setBoardLimitPerLaneFloor } from '../orchestration/board-refresh.js';
 import { recordBoardInteraction, recordLocalMutation } from '../realtime/guard.js';
+import { beginBoardMove, BOARD_MOVE_RECOVERY_RETRY_MS, boardMoveRecovery, finishBoardMove, isBoardMoveLocked, recordDragStart, requireBoardMoveRecovery, withBoardRequestDeadline, type BoardMove } from './board-drag-state.js';
 import type { LanePageResponse, TodoStatus } from '../types.js';
 
 // SortableJS is loaded globally
@@ -13,7 +14,8 @@ declare const Sortable: any;
 // Module-level state for drag and drop
 export let dragInProgress = false;
 export let dragJustEnded = false;
-let moveInFlight = false;
+let activeSortableSlug: string | null = null;
+const recoveryScheduled = new Set<BoardMove>();
 let activeSortables: any[] = [];
 let dragDropGeneration = 0;
 let dragJustEndedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -163,7 +165,7 @@ async function getHiddenLaneBoundaryLocalId(status: string): Promise<number | nu
   if (sort) params.set("sort", sort);
   if (priority) params.set("priority", priority);
 
-  const res = await apiFetch<LanePageResponse>(`/api/board/${slug}/lanes/${status}?${params.toString()}`);
+  const res = await withBoardRequestDeadline((signal) => apiFetch<LanePageResponse>(`/api/board/${slug}/lanes/${status}?${params.toString()}`, { signal }));
   return res?.items?.[0]?.localId ?? null;
 }
 
@@ -176,15 +178,43 @@ async function getFilteredLaneEndMove(status: string): Promise<{ afterId: number
   return { afterId, beforeId };
 }
 
+function syncMoveLock(slug: string): void {
+  if (activeSortableSlug !== slug || getSlug() !== slug) return;
+  for (const sortable of activeSortables) {
+    sortable.option("disabled", isBoardMoveLocked(slug));
+  }
+}
+
+function scheduleMoveRecovery(move: BoardMove, delay = 0): void {
+  if (recoveryScheduled.has(move) || boardMoveRecovery(move.slug) !== move || getSlug() !== move.slug || activeSortableSlug !== move.slug) return;
+  recoveryScheduled.add(move);
+  const attempt = async () => {
+    try {
+      if (boardMoveRecovery(move.slug) !== move || getSlug() !== move.slug || activeSortableSlug !== move.slug || !document.querySelector(".mobile-board-wrapper")) return;
+      await invalidateBoard(move.slug, getTagsFromUrl(), getSearch(), getSprintIdFromUrl(), getAssigneeFromUrl(), getSortFromUrl(), getPriorityFromUrl(), true);
+    } catch (err: any) {
+      if (delay === 0 && getSlug() === move.slug) showToast(apiErrorMessage(err, { fallbackKey: "board.refreshFailed" }));
+    } finally {
+      recoveryScheduled.delete(move);
+      if (document.querySelector(".mobile-board-wrapper")) scheduleMoveRecovery(move, BOARD_MOVE_RECOVERY_RETRY_MS);
+    }
+  };
+  if (delay === 0) void attempt();
+  else setTimeout(() => void attempt(), delay);
+}
+
 export function initDnD(): void {
   const cancelledActiveDrag = dragInProgress;
   const generation = ++dragDropGeneration;
+  const slug = getSlug();
+  activeSortableSlug = slug;
   const chronological = isChronologicalSortActive();
   // Destroy previous instances to prevent duplicate handlers
   for (const s of activeSortables) {
     try { s.destroy(); } catch (_) { /* element may already be removed */ }
   }
   activeSortables = [];
+  document.querySelectorAll("body > .card--fallback").forEach((ghost) => ghost.remove());
   clearMobileTabIntroGlow();
   setMobileDragging(false);
   dragInProgress = false;
@@ -193,6 +223,7 @@ export function initDnD(): void {
   const group = "board";
   const callbackIsCurrent = () =>
     generation === dragDropGeneration
+    && slug === getSlug()
     && chronological === isChronologicalSortActive();
 
   const handleEnd = async (evt: any) => {
@@ -205,9 +236,14 @@ export function initDnD(): void {
 
     recordBoardInteraction();
 
-    if (moveInFlight) return;
+    if (!slug) return;
+    const move = beginBoardMove(slug, () => syncMoveLock(slug));
+    if (!move) return;
+    let dispatchedMove = false;
+    let observedMoveSuccess = false;
 
     try {
+      syncMoveLock(slug);
       const item = evt.item;
       if (!item) return;
       const todoLocalId = parseLocalId(item);
@@ -252,12 +288,19 @@ export function initDnD(): void {
         preserveVisibleLaneCount(toStatus, isTabDrop);
       }
 
-      moveInFlight = true;
       recordLocalMutation();
-      await apiFetch(`/api/board/${getSlug()}/todos/${todoLocalId}/move`, {
+      dispatchedMove = true;
+      await withBoardRequestDeadline((signal) => apiFetch(`/api/board/${slug}/todos/${todoLocalId}/move`, {
         method: "POST",
         body: JSON.stringify({ toStatus, afterId, beforeId }),
-      });
+        signal,
+      }));
+      observedMoveSuccess = true;
+      if (!callbackIsCurrent()) {
+        requireBoardMoveRecovery(move);
+        scheduleMoveRecovery(move);
+        return;
+      }
 
       const targetCol = boardColumns.find((c) => c.key === toStatus);
       if (targetCol) {
@@ -273,11 +316,11 @@ export function initDnD(): void {
 
       // Rely on SSE todo_moved event (debounced ~400ms) to refresh board; avoid double fetch.
     } catch (err: any) {
-      showToast(apiErrorMessage(err, { fallbackKey: "board.todo.moveFailed" }));
-      invalidateBoard(getSlug(), getTagsFromUrl(), getSearch(), getSprintIdFromUrl(), getAssigneeFromUrl(), getSortFromUrl(), getPriorityFromUrl())
-        .catch((e: any) => showToast(apiErrorMessage(e, { fallbackKey: "board.refreshFailed" })));
+      if (getSlug() === slug) showToast(apiErrorMessage(err, { fallbackKey: "board.todo.moveFailed" }));
+      requireBoardMoveRecovery(move, dispatchedMove && !observedMoveSuccess);
+      scheduleMoveRecovery(move);
     } finally {
-      moveInFlight = false;
+      if (!move.recovering) finishBoardMove(move);
     }
   };
 
@@ -286,6 +329,7 @@ export function initDnD(): void {
     if (!el) return;
     activeSortables.push(Sortable.create(el, {
       group,
+      disabled: isBoardMoveLocked(slug),
       sort: !chronological,
       handle: ".card__drag-handle",
       animation: 150,
@@ -297,10 +341,11 @@ export function initDnD(): void {
       delay: 100,
       delayOnTouchOnly: true,
       onStart: () => {
-        if (!callbackIsCurrent()) return;
+        if (!callbackIsCurrent() || isBoardMoveLocked(slug)) return;
 
         clearPostDragClickSuppression();
         dragInProgress = true;
+        recordDragStart();
         setMobileDragging(true);
         startMobileTabIntroGlow();
         recordBoardInteraction();
@@ -315,10 +360,13 @@ export function initDnD(): void {
     if (!el) return;
     activeSortables.push(Sortable.create(el, {
       group,
+      disabled: isBoardMoveLocked(slug),
       animation: 150,
       ghostClass: "card--ghost-tab",
       dragClass: "card--drag",
       onEnd: handleEnd,
     }));
   });
+  const recovery = boardMoveRecovery(slug);
+  if (recovery) scheduleMoveRecovery(recovery, BOARD_MOVE_RECOVERY_RETRY_MS);
 }

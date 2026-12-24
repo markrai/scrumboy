@@ -2,7 +2,7 @@ import { findErasedStrokeIds } from "../drawing/drawing-eraser.js";
 import { freezeWallCapture } from "../drawing/drawing-math.js";
 import { bindDrawingPointer, type DrawingPointerHandle } from "../drawing/drawing-pointer.js";
 import type { StrokeStyle } from "../drawing/drawing-sampler.js";
-import { createPencilIcon, createStrokeElement, SVG_NS, updatePreviewPath } from "../drawing/drawing-svg.js";
+import { createLucideIcon, createPencilIcon, createStrokeElement, SVG_NS, updatePreviewPath } from "../drawing/drawing-svg.js";
 import {
   HIGHLIGHTER_OPACITY,
   MAX_WALL_STROKES,
@@ -197,11 +197,17 @@ export function mountWallDrawing(ctx: WallDrawingContext): WallDrawingController
   status.append(statusText, retryBtn, discardBtn);
 
   const toolButtons = new Map<StrokeTool, HTMLButtonElement>();
-  for (const [key, text] of [["pen", label("drawing.tool.pen", "Pen")], ["highlighter", label("drawing.tool.highlighter", "Highlighter")], ["eraser", label("drawing.tool.eraser", "Eraser")]] as const) {
+  for (const [key, icon, text] of [
+    ["pen", "pencil", label("drawing.tool.pen", "Pen")],
+    ["highlighter", "highlighter", label("drawing.tool.highlighter", "Highlighter")],
+    ["eraser", "eraser", label("drawing.tool.eraser", "Eraser")],
+  ] as const) {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = `wall-draw-palette__btn wall-draw-palette__tool--${key}`;
-    b.textContent = text;
+    b.className = `wall-draw-palette__btn wall-draw-palette__tool wall-draw-palette__tool--${key}`;
+    b.append(createLucideIcon(icon, 18));
+    b.setAttribute("aria-label", text);
+    b.title = text;
     b.addEventListener("click", () => {
       tool = key;
       syncPalette();
@@ -217,6 +223,7 @@ export function mountWallDrawing(ctx: WallDrawingContext): WallDrawingController
     b.style.setProperty("--swatch", c);
     b.dataset.color = c;
     b.setAttribute("aria-label", `${label("drawing.color", "Color")} ${c}`);
+    b.title = b.getAttribute("aria-label") ?? "";
     b.addEventListener("click", () => {
       color = c;
       if (tool === "eraser") tool = "pen";
@@ -230,9 +237,10 @@ export function mountWallDrawing(ctx: WallDrawingContext): WallDrawingController
     const b = document.createElement("button");
     b.type = "button";
     b.className = "wall-draw-palette__btn wall-draw-palette__size";
-    b.style.setProperty("--dot", `${Math.min(18, size + 2)}px`);
+    b.style.setProperty("--dot", `${Math.min(16, size + 2)}px`);
     b.dataset.size = String(size);
     b.setAttribute("aria-label", `${label("drawing.size", "Brush size")} ${size}`);
+    b.title = b.getAttribute("aria-label") ?? "";
     b.addEventListener("click", () => {
       if (tool === "highlighter") highlighterSize = size;
       else penSize = size;
@@ -244,6 +252,7 @@ export function mountWallDrawing(ctx: WallDrawingContext): WallDrawingController
   ctx.surface.parentElement?.append(toggle, palette, status);
 
   const syncPalette = () => {
+    palette.style.setProperty("--brush-color", color);
     for (const [key, b] of toolButtons) b.setAttribute("aria-pressed", String(key === tool));
     for (const b of colorButtons) b.setAttribute("aria-pressed", String(b.dataset.color === color && tool !== "eraser"));
     const active = tool === "highlighter" ? highlighterSize : penSize;

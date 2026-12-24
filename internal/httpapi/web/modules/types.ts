@@ -99,6 +99,13 @@ export interface AgendaEvent {
   hostKind?: string;
 }
 
+export interface AgendaDeadline {
+  localId: number;
+  title: string;
+  columnKey: string;
+  dueAt: string;
+}
+
 export interface Agenda {
   enabled: boolean;
   timezone?: string;
@@ -108,6 +115,9 @@ export interface Agenda {
   fetchedAt?: string | null;
   error?: string | null;
   events?: AgendaEvent[];
+  day?: string;
+  asOf?: string;
+  deadlines?: AgendaDeadline[];
 }
 
 export interface Board {

@@ -14,6 +14,7 @@ import { accessForMemberRouteBoard } from '../state/board-access.js';
 import { openTodoDialog } from '../dialogs/todo.js';
 import { renderSettingsModal } from '../dialogs/settings.js';
 import { initDnD, columnsSpec, setDnDColumns, dragInProgress, dragJustEnded } from '../features/drag-drop.js';
+import { boardDragRevision, boardMoveRecovery, completeBoardMoveRecovery, isBoardMovePending, withBoardRequestDeadline } from '../features/board-drag-state.js';
 import { setContextMenuStatus, setContextMenuRole, setContextMenuStory } from '../features/context-menu-button.js';
 import { NO_PRIORITY_FILTER_VALUE } from '../types.js';
 import { applyMobileLaneTabStyles, buildMobileTabsInnerHtml, } from './mobile-lane-tabs.js';
@@ -22,12 +23,12 @@ import { boardSprintsEnabled, normalizeSprints } from '../sprints.js';
 import { on, off } from '../events.js';
 import { recordLocalMutation, } from '../realtime/guard.js';
 import { buildBoardColumnsHtml, buildFiltersHtml, buildNoResultsHtml, buildOmniFilterRowHtml, buildTopbarHtml, buildPriorityTierMap, buildDoneColumnKeys, getBoardColumns, visibleBoardLaneCount, renderVoiceCommandTriggerHtml, renderTodoCard, } from './board-rendering.js';
-import { AGENDA_COLUMN_KEY, agendaEvents, agendaLaneColor, agendaLaneTitle, agendaMobileTabAriaLabel, agendaMobileTabInnerHtml, applyAgendaScrollAfterRender, buildAgendaColumnHtml, captureAgendaListScroll, flushAgendaInitialScroll, isAgendaEnabled } from './board-agenda.js';
+import { AGENDA_COLUMN_KEY, agendaMobileTabCount, agendaLaneColor, agendaLaneTitle, agendaMobileTabAriaLabel, agendaMobileTabInnerHtml, applyAgendaScrollAfterRender, buildAgendaColumnHtml, captureAgendaListScroll, flushAgendaInitialScroll, isAgendaEnabled, registerAgendaDayRefresh } from './board-agenda.js';
 import { clearTodoMultiSelection, ensureBulkEditUi, getSelectedTodoIds, isSelectMode, pruneSelectionToRenderedBoard, selectRangeTo, syncSelectionClasses, toggleTodoSelection, updateBulkEditBar, } from './board-selection.js';
 import { bootstrapLoadedBoardView } from './board-load-bootstrap.js';
 import { bindBoardFilterUi, clearSprintChipData, clearSprintChipDataIfSlugChanged, computeBoardChipsRender, ensureSprintSubscription, getSprintChipDataForSlug, hasSprintChipDataForSlug, cancelPendingSearchReload, resetBoardFilterUiState, setSprintChipDataForSlug, updateChipsOnly, updateOmniTagPills, } from './board-filters.js';
 export { notifySprintStateChanged } from './board-filters.js';
-import { attachBoardInteractionListeners, clearPendingRealtimeRefresh, connectBoardEvents, debugLog, disconnectBoardEvents, markBoardLoadSucceeded, runWhileTodoDialogOpening, setInitialBoardLoadInFlight, } from './board-realtime.js';
+import { attachBoardInteractionListeners, clearPendingRealtimeRefresh, connectBoardEvents, debugLog, disconnectBoardEvents, markBoardLoadSucceeded, refetchBoardFromRealtime, runWhileTodoDialogOpening, setInitialBoardLoadInFlight, } from './board-realtime.js';
 import { canShowVoiceCommands } from './board-command-capabilities.js';
 import { getVoiceFlowEnabledPreference } from '../core/voiceflow-preferences.js';
 import { applyWrapLanesClass } from '../core/wrap-lanes-preferences.js';
@@ -200,7 +201,7 @@ function agendaMobileTab(board) {
         key: AGENDA_COLUMN_KEY,
         title: agendaLaneTitle(board),
         color: agendaLaneColor(board),
-        count: agendaEvents(board).length,
+        count: agendaMobileTabCount(board),
     };
 }
 export function getRequestedBoardLimitPerLane(forSlug) {
@@ -363,6 +364,16 @@ function attachBoardDelegationHandlers() {
             e.preventDefault();
     });
     boardEl.addEventListener("click", (e) => {
+        const deadline = e.target instanceof Element ? e.target.closest("button[data-agenda-deadline-id]") : null;
+        if (deadline) {
+            const localId = Number(deadline.dataset.agendaDeadlineId);
+            const slug = getSlug();
+            if (!slug || !Number.isSafeInteger(localId) || localId <= 0 || dragInProgress || dragJustEnded)
+                return;
+            clearTodoMultiSelection();
+            navigate(`/${slug}/t/${localId}${window.location.search}`);
+            return;
+        }
         const card = e.target.closest("[data-todo-id]");
         if (card) {
             if (e.target.closest(".card__drag-handle"))
@@ -684,8 +695,8 @@ function syncMobileLaneTabsStrip(board) {
         const tab = tabByKey.get(extra.key);
         if (tab) {
             applyMobileLaneTabStyles(tab, extra, "tab");
-            const count = extra.count ?? agendaEvents(board).length;
-            tab.setAttribute("aria-label", `${extra.title} ${count}`);
+            const count = extra.count ?? agendaMobileTabCount(board);
+            tab.setAttribute("aria-label", agendaMobileTabAriaLabel(board));
             const textSpan = tab.querySelector(".mobile-tab__text");
             const inner = agendaMobileTabInnerHtml(count);
             if (textSpan)
@@ -921,7 +932,7 @@ function renderBoardFromData(board, projectId, tags, search, sprintId, assignee,
     setDnDColumns(boardCols.map((c) => ({ key: c.key, title: c.title, color: c.color })));
     // Detect mobile view for placeholder text
     const isMobile = window.innerWidth <= 620;
-    const searchPlaceholderKey = isMobile ? "board.search.placeholder.mobile" : "board.search.placeholder.desktop";
+    const searchPlaceholderKey = "board.search.placeholder.mobile";
     const searchPlaceholder = t(searchPlaceholderKey);
     const backLabelKey = opts.backLabel != null ? null : (opts.backLabelKey ?? "board.backToProjects");
     const backLabel = opts.backLabel ?? t(backLabelKey);
@@ -1677,11 +1688,23 @@ async function loadSprintVocabulary(slug, isCurrent) {
     }
 }
 // Load board by slug
-export async function loadBoardBySlug(slug, tags, search, sprintId = null, assignee = null, sort = null, priority = null) {
+export async function loadBoardBySlug(slug, tags, search, sprintId = null, assignee = null, sort = null, priority = null, protectDrag = false) {
     ensureBoardI18nBinding();
     if (!slug) {
         throw new Error("Slug is required");
     }
+    const guardedRefresh = protectDrag && getSlug() === slug;
+    const readRevision = boardDragRevision();
+    const deferDragRefresh = () => {
+        if (!guardedRefresh || getSlug() !== slug)
+            return false;
+        if (!dragInProgress && !isBoardMovePending(slug) && boardDragRevision() === readRevision)
+            return false;
+        refetchBoardFromRealtime(slug, true);
+        return true;
+    };
+    if (deferDragRefresh())
+        return;
     debugLog("loadBoardBySlug start", slug);
     clearPendingRealtimeRefresh();
     const requestSeq = ++boardLoadSequence;
@@ -1693,9 +1716,11 @@ export async function loadBoardBySlug(slug, tags, search, sprintId = null, assig
     const requestSort = sort ?? null;
     const requestPriority = priority ?? null;
     // Clear stale members from prior board immediately; prevents stale data if fetch fails early.
-    setBoardMembers([]);
-    resetBoardFilterUiState();
-    lastUpdateBoardContentBoard = null;
+    if (!guardedRefresh) {
+        setBoardMembers([]);
+        resetBoardFilterUiState();
+        lastUpdateBoardContentBoard = null;
+    }
     const params = new URLSearchParams();
     params.set("limitPerLane", String(Math.max(getRequestedBoardLimitPerLane(slug), getBoardLimitPerLaneFloor(slug))));
     appendTagParams(params, requestTags);
@@ -1710,9 +1735,12 @@ export async function loadBoardBySlug(slug, tags, search, sprintId = null, assig
     if (requestPriority)
         params.set("priority", requestPriority);
     const qs = params.toString() ? `?${params.toString()}` : "";
+    const readStartedAt = performance.now();
     let board;
     try {
-        board = await apiFetch(`/api/board/${slug}${qs}`);
+        board = boardMoveRecovery(slug)
+            ? await withBoardRequestDeadline((signal) => apiFetch(`/api/board/${slug}${qs}`, { signal }))
+            : await apiFetch(`/api/board/${slug}${qs}`);
     }
     catch (err) {
         const reason = err?.data?.error?.details?.reason;
@@ -1721,7 +1749,7 @@ export async function loadBoardBySlug(slug, tags, search, sprintId = null, assig
             url.searchParams.delete("sprintId");
             const newUrl = url.pathname + (url.search ? url.search : "");
             history.replaceState({}, "", newUrl);
-            await loadBoardBySlug(slug, requestTags, search, null, assignee, sort, priority);
+            await loadBoardBySlug(slug, requestTags, search, null, assignee, sort, priority, protectDrag);
             return;
         }
         throw err;
@@ -1739,13 +1767,16 @@ export async function loadBoardBySlug(slug, tags, search, sprintId = null, assig
     const currentPriority = currentUrl.searchParams.get("priority") || null;
     if (currentSlug !== requestSlug || !sameOrderedTags(currentTags, requestTags) || currentSearch !== requestSearch || (currentSprintId || null) !== (requestSprintId || null) || (currentAssignee || null) !== (requestAssignee || null) || (currentSort || null) !== (requestSort || null) || (currentPriority || null) !== (requestPriority || null))
         return;
+    if (deferDragRefresh())
+        return;
     if (!priorityFilterExistsOnBoard(board, requestPriority)) {
         currentUrl.searchParams.delete("priority");
         history.replaceState({}, "", currentUrl.pathname + currentUrl.search + currentUrl.hash);
-        await loadBoardBySlug(slug, requestTags, requestSearch, requestSprintId, requestAssignee, requestSort, null);
+        await loadBoardBySlug(slug, requestTags, requestSearch, requestSprintId, requestAssignee, requestSort, null, protectDrag);
         return;
     }
-    resetBoardLimitPerLaneFloor();
+    if (!guardedRefresh)
+        resetBoardLimitPerLaneFloor();
     // Defer sprints — render board first, then load in background
     clearSprintChipDataIfSlugChanged(slug);
     const effectiveSprintId = requestSprintId;
@@ -1754,6 +1785,7 @@ export async function loadBoardBySlug(slug, tags, search, sprintId = null, assig
         slug,
         search,
         isCurrent: () => requestSeq === boardLoadSequence && getSlug() === requestSlug,
+        beforeApply: guardedRefresh ? () => requestSeq === boardLoadSequence && getSlug() === requestSlug && window.location.pathname === currentUrl.pathname && window.location.search === currentUrl.search && !deferDragRefresh() : undefined,
         setResolvedRole: (role) => {
             currentUserProjectRole = role;
         },
@@ -1761,15 +1793,32 @@ export async function loadBoardBySlug(slug, tags, search, sprintId = null, assig
             lastFetchedProjectId = projectId;
         },
         renderLoadedBoard: (renderOpts) => {
+            if (guardedRefresh) {
+                resetBoardLimitPerLaneFloor();
+                resetBoardFilterUiState();
+                lastUpdateBoardContentBoard = null;
+            }
             setBoardAccess(accessForMemberRouteBoard(board));
             renderBoardFromData(board, renderOpts.projectId, requestTags, search || "", effectiveSprintId, requestAssignee, requestSort, requestPriority, renderOpts);
         },
         markLoadSuccess: (loadedSlug) => {
             markBoardLoadSucceeded(loadedSlug);
         },
+        boundMemberHydration: !!boardMoveRecovery(slug),
+        canRetainMemberState: () => {
+            const user = getUser();
+            const previousBoard = getBoard();
+            if (!user || previousBoard?.project?.id !== board.project.id)
+                return false;
+            if (getSlug() !== requestSlug)
+                return false;
+            const currentMember = getBoardMembers().find((member) => member.userId === user.id);
+            return !!currentMember && currentMember.role === currentUserProjectRole;
+        },
     });
     if (!rendered)
         return;
+    completeBoardMoveRecovery(slug, readRevision, readStartedAt);
     debugLog("loadBoardBySlug end (success)", slug);
     if (!boardSprintsEnabled(board)) {
         sprintVocabularyLoadSequence++;
@@ -1780,9 +1829,15 @@ export async function loadBoardBySlug(slug, tags, search, sprintId = null, assig
         void loadSprintVocabulary(slug, () => requestSeq === boardLoadSequence && getSlug() === requestSlug);
     }
 }
+registerAgendaDayRefresh((board) => {
+    const slug = getSlug();
+    if (slug && getBoard()?.project.id === board.project.id && (!board.project.slug || board.project.slug === slug)) {
+        refetchBoardFromRealtime(slug);
+    }
+});
 // Register board refresher with orchestration layer
 registerBoardRefresher(async (slug, tags, search, sprintId, assignee, sort, priority) => {
-    await loadBoardBySlug(slug, tags, search || null, sprintId ?? null, assignee ?? null, sort ?? null, priority ?? null);
+    await loadBoardBySlug(slug, tags, search || null, sprintId ?? null, assignee ?? null, sort ?? null, priority ?? null, true);
 });
 // Register sprints-only refresher (chips update without full board reload)
 registerSprintsRefresher(async (slug) => {

@@ -279,6 +279,28 @@ describe("wall edge gesture across endpoint types", () => {
     expect(edgePosts()).toEqual([]);
   });
 
+  it.each(["mouse", "touch", "pen"])("moves a story in Pan mode without moving the viewport (%s)", async (pointerType) => {
+    localStorage.setItem("scrumboy.wall.canvasMode", "pan");
+    await openWall();
+    const { getViewportState } = await import("./wall-viewport.js");
+    const { getWallCanvasMode } = await import("./wall-canvas-mode.js");
+    expect(getWallCanvasMode()).toBe("pan");
+    const initial = { ...getViewportState() };
+    const story = getStoryEl(7);
+    const target = story.querySelector(".card__title") ?? story;
+
+    dispatchPointer(target, "pointerdown", { button: 0, pointerId: 1, pointerType, clientX: 90, clientY: 310 });
+    dispatchPointer(document, "pointermove", { button: 0, pointerId: 1, pointerType, clientX: 200, clientY: 400 });
+    await flushRaf();
+    expect(getViewportState()).toEqual(initial);
+    dispatchPointer(document, "pointerup", { button: 0, pointerId: 1, pointerType, clientX: 200, clientY: 400 });
+    await flushPromises();
+
+    expect(getViewportState()).toEqual(initial);
+    expect(storyPatchPosts(7)).toBe(1);
+    expect(edgePosts()).toEqual([]);
+  });
+
   it("viewer shift story drag posts no edge", async () => {
     await openWall("viewer");
     shiftDrag(getStoryEl(7), getNoteEl("n1"));

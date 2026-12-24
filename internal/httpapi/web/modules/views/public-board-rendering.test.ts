@@ -164,15 +164,16 @@ describe('public board rendering', () => {
     expect(root.querySelector('.col__count')?.textContent).toBe('9');
   });
 
-  it('shows the view-only indicator with an accessible label', () => {
+  it('labels the read-only board accessibly without rendering a visible badge', () => {
     const root = render(view());
-    const badge = root.querySelector('.public-board-badge')!;
-    expect(badge.getAttribute('role')).toBe('note');
-    expect(badge.getAttribute('aria-label')).toBe('publicBoard.badgeAria');
-    expect(badge.textContent).toContain('publicBoard.badge');
+    const board = root.querySelector('[data-public-board]')!;
+    expect(board.getAttribute('role')).toBe('region');
+    expect(board.getAttribute('aria-label')).toBe('publicBoard.badgeAria');
+    expect(root.querySelector('.public-board-badge')).toBeNull();
+    expect(root.textContent).not.toContain('publicBoard.badge');
   });
 
-  it('topbar shows the project name first with no Scrumboy logo, keeping search, sign-in, badge, and filters', () => {
+  it('topbar shows the project name first with no Scrumboy logo, keeping search, sign-in and filters without a badge', () => {
     const root = render(view({ canSignIn: true }));
     const topbar = root.querySelector('.topbar')!;
     expect(topbar.querySelector('img, .brand-text, #publicBrandLink')).toBeNull();
@@ -181,7 +182,7 @@ describe('public board rendering', () => {
     expect(name.classList.contains('public-board__project-name')).toBe(true);
     expect(name.textContent).toBe(hostile);
     expect(topbar.querySelectorAll('.brand')).toHaveLength(1);
-    expect(topbar.querySelector('.public-board-badge')).not.toBeNull();
+    expect(topbar.querySelector('.public-board-badge')).toBeNull();
     expect(topbar.querySelector('#publicSearchInput')).not.toBeNull();
     expect(topbar.querySelector('#publicSignInBtn')).not.toBeNull();
     // Mobile keeps the priority popover inside the search control.
@@ -190,7 +191,13 @@ describe('public board rendering', () => {
     expect(wrapper.querySelector('#publicSearchInput')).not.toBeNull();
     expect(wrapper.querySelector<HTMLButtonElement>('#publicFilterToggle')?.hidden).toBe(false);
     expect(wrapper.querySelector<HTMLElement>('#publicFilterPanel')?.hidden).toBe(true);
-    expect(mobile.querySelector('.public-board-badge')).not.toBeNull();
+    expect(mobile.querySelector('.public-board-badge')).toBeNull();
+  });
+
+  it.each([false, true])('uses the unified search label on public boards (mobile=%s)', (isMobile) => {
+    const input = render(view({ isMobile })).querySelector('#publicSearchInput');
+    expect(input?.getAttribute('placeholder')).toBe('board.search.placeholder.mobile');
+    expect(input?.getAttribute('aria-label')).toBe('board.search.placeholder.mobile');
   });
 
   it('offers only supported filters: text, tags, named priorities; never a Sprint section', () => {
@@ -297,7 +304,16 @@ describe('public board rendering', () => {
       query: { ...EMPTY_PUBLIC_QUERY, search: 'none' },
     });
     expect(empty.querySelector('.public-board__no-results')?.getAttribute('role')).toBe('status');
-    expect(empty.querySelector('.public-board__empty-lane')).not.toBeNull();
+    expect(empty.querySelector('.public-board__empty-lane')).toBeNull();
+    expect(empty.querySelector('[data-public-list="backlog"]')?.childElementCount).toBe(0);
+    expect(empty.querySelector('.col__count')?.textContent).toBe('0');
+    const unfiltered = render({
+      ...base,
+      columns: { backlog: [] },
+      lanes: { backlog: { hasMore: false, nextCursor: null, totalCount: 0, loading: false, error: false } },
+    });
+    expect(unfiltered.querySelector('[data-public-list="backlog"]')?.childElementCount).toBe(0);
+    expect(unfiltered.querySelector('.public-board__no-results')).toBeNull();
   });
 
   it('keeps mobile lane tabs as real buttons with accessible state', () => {
@@ -316,11 +332,11 @@ describe('public board rendering', () => {
     expect(root.querySelector('[data-public-local-id], [data-public-board]')).toBeNull();
   });
 
-  it('mobile hides only the badge, keeping search and its filter popover, on the public board page', () => {
+  it('mobile keeps search and its filter popover on the public board page without badge styles', () => {
     const css = readFileSync(resolve(process.cwd(), 'styles.css'), 'utf8');
     const section = css.slice(css.indexOf('PUBLIC READ-ONLY BOARD'));
     const media = section.slice(section.indexOf('@media (max-width: 620px)'));
-    expect(media).toMatch(/\.page--public-board \.public-board-badge\s*\{\s*display: none;/);
+    expect(css).not.toMatch(/\.public-board-badge|\.public-board__empty-lane/);
     // Tags, search, the filter popover, and lane tabs are never hidden on the public board.
     expect(media).not.toMatch(/(chips|search-input|search-filter|mobile-tab)[^{}]*\{[^}]*display:\s*none/);
     // The removed dropdown and static tag-row styles are gone.

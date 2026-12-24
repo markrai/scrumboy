@@ -120,6 +120,8 @@ function isEmptyCanvasGestureTarget(surface, target) {
         return false;
     if (target.closest(".wall-note"))
         return false;
+    if (target.closest(".wall-story"))
+        return false;
     if (target.closest(".wall-note__resize-handle"))
         return false;
     if (target.closest(".wall-edge-hit"))
@@ -148,7 +150,7 @@ export function cancelWallNavigationGestures() {
     activeNavigationKind = "none";
 }
 function onWheel(ev) {
-    if (isNavigationSuppressed(ev.target))
+    if (isNavigationSuppressed(ev.target, true))
         return;
     ev.preventDefault();
     const { dx, dy } = wheelPixels(ev);

@@ -7,7 +7,7 @@ const invalidateBoardMock = vi.hoisted(() => vi.fn());
 const sortableCreateMock = vi.hoisted(() => vi.fn());
 const recordBoardInteractionMock = vi.hoisted(() => vi.fn());
 const recordLocalMutationMock = vi.hoisted(() => vi.fn());
-const sortableInstances: Array<{ destroy: ReturnType<typeof vi.fn> }> = [];
+const sortableInstances: Array<{ destroy: ReturnType<typeof vi.fn>; option: ReturnType<typeof vi.fn> }> = [];
 const selectorState = vi.hoisted(() => ({
   slug: "alpha",
   tags: [] as string[],
@@ -69,6 +69,7 @@ const pseudoCatalog = {
 type SortableOptions = {
   group: string;
   sort?: boolean;
+  disabled?: boolean;
   onStart?: () => void;
   onEnd: (evt: any) => Promise<void>;
 };
@@ -138,7 +139,7 @@ describe("drag-drop", () => {
     sortableCreateMock.mockReset();
     sortableInstances.length = 0;
     sortableCreateMock.mockImplementation(() => {
-      const instance = { destroy: vi.fn() };
+      const instance = { destroy: vi.fn(), option: vi.fn() };
       sortableInstances.push(instance);
       return instance;
     });
@@ -151,6 +152,67 @@ describe("drag-drop", () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     document.body.innerHTML = "";
+  });
+
+  it("removes orphaned body fallback ghosts without removing real lane cards", async () => {
+    const dragDrop = await import("./drag-drop.js");
+    const card = makeCard(2);
+    getElement("list_backlog").append(card);
+    dragDrop.initDnD();
+    getSortableOptions("list_backlog").onStart?.();
+
+    const ghost = card.cloneNode(true) as HTMLElement;
+    ghost.classList.add("card--fallback");
+    document.body.append(ghost);
+
+    dragDrop.initDnD();
+
+    expect(document.body.querySelector(".card--fallback")).toBeNull();
+    expect(getElement("list_backlog").firstElementChild).toBe(card);
+    expect(dragDrop.dragInProgress).toBe(false);
+  });
+
+  it("disables every drop surface while resolving filtered anchors and saving a move", async () => {
+    selectorState.tags = ["bug"];
+    selectorState.laneMeta.doing = { hasMore: true, nextCursor: "next-page", loading: false };
+    let resolveBoundary!: (value: { items: Array<{ localId: number }> }) => void;
+    let resolveMove!: (value: object) => void;
+    apiFetchMock
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveBoundary = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveMove = resolve; }));
+
+    const from = getElement("list_backlog");
+    const to = getElement("list_doing");
+    const item = makeCard(2);
+    to.append(item);
+    const dragDrop = await import("./drag-drop.js");
+    dragDrop.initDnD();
+
+    const pending = getSortableOptions("list_backlog").onEnd({ item, from, to, oldIndex: 0, newIndex: 0 });
+    expect(sortableInstances.length).toBe(4);
+    for (const sortable of sortableInstances) {
+      expect(sortable.option).toHaveBeenLastCalledWith("disabled", true);
+    }
+    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+
+    resolveBoundary({ items: [{ localId: 99 }] });
+    await vi.waitFor(() => expectMove(2, "doing", null, 99));
+    for (const sortable of sortableInstances) {
+      expect(sortable.option).toHaveBeenLastCalledWith("disabled", true);
+    }
+
+    dragDrop.initDnD();
+    expect(getSortableOptions("list_backlog").disabled).toBe(true);
+    expect(getSortableOptions("tab_drop_doing").disabled).toBe(true);
+    resolveMove({});
+    await pending;
+    const state = await import("./board-drag-state.js");
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    expect(invalidateBoardMock).toHaveBeenCalledWith("alpha", ["bug"], null, null, null, null, null, true);
+    state.completeBoardMoveRecovery("alpha", state.boardDragRevision(), performance.now());
+    for (const sortable of sortableInstances.slice(-4)) {
+      expect(sortable.option).toHaveBeenLastCalledWith("disabled", false);
+    }
   });
 
   it("preserves manual same-lane rank anchors", async () => {
@@ -500,7 +562,147 @@ describe("drag-drop", () => {
       null,
       null,
       null,
+      true,
     );
+    const state = await import("./board-drag-state.js");
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+    state.completeBoardMoveRecovery("alpha", state.boardDragRevision(), performance.now());
+    expect(state.isBoardMoveLocked("alpha")).toBe(true);
+  });
+
+  it("times out a stalled move, scopes the recovery lock to its board, and requires a fresh read", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
+    try {
+      const i18n = await import("../i18n/index.js");
+      await i18n.initI18n({ locale: "en", loadLocale: vi.fn(async () => enCatalog) });
+      const dragDrop = await import("./drag-drop.js");
+      const state = await import("./board-drag-state.js");
+      let lateResolve!: (value: object) => void;
+      apiFetchMock.mockImplementationOnce(() => new Promise((resolve) => { lateResolve = resolve; }));
+      const from = getElement("list_backlog");
+      const to = getElement("list_doing");
+      const item = makeCard(12);
+      to.append(item);
+      dragDrop.initDnD();
+      const pending = getSortableOptions("list_backlog").onEnd({ item, from, to, oldIndex: 0, newIndex: 0 });
+      const staleRevision = state.boardDragRevision();
+      expect(state.isBoardMovePending("alpha")).toBe(true);
+      selectorState.slug = "beta";
+      dragDrop.initDnD();
+      expect(getSortableOptions("list_backlog").disabled).toBe(false);
+      await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_TIMEOUT_MS);
+      await pending;
+      expect(apiFetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+      expect(state.isBoardMovePending("alpha")).toBe(false);
+      expect(state.isBoardMoveLocked("alpha")).toBe(true);
+      expect(state.isBoardMoveLocked("beta")).toBe(false);
+      expect(invalidateBoardMock).not.toHaveBeenCalled();
+      lateResolve({});
+      await Promise.resolve();
+      expect(apiFetchMock).toHaveBeenCalledTimes(1);
+      selectorState.slug = "alpha";
+      dragDrop.initDnD();
+      expect(getSortableOptions("list_backlog").disabled).toBe(true);
+      state.completeBoardMoveRecovery("alpha", staleRevision, performance.now());
+      expect(state.isBoardMoveLocked("alpha")).toBe(true);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(invalidateBoardMock).toHaveBeenCalledWith("alpha", [], null, null, null, null, null, true);
+      const firstReadStartedAt = performance.now();
+      state.completeBoardMoveRecovery("alpha", state.boardDragRevision(), firstReadStartedAt);
+      expect(state.isBoardMoveLocked("alpha")).toBe(true);
+      await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+      expect(invalidateBoardMock).toHaveBeenCalledTimes(2);
+      const secondReadStartedAt = performance.now();
+      state.completeBoardMoveRecovery("alpha", state.boardDragRevision(), secondReadStartedAt);
+      expect(state.isBoardMoveLocked("alpha")).toBe(false);
+      expect(sortableInstances.at(-1)?.option).toHaveBeenLastCalledWith("disabled", false);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(invalidateBoardMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not submit a move after a filtered boundary lookup times out", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
+    try {
+      const i18n = await import("../i18n/index.js");
+      await i18n.initI18n({ locale: "en", loadLocale: vi.fn(async () => enCatalog) });
+      const dragDrop = await import("./drag-drop.js");
+      const state = await import("./board-drag-state.js");
+      selectorState.tags = ["bug"];
+      selectorState.laneMeta.doing = { hasMore: true, nextCursor: "next-page", loading: false };
+      let lateResolve!: (value: object) => void;
+      apiFetchMock.mockImplementationOnce(() => new Promise((resolve) => { lateResolve = resolve; }));
+      const from = getElement("list_backlog");
+      const to = getElement("list_doing");
+      const item = makeCard(12);
+      to.append(item);
+      dragDrop.initDnD();
+      const pending = getSortableOptions("list_backlog").onEnd({ item, from, to, oldIndex: 0, newIndex: 0 });
+      await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_TIMEOUT_MS);
+      await pending;
+      expect(apiFetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+      expect(state.isBoardMoveLocked("alpha")).toBe(true);
+      lateResolve({ items: [{ localId: 99 }] });
+      await Promise.resolve();
+      expect(apiFetchMock).toHaveBeenCalledTimes(1);
+      state.completeBoardMoveRecovery("alpha", state.boardDragRevision(), performance.now());
+      expect(state.isBoardMoveLocked("alpha")).toBe(false);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(state.isBoardMoveLocked("alpha")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not start recovery reads after a successful move", async () => {
+    const from = getElement("list_backlog");
+    const to = getElement("list_doing");
+    const item = makeCard(12);
+    to.append(item);
+    const dragDrop = await import("./drag-drop.js");
+    const state = await import("./board-drag-state.js");
+    dragDrop.initDnD();
+
+    await getSortableOptions("list_backlog").onEnd({
+      item,
+      from,
+      to,
+      oldIndex: 0,
+      newIndex: 0,
+    });
+
+    expectMove(12, "doing", null, null);
+    expect(invalidateBoardMock).not.toHaveBeenCalled();
+    expect(state.isBoardMoveLocked("alpha")).toBe(false);
+  });
+
+  it("treats a dispatched move error as an uncertain outcome", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"] });
+    try {
+      const i18n = await import("../i18n/index.js");
+      await i18n.initI18n({ locale: "en", loadLocale: vi.fn(async () => enCatalog) });
+      const dragDrop = await import("./drag-drop.js");
+      const state = await import("./board-drag-state.js");
+      apiFetchMock.mockRejectedValueOnce(new Error("network dropped"));
+      const from = getElement("list_backlog");
+      const to = getElement("list_doing");
+      const item = makeCard(12);
+      to.append(item);
+      dragDrop.initDnD();
+      await getSortableOptions("list_backlog").onEnd({ item, from, to, oldIndex: 0, newIndex: 0 });
+      expect(state.isBoardMoveLocked("alpha")).toBe(true);
+      const firstReadStartedAt = performance.now();
+      state.completeBoardMoveRecovery("alpha", state.boardDragRevision(), firstReadStartedAt);
+      expect(state.isBoardMoveLocked("alpha")).toBe(true);
+      await vi.advanceTimersByTimeAsync(state.BOARD_MOVE_RECOVERY_RETRY_MS);
+      const secondReadStartedAt = performance.now();
+      state.completeBoardMoveRecovery("alpha", state.boardDragRevision(), secondReadStartedAt);
+      expect(state.isBoardMoveLocked("alpha")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not attach Sortable to an agenda list or tab drop", async () => {

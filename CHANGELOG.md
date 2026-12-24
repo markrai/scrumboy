@@ -2,6 +2,23 @@
 
 > **Upgrades:** No breaking changes for **3.7.0 ≤ v ≤ 3.42.x** unless noted below. Notable upgrade impact: **3.22.0** (MCP/OAuth), **3.24.0** (MCP tool names), **3.26.0** (MCP project tags), **3.29.0** (MCP JSON-RPC error/`board_get` identity), **3.30.0** (reversible per-project sprint capability), **3.31.0** (per-project priority tiers), **3.33.0** (Agenda ICS feeds need `SCRUMBOY_ENCRYPTION_KEY`), **3.33.12** (webhook destinations must be publicly routable), **3.35.0** (backup format 1.2; Trello closed-card titles), **3.41.0** (`.sbz` archive format 1.4; older versions cannot import new archives) - see those releases.
 
+## [3.49.3] - 2026-12-23
+
+### Added
+
+- **Agenda story deadlines (PR #414)** - Show open stories due today alongside ICS events, using the project's timezone and existing due dates. Deadline cards open the existing Story dialog, support overlapping events, and contribute to desktop and mobile Agenda counts. Completed and archived stories are excluded; deadlines remain independent of board filters and pagination. Agenda works without configured calendar feeds or an encryption key. Overdue styling updates live, and the board refreshes at local midnight.
+
+### Improved
+
+- **December UX closeout (PR #414)** - Use the same Search placeholder on desktop and mobile boards. Simplify public boards by removing the redundant view-only pill and empty-lane placeholders while retaining sign-in, read-only access and search feedback.
+- **Wall drawing parity** - Share Notes' pen, highlighter and eraser icons and tool-specific cursors; brush-size previews reflect the selected ink color.
+- **Design decisions** - Record the intentional activity-based Omni tag ordering in `docs/DECISIONS.md`.
+
+### Fixed
+
+- **Board drag-and-drop** - Remove orphaned drag fallback ghosts and serialize pending card moves across desktop and mobile drop surfaces.
+- **Wall navigation** - Prevent story-card drags from simultaneously panning the canvas in Pan mode, and preserve wheel pan and zoom after selecting a drawing tool.
+
 ## [3.49.2] - 2026-12-22
 
 ### Changed

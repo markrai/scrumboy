@@ -1,15 +1,15 @@
-# Agenda (ICS calendar)
+# Agenda (calendar events and story deadlines)
 
-Agenda adds a read-only extra lane on a **durable** board. It shows **today’s** events from subscribed iCalendar (ICS) feeds, in a 24-hour timeline. Cards cannot be edited, dragged, or turned into todos.
+Agenda adds an extra lane on a **durable** board. It shows **today’s** events from subscribed iCalendar (ICS) feeds and open stories due today in a 24-hour timeline. Calendar cards are read-only; story deadline cards open the existing story dialog with the member's usual permissions. Neither can be dragged or dropped in Agenda.
 
-Temporary Boards and anonymous boards do not have Agenda.
+Temporary Boards, anonymous boards, and public read-only boards do not have Agenda.
 
-All members of the project see the same events, timezone, lane name, and lane color.
+All members of the project see the same events, deadlines, timezone, lane name, and lane color.
 
 ## Requirements
 
 - Full mode, durable project (open a claimed project board, not `/anon`).
-- **`SCRUMBOY_ENCRYPTION_KEY`** — feed URLs are stored encrypted (same key as 2FA / password-reset tokens). Without it, adding a feed fails with “calendar feeds are not configured.” Generate with `openssl rand -base64 32`. See [FAQ](../FAQ.md#how-do-i-generate-scrumboy_encryption_key).
+- **`SCRUMBOY_ENCRYPTION_KEY`** is required for ICS feeds only; deadlines work without feeds or a key. Feed URLs are stored encrypted (same key as 2FA / password-reset tokens). Without it, adding a feed fails with “calendar feeds are not configured.” Generate with `openssl rand -base64 32`. See [FAQ](../FAQ.md#how-do-i-generate-scrumboy_encryption_key).
 - **Maintainer or higher** to enable Agenda, add or remove feeds, or change timezone / lane name / color. Contributors and viewers can still set their own start-of-day and now-line preferences.
 
 ## Set up a board
@@ -18,7 +18,7 @@ All members of the project see the same events, timezone, lane name, and lane co
 2. Turn on **Enable Agenda for this board**.
 3. Choose the **board timezone**. “Today” and event times use this zone for everyone. You can select **Use device timezone** to save your current device's region to the board.
 4. Optionally set **lane name** and **lane color** (defaults: `Agenda` and indigo).
-5. Under **Add ICS feed**, enter a display name and an **HTTPS** iCalendar URL, then **Add feed**.
+5. Optionally, under **Add ICS feed**, enter a display name and an **HTTPS** iCalendar URL, then **Add feed**.
 
 **Daylight saving time:** Choose a named regional IANA timezone, such as `America/New_York` or `Europe/Berlin`. Scrumboy automatically uses the correct standard or summer-time offset for each event date; there is no manual DST switch. `UTC` and fixed-offset zones do not automatically adjust. The board timezone is shared by everyone, so choosing your device's timezone changes the board setting for all members. Explicit `TZID` values supplied by an ICS feed are respected; floating calendar times use the board timezone.
 
@@ -44,24 +44,28 @@ Only `https` is accepted. Userinfo in the URL (`https://user:pass@…`) is rejec
 
 Timed events sit on the hour grid; all-day events sit above it. Each card shows title, start–end time, and location when the feed includes one.
 
-The lane header shows a small host badge per subscribed calendar that has events today (Google, Apple, or a generic calendar icon) plus that calendar’s count.
+Story deadlines appear at their exact due time, without an implied event duration. They use a distinct border and an overdue label after the due time. Completed and archived stories, stories without deadlines, and deadlines outside the current board-local day are excluded. Agenda includes all eligible stories in the project, independently of Kanban search, filters, and pagination. Stories stay in their original workflow lanes.
+
+The lane header shows a small host badge per subscribed calendar that has events today (Google, Apple, or a generic calendar icon) plus that calendar’s count. A separate clock badge counts story deadlines.
 
 Agenda is not a workflow column: you cannot drop todos onto it.
 
 ### Mobile
 
-On a narrow screen, Agenda is a tab on the left like the other lanes. The tab shows a calendar-days icon and a **single count** of today’s events across every feed (not per calendar). The board name stays in the lane header when you open the tab.
+On a narrow screen, Agenda is a tab on the left like the other lanes. The tab shows a calendar-days icon and a **single count** of today’s events across every feed plus story deadlines. The board name stays in the lane header when you open the tab.
 
 ### Personal layout (this browser)
 
 These are **not** project settings:
 
-- **Start of day** — initial scroll position unless an earlier event exists.
+- **Start of day** — initial scroll position unless an earlier event or deadline exists.
 - **Prominent now line** — solid red current-time line instead of the dotted line.
 
 They follow the signed-in user (or this browser) via user preferences.
 
 ## Refresh
+
+Story changes refresh the Agenda projection through the normal board refresh flow. While the board stays open, the current-time tick updates overdue styling and expires the previous day's Agenda at board-local midnight. A guarded board refresh loads the new day; if its snapshot is still stale, another attempt is made at a bounded cadence while visible.
 
 There is no background cron. Feeds are fetched when someone loads the board:
 
