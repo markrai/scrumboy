@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, resetI18nForTests } from "./i18n/index.js";
-import { confirmDelete, showConfirmDialog, showPromptDialog, showToast } from "./utils.js";
+import { confirmDelete, renderAvatarContent, showConfirmDialog, showPromptDialog, showToast } from "./utils.js";
 
 // dom/elements.ts looks up #toast when it is first imported, before any test can add markup.
 const toastEl = vi.hoisted(() => {
@@ -510,5 +510,40 @@ describe("redirectAfterAuth", () => {
     ));
 
     replaceSpy.mockRestore();
+  });
+});
+
+describe("renderAvatarContent", () => {
+  it("preserves a legitimate avatar data URL", () => {
+    const image = "data:image/png;base64,iVBORw0KGgo=";
+    const root = document.createElement("div");
+    root.innerHTML = renderAvatarContent({ name: "Alice Example", image });
+    expect(root.children).toHaveLength(1);
+    expect(root.firstElementChild?.tagName).toBe("IMG");
+    expect(root.firstElementChild?.getAttribute("src")).toBe(image);
+    expect(root.firstElementChild?.getAttribute("class")).toBe("user-avatar__img");
+  });
+
+  it("keeps legacy avatar values within the src attribute", () => {
+    const image = 'x" data-avatar-regression="1&<>';
+    const html = renderAvatarContent({ name: "Alice Example", image });
+    expect(html).toContain("&quot;");
+    expect(html).toContain("&amp;");
+    const root = document.createElement("div");
+    root.innerHTML = html;
+    expect(root.children).toHaveLength(1);
+    const avatar = root.firstElementChild!;
+    expect(avatar.getAttribute("src")).toBe(image);
+    expect(avatar.getAttributeNames().sort()).toEqual(["alt", "class", "src"]);
+  });
+
+  it("escapes initials while preserving their visible text", () => {
+    const root = document.createElement("div");
+    root.innerHTML = renderAvatarContent({ name: "<&" });
+    expect(root.children).toHaveLength(1);
+    expect(root.firstElementChild?.textContent).toBe("<&");
+    expect(root.firstElementChild?.children).toHaveLength(0);
+    expect(renderAvatarContent({ name: "Alice Example" })).toContain(">AE</span>");
+    expect(renderAvatarContent(null)).toBe("");
   });
 });
