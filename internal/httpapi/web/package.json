@@ -18,6 +18,7 @@
     "test:tag-contrast": "playwright test --config=playwright.config.ts scripts/tag-text-color.playwright.ts",
     "test:card-footer": "playwright test --config=playwright.config.ts scripts/card-footer-tags-badges.playwright.ts",
     "test:wall-pins": "playwright test --config=playwright.config.ts scripts/wall-story-pin-footer.playwright.ts",
+    "test:avatar-xss": "playwright test --config=playwright.config.ts scripts/avatar-xss.playwright.ts",
     "test:mermaid-browser": "playwright test --config=playwright.config.ts scripts/mermaid-vendor.playwright.ts",
     "test:inline-images": "playwright test --config=playwright.config.ts scripts/inline-images.playwright.ts",
     "test:attachments": "playwright test --config=playwright.config.ts scripts/attachment-admission.playwright.ts",

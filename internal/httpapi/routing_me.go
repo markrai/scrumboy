@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -46,20 +47,20 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, rest []string)
 		return
 	case http.MethodPatch:
 		var in struct {
-			Image *json.RawMessage `json:"image"`
+			Image json.RawMessage `json:"image"`
 		}
 		if err := readJSON(w, r, s.maxBody, &in); err != nil {
 			return
 		}
 		if in.Image != nil {
-			if bytes.Equal(*in.Image, []byte("null")) {
+			if bytes.Equal(in.Image, []byte("null")) {
 				if err := s.store.UpdateUserImage(ctx, userID, nil); err != nil {
 					writeStoreErr(w, err, false)
 					return
 				}
 			} else {
 				var imgStr string
-				if err := json.Unmarshal(*in.Image, &imgStr); err != nil {
+				if err := json.Unmarshal(in.Image, &imgStr); err != nil {
 					writeValidationError(w, "invalid image", "invalid_image", map[string]any{"field": "image"})
 					return
 				}
@@ -69,6 +70,10 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, rest []string)
 				}
 				if len(imgStr) > 2_000_000 {
 					writeValidationError(w, "image too large", "image_too_large", map[string]any{"field": "image"})
+					return
+				}
+				if !validAvatarImage(imgStr) {
+					writeValidationError(w, "invalid image", "invalid_image", map[string]any{"field": "image"})
 					return
 				}
 				if err := s.store.UpdateUserImage(ctx, userID, &imgStr); err != nil {
@@ -88,6 +93,31 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, rest []string)
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed", nil)
 		return
 	}
+}
+
+func validAvatarImage(value string) bool {
+	header, encoded, ok := strings.Cut(value, ",")
+	if !ok || encoded == "" {
+		return false
+	}
+	var mediaType string
+	switch header {
+	case "data:image/png;base64":
+		mediaType = "image/png"
+	case "data:image/jpeg;base64":
+		mediaType = "image/jpeg"
+	case "data:image/gif;base64":
+		mediaType = "image/gif"
+	case "data:image/webp;base64":
+		mediaType = "image/webp"
+	default:
+		return false
+	}
+	if strings.ContainsAny(encoded, "\r\n") {
+		return false
+	}
+	data, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	return err == nil && http.DetectContentType(data) == mediaType
 }
 
 func (s *Server) handleMeTokens(w http.ResponseWriter, r *http.Request, ctx context.Context, userID int64, rest []string) {

@@ -287,8 +287,8 @@ export function getUserInitials(user: AvatarUser): string {
 export function renderAvatarContent(user: AvatarUser): string {
   if (!user) return '';
   return user.image
-    ? `<img src="${user.image}" alt="" class="user-avatar__img" />`
-    : `<span class="user-avatar__initials">${getUserInitials(user)}</span>`;
+    ? `<img src="${escapeHTML(user.image)}" alt="" class="user-avatar__img" />`
+    : `<span class="user-avatar__initials">${escapeHTML(getUserInitials(user))}</span>`;
 }
 
 export function renderUserAvatar(user: User | null, options?: { id?: string; ariaLabel?: string }): string {
