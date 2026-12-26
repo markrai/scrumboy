@@ -6,7 +6,7 @@
 
 ### Security
 
-- **User avatars** - Harden avatar rendering and validate uploaded avatar data URLs. Preserve existing avatar display and support clearing the profile image.
+- **User avatars** - Harden avatar rendering and validate uploaded avatar data URLs. Preserve existing avatar display and support clearing the profile image. Special thanks to Ugur Celik (@ucsurf) for discovering this vulnerability.
 
 ## [3.49.3] - 2026-12-23
 
