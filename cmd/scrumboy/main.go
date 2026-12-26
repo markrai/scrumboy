@@ -237,7 +237,18 @@ func main() {
 		logger.Fatalf("GitHub App setup: %v", githubErr)
 	}
 	mcpH := mcp.New(st, mcp.Options{Mode: cfg.ScrumboyMode, PublicOrigin: publicOrigin, Logger: logger, AssetFiles: assetJanitor, AttachmentFiles: attachmentJanitor})
+	useTLS := false
+	if cfg.TLSCertFile != "" && cfg.TLSKeyFile != "" {
+		if _, err := os.Stat(cfg.TLSCertFile); err == nil {
+			if _, err := os.Stat(cfg.TLSKeyFile); err == nil {
+				useTLS = true
+			}
+		}
+	}
+
 	srv = httpapi.NewServer(st, httpapi.Options{
+		InstanceConfig:          cfg.InstanceInventory(),
+		InstanceTLS:             useTLS,
 		Logger:                  logger,
 		MaxRequestBody:          cfg.MaxRequestBodyBytes,
 		MaxTrelloImportBody:     cfg.MaxTrelloImportBytes,
@@ -298,14 +309,6 @@ func main() {
 	_, port, _ := net.SplitHostPort(cfg.BindAddr)
 	if port == "" {
 		port = "8080"
-	}
-	useTLS := false
-	if cfg.TLSCertFile != "" && cfg.TLSKeyFile != "" {
-		if _, err := os.Stat(cfg.TLSCertFile); err == nil {
-			if _, err := os.Stat(cfg.TLSKeyFile); err == nil {
-				useTLS = true
-			}
-		}
 	}
 
 	go func() {
