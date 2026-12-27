@@ -9657,7 +9657,6 @@ button.omni-tag-pill:focus-visible {
   }
 }
 
-.settings-instance__note,
 .settings-instance__empty,
 .settings-instance__docs {
   font-size: var(--fs-13);

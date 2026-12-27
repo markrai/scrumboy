@@ -132,7 +132,7 @@ function controls() {
         '<div class="settings-instance__filters" role="group" aria-label="' + message('filterLabel') + '" data-i18n-aria-label="settings.instance.filterLabel">' +
         ['inactive', 'active', 'all'].map(filter => '<button type="button" class="btn btn--ghost settings-instance__filter" data-instance-filter="' + filter + '" aria-pressed="' + (filter === 'inactive') + '"><span data-i18n-text="settings.instance.filter.' + filter + '">' + message('filter.' + filter) + '</span> <span data-instance-count="' + filter + '"></span></button>').join('') +
         '</div><input type="search" class="input settings-instance__search" data-instance-search placeholder="' + message('search') + '" aria-label="' + message('search') + '" data-i18n-placeholder="settings.instance.search" data-i18n-aria-label="settings.instance.search">' +
-        '</div><p class="muted settings-instance__note" data-i18n-text="settings.instance.note">' + message('note') + '</p>' +
+        '</div>' +
         '<div data-instance-list></div><p class="settings-instance__docs"><a href="https://github.com/markrai/scrumboy/blob/main/docs/environment-variables.md" target="_blank" rel="noopener noreferrer" data-i18n-text="settings.instance.docs">' + message('docs') + '</a></p>';
 }
 function settingRow(row, open) {
