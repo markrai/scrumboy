@@ -120,7 +120,10 @@ export function renderInstanceTabShell() {
 function controls() {
     return '<div class="settings-instance__controls">' +
         '<div class="settings-instance__filters" role="group" aria-label="' + message('filterLabel') + '" data-i18n-aria-label="settings.instance.filterLabel">' +
-        ['inactive', 'active', 'all'].map(filter => '<button type="button" class="btn btn--ghost settings-instance__filter" data-instance-filter="' + filter + '" aria-pressed="' + (filter === 'inactive') + '"><span data-i18n-text="settings.instance.filter.' + filter + '">' + message('filter.' + filter) + '</span> <span data-instance-count="' + filter + '"></span></button>').join('') +
+        ['active', 'inactive', 'all'].map(filter => {
+            const labelKey = filter === 'all' ? 'board.filters.all' : 'settings.instance.filter.' + filter;
+            return '<button type="button" class="btn btn--ghost settings-instance__filter" data-instance-filter="' + filter + '" aria-pressed="' + (filter === 'inactive') + '"><span data-i18n-text="' + labelKey + '">' + escapeHTML(t(labelKey)) + '</span> <span data-instance-count="' + filter + '"></span></button>';
+        }).join('') +
         '</div><input type="search" class="input settings-instance__search" data-instance-search placeholder="' + message('search') + '" aria-label="' + message('search') + '" data-i18n-placeholder="settings.instance.search" data-i18n-aria-label="settings.instance.search">' +
         '</div>' +
         '<div data-instance-list></div><p class="settings-instance__docs"><a href="https://github.com/markrai/scrumboy/blob/main/docs/environment-variables.md" target="_blank" rel="noopener noreferrer" data-i18n-text="settings.instance.docs">' + message('docs') + '</a></p>';

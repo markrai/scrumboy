@@ -107,6 +107,8 @@ describe('Settings Instance tab', () => {
     const current = mount();
     await settle();
     expect(apiFetchMock).toHaveBeenCalledExactlyOnceWith(endpoint, { method: 'GET', cache: 'no-store', signal: current.signal });
+    expect(Array.from(root().querySelectorAll('[data-instance-filter]'), button => button.getAttribute('data-instance-filter'))).toEqual(['active', 'inactive', 'all']);
+    expect(root().querySelector('[data-instance-filter="all"] [data-i18n-text]')?.textContent).toBe('board.filters.all');
     expect(root().querySelector('[data-instance-filter="inactive"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(root().querySelector('[data-instance-count="all"]')?.textContent).toBe('(4)');
     expect(root().querySelector('[data-instance-count="inactive"]')?.textContent).toBe('(2)');
