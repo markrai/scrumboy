@@ -102,26 +102,26 @@ describe('Settings Instance tab', () => {
     document.body.innerHTML = '';
   });
 
-  it('loads only through the read-only endpoint and defaults to inactive settings and capabilities', async () => {
+  it('loads only through the read-only endpoint and defaults to inactive environment settings', async () => {
     apiFetchMock.mockResolvedValue(fixture);
     const current = mount();
     await settle();
     expect(apiFetchMock).toHaveBeenCalledExactlyOnceWith(endpoint, { method: 'GET', cache: 'no-store', signal: current.signal });
     expect(root().querySelector('[data-instance-filter="inactive"]')?.getAttribute('aria-pressed')).toBe('true');
-    expect(root().querySelector('[data-instance-count="all"]')?.textContent).toBe('(6)');
-    expect(root().querySelector('[data-instance-count="inactive"]')?.textContent).toBe('(3)');
+    expect(root().querySelector('[data-instance-count="all"]')?.textContent).toBe('(4)');
+    expect(root().querySelector('[data-instance-count="inactive"]')?.textContent).toBe('(2)');
     expect(row('SCRUMBOY_MARKDOWN_NOTES_ENABLED')).toBeNull();
     expect(row('SCRUMBOY_MERMAID_NOTES_ENABLED')?.querySelector('[data-state="blocked"]')).not.toBeNull();
     expect(row('SCRUMBOY_ATTACHMENT_MAX_MB')?.textContent).toContain('10 MiB');
-    expect(root().querySelector('[data-instance-capability="smtp"]')).not.toBeNull();
+    expect(root().querySelector('[data-instance-capability="smtp"]')).toBeNull();
     expect(root().querySelector('[data-instance-capability="github_app"]')).toBeNull();
     clickFilter('active');
     expect(row('SCRUMBOY_MARKDOWN_NOTES_ENABLED')).not.toBeNull();
     expect(row('SCRUMBOY_MERMAID_NOTES_ENABLED')).toBeNull();
-    expect(root().querySelector('[data-instance-capability="github_app"]')).not.toBeNull();
+    expect(root().querySelector('[data-instance-capability="github_app"]')).toBeNull();
     clickFilter('all');
     expect(root().querySelectorAll('[data-instance-row]')).toHaveLength(4);
-    expect(root().querySelectorAll('[data-instance-capability]')).toHaveLength(2);
+    expect(root().querySelectorAll('[data-instance-capability]')).toHaveLength(0);
     expect(apiFetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -146,22 +146,22 @@ describe('Settings Instance tab', () => {
     await settle();
     const counts = () => ['inactive', 'active', 'all'].map(key =>
       root().querySelector('[data-instance-count="' + key + '"]')?.textContent);
-    expect(counts()).toEqual(['(3)', '(3)', '(6)']);
+    expect(counts()).toEqual(['(2)', '(2)', '(4)']);
     search('  SMTP  ');
-    expect(counts()).toEqual(['(1)', '(1)', '(2)']);
-    expect(root().querySelector('[data-instance-capability="smtp"]')).not.toBeNull();
+    expect(counts()).toEqual(['(0)', '(1)', '(1)']);
+    expect(root().querySelector('[data-instance-capability="smtp"]')).toBeNull();
     expect(row('SCRUMBOY_SMTP_PASSWORD')).toBeNull();
     clickFilter('active');
-    expect(counts()).toEqual(['(1)', '(1)', '(2)']);
+    expect(counts()).toEqual(['(0)', '(1)', '(1)']);
     expect(root().querySelector('[data-instance-capability="smtp"]')).toBeNull();
     expect(row('SCRUMBOY_SMTP_PASSWORD')).not.toBeNull();
     clickFilter('all');
-    expect(counts()).toEqual(['(1)', '(1)', '(2)']);
-    expect(root().querySelectorAll('[data-instance-row], [data-instance-capability]')).toHaveLength(2);
+    expect(counts()).toEqual(['(0)', '(1)', '(1)']);
+    expect(root().querySelectorAll('[data-instance-row], [data-instance-capability]')).toHaveLength(1);
     search('no such setting');
     expect(counts()).toEqual(['(0)', '(0)', '(0)']);
     search('');
-    expect(counts()).toEqual(['(3)', '(3)', '(6)']);
+    expect(counts()).toEqual(['(2)', '(2)', '(4)']);
     expect(apiFetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -204,19 +204,19 @@ describe('Settings Instance tab', () => {
     expect(row('SCRUMBOY_MERMAID_NOTES_ENABLED')).not.toBeNull();
   });
 
-  it('shows capability provenance only on expansion and keeps the expansion on locale changes', async () => {
+  it('excludes service capabilities from the inventory, counts and search', async () => {
     apiFetchMock.mockResolvedValue(fixture);
     mount();
     await settle();
     clickFilter('all');
-    const github = root().querySelector<HTMLDetailsElement>('details[data-instance-capability="github_app"]')!;
-    expect(github.open).toBe(false);
-    expect(github.querySelector('summary')?.textContent).not.toContain('settings.instance.source.managed');
-    expect(github.querySelector('.settings-instance__detail')?.textContent).toContain('settings.instance.source.managed');
-    expect(root().querySelector('div[data-instance-capability="smtp"]')).not.toBeNull();
-    github.open = true;
-    document.dispatchEvent(new Event('scrumboy:i18n-locale-changed'));
-    expect(root().querySelector<HTMLDetailsElement>('details[data-instance-capability="github_app"]')?.open).toBe(true);
+    expect(root().textContent).not.toContain('settings.instance.capabilities');
+    expect(root().querySelectorAll('[data-instance-capability]')).toHaveLength(0);
+    expect(root().querySelectorAll('[data-instance-row]')).toHaveLength(4);
+    search('github_app');
+    expect(root().textContent).toContain('settings.instance.noMatches');
+    expect(root().querySelector('[data-instance-count="all"]')?.textContent).toBe('(0)');
+    search('');
+    expect(root().querySelector('[data-instance-count="all"]')?.textContent).toBe('(4)');
     expect(apiFetchMock).toHaveBeenCalledTimes(1);
   });
 

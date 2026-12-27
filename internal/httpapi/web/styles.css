@@ -9676,13 +9676,11 @@ button.omni-tag-pill:focus-visible {
   margin: var(--s-16) 0 0;
 }
 
-.settings-instance__row,
-.settings-instance__capability {
+.settings-instance__row {
   border-bottom: 1px solid var(--border);
 }
 
-.settings-instance__summary,
-.settings-instance__capability:not(details) {
+.settings-instance__summary {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 36%);
   align-items: start;
@@ -9706,8 +9704,7 @@ button.omni-tag-pill:focus-visible {
   color: var(--muted);
 }
 
-.settings-instance__row[open] .settings-instance__identity strong::before,
-.settings-instance__capability[open] .settings-instance__identity strong::before {
+.settings-instance__row[open] .settings-instance__identity strong::before {
   content: "▾";
 }
 
@@ -9803,8 +9800,7 @@ button.omni-tag-pill:focus-visible {
     flex-basis: 100%;
   }
 
-  .settings-instance__summary,
-  .settings-instance__capability:not(details) {
+  .settings-instance__summary {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--s-8);
   }

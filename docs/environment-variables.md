@@ -18,7 +18,7 @@ Some variables are only required when the feature that uses them is enabled.
 
 ## Instance configuration inspector
 
-In Full Mode, the system Owner can open **Settings → Instance** from the top-level Dashboard, Projects, or Temporary Boards listing. The tab is read-only and is not available in individual boards or to other system roles. The default filter shows disabled, unconfigured, invalid, and blocked settings or capabilities. Switch to **Active** or **All settings** and search by label or variable name. Expand a setting to inspect its description, default, source, and any dependency or requested/effective-value difference. Sensitive values are never displayed. Changes still belong in the deployment environment and take effect after a restart.
+In Full Mode, the system Owner can open **Settings → Instance** from the top-level Dashboard, Projects, or Temporary Boards listing. The tab is read-only and is not available in individual boards or to other system roles. The default filter shows disabled, unconfigured, invalid, and blocked environment settings. Switch to **Active** or **All settings** and search by label or variable name. Expand a setting to inspect its description, default, source, and any dependency or requested/effective-value difference. Sensitive values are never displayed. Changes still belong in the deployment environment and take effect after a restart.
 
 ## Instance configuration API
 

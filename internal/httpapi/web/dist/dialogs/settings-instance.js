@@ -84,16 +84,6 @@ function localized(key) {
 function message(key) {
     return escapeHTML(localized(key));
 }
-function capabilityLabel(key) {
-    switch (key) {
-        case 'oidc': return 'OIDC / SSO';
-        case 'smtp': return 'SMTP';
-        case 'web_push': return 'Web Push';
-        case 'github_app': return 'GitHub App';
-        case 'email_notifications': return t('settings.customization.emailNotify.title');
-        default: return localized('capability.' + key);
-    }
-}
 function reasonLabel(reason) {
     if (!reason)
         return '';
@@ -151,17 +141,6 @@ function settingRow(row, open) {
         '<dt>' + message('sourceLabel') + '</dt><dd>' + source(row) + '</dd>' +
         '<dt>' + message('environmentEntry') + '</dt><dd>' + message(row.present ? 'present' : 'absent') + '</dd></dl></div></details>';
 }
-function capabilityRow(row, open) {
-    const reason = reasonLabel(row.reason);
-    const identity = '<div class="settings-instance__identity"><strong>' + escapeHTML(capabilityLabel(row.key)) + '</strong>' +
-        (reason ? '<span class="muted settings-instance__reason">' + escapeHTML(reason) + '</span>' : '') + '</div>';
-    const result = '<div class="settings-instance__result">' + status(row) + fallbackSource(row) + '</div>';
-    const attrs = ' class="settings-instance__capability" data-instance-capability="' + escapeHTML(row.key) + '"';
-    if (!row.source)
-        return '<div' + attrs + '>' + identity + result + '</div>';
-    return '<details' + attrs + (open ? ' open' : '') + '><summary class="settings-instance__summary">' + identity + result + '</summary>' +
-        '<div class="settings-instance__detail"><dl class="settings-instance__metadata"><dt>' + message('sourceLabel') + '</dt><dd>' + source(row) + '</dd></dl></div></details>';
-}
 function groupHeading(label) {
     return '<h4 class="settings-instance__group">' + escapeHTML(label) + '</h4>';
 }
@@ -197,15 +176,11 @@ export function bindInstanceTab({ signal, isAllowed }) {
             return haystack.includes(query);
         };
         const matchesFilter = row => filter === 'all' || (filter === 'inactive' ? inactive(row) : !inactive(row));
-        const matchingCapabilities = view.capabilities.filter(row => matchesSearch(row, capabilityLabel(row.key), reasonLabel(row.reason)));
         const matchingSettings = view.settings.filter(row => matchesSearch(row, row.label, row.description + ' ' + localized('category.' + row.category) + ' ' + reasonLabel(row.reason)));
-        const all = [...matchingCapabilities, ...matchingSettings];
-        const open = new Set(Array.from(list.querySelectorAll('details[open]'), element => element.getAttribute('data-instance-row') ?? element.getAttribute('data-instance-capability')));
-        const capabilities = matchingCapabilities.filter(matchesFilter);
+        const all = matchingSettings;
+        const open = new Set(Array.from(list.querySelectorAll('details[open]'), element => element.getAttribute('data-instance-row')));
         const settings = matchingSettings.filter(matchesFilter);
         const groups = [];
-        if (capabilities.length)
-            groups.push(groupHeading(localized('capabilities')) + capabilities.map(row => capabilityRow(row, open.has(row.key))).join(''));
         for (const category of CATEGORIES) {
             const rows = settings.filter(row => row.category === category);
             if (rows.length)
