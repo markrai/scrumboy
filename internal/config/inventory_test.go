@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -92,4 +93,86 @@ func TestInstanceInventoryExplicitEmptySMTPPort(t *testing.T) {
 		}
 	}
 	t.Fatal("SMTP port missing")
+}
+
+func TestInstanceInventoryInvalidInputs(t *testing.T) {
+	t.Setenv("SQLITE_PATH", "")
+	t.Setenv("DATA_DIR", t.TempDir())
+	const canary = "inst3r-unapproved-enum"
+	for _, key := range []string{"SQLITE_JOURNAL_MODE", "SQLITE_SYNCHRONOUS"} {
+		t.Setenv(key, canary)
+	}
+	t.Setenv("SCRUMBOY_OIDC_LOCAL_AUTH_DISABLED", "on")
+	t.Setenv("SCRUMBOY_DEBUG_PUSH", "2")
+	t.Setenv("SCRUMBOY_SMTP_DEBUG", "true")
+	cfg := FromEnv()
+	if cfg.OIDCLocalAuthDisabled || cfg.PushDebug || cfg.SMTPDebug ||
+		cfg.SQLiteJournalMode != canary || cfg.SQLiteSynchronous != canary {
+		t.Fatal("inspector classification changed runtime semantics")
+	}
+	rows := instanceSettingsByKey(cfg)
+	for _, key := range []string{
+		"SQLITE_JOURNAL_MODE", "SQLITE_SYNCHRONOUS", "SCRUMBOY_OIDC_LOCAL_AUTH_DISABLED",
+		"SCRUMBOY_DEBUG_PUSH", "SCRUMBOY_SMTP_DEBUG",
+	} {
+		row := rows[key]
+		if row.State != "invalid" || row.Source != "environment" || row.Reason != "invalid_input" {
+			t.Errorf("%s: expected invalid environment input, got %+v", key, row)
+		}
+	}
+	for _, key := range []string{"SQLITE_JOURNAL_MODE", "SQLITE_SYNCHRONOUS"} {
+		row := rows[key]
+		if row.Value != "" || row.Default != "" || row.RequestedValue != "" {
+			t.Errorf("%s: unsupported enum exposed a value field", key)
+		}
+	}
+	t.Setenv("SQLITE_JOURNAL_MODE", "wal")
+	t.Setenv("SQLITE_SYNCHRONOUS", "2")
+	t.Setenv("SCRUMBOY_OIDC_LOCAL_AUTH_DISABLED", " FALSE ")
+	t.Setenv("SCRUMBOY_DEBUG_PUSH", "0")
+	t.Setenv("SCRUMBOY_SMTP_DEBUG", "0")
+	rows = instanceSettingsByKey(FromEnv())
+	if rows["SQLITE_JOURNAL_MODE"].Value != "WAL" || rows["SQLITE_SYNCHRONOUS"].Value != "2" {
+		t.Fatal("approved SQLite values were not reported")
+	}
+	for _, key := range []string{"SCRUMBOY_OIDC_LOCAL_AUTH_DISABLED", "SCRUMBOY_DEBUG_PUSH", "SCRUMBOY_SMTP_DEBUG"} {
+		if row := rows[key]; row.State != "disabled" || row.Value != "false" || row.Source != "environment" {
+			t.Errorf("%s: expected recognized disabled input, got %+v", key, row)
+		}
+	}
+}
+
+func TestInstanceInventoryAssetBudgetOverflow(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("parser rejects the input before byte conversion on 32-bit platforms")
+	}
+	t.Setenv("SQLITE_PATH", "")
+	t.Setenv("DATA_DIR", t.TempDir())
+	const project = "SCRUMBOY_ASSET_PROJECT_BUDGET_MB"
+	const instance = "SCRUMBOY_ASSET_INSTANCE_BUDGET_MB"
+	t.Setenv(project, "17592186044416")
+	t.Setenv(instance, "8796093022207")
+	cfg := FromEnv()
+	if cfg.AssetProjectBudgetBytes != 0 || cfg.AssetInstanceBudgetBytes != (1<<63)-(1<<20) {
+		t.Fatal("runtime budget conversion changed")
+	}
+	rows := instanceSettingsByKey(cfg)
+	if row := rows[project]; row.State != "invalid" || row.Value != "0" || row.Source != "environment" || row.Reason != "invalid_input" {
+		t.Errorf("wrapped budget was not distinguished from explicit zero: %+v", row)
+	}
+	if row := rows[instance]; row.State != "configured" || row.Value != "8796093022207" {
+		t.Errorf("largest supported budget was not reported: %+v", row)
+	}
+	t.Setenv(project, "0")
+	if row := instanceSettingsByKey(FromEnv())[project]; row.State != "configured" || row.Value != "0" {
+		t.Errorf("explicit zero budget was not reported: %+v", row)
+	}
+}
+
+func instanceSettingsByKey(cfg Config) map[string]InstanceSetting {
+	rows := make(map[string]InstanceSetting)
+	for _, row := range cfg.InstanceInventory() {
+		rows[row.Key] = row
+	}
+	return rows
 }

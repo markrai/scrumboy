@@ -25,6 +25,7 @@ export default defineConfig({
     "scripts/todo-codepoint-dialog.playwright.ts",
     "scripts/logout-return-to-origin.playwright.ts",
     "scripts/service-account-auto-join.playwright.ts",
+    "scripts/instance-config.playwright.ts",
   ],
   outputDir: path.join(os.tmpdir(), "scrumboy-web-playwright-results"),
   reporter: "line",

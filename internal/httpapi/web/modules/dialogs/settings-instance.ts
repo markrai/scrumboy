@@ -160,6 +160,7 @@ export function bindInstanceTab({ signal, isAllowed }) {
     const clear = () => {
         generation++;
         view = null;
+        body.replaceChildren();
         root.replaceChildren();
     };
     signal.addEventListener('abort', clear, { once: true });

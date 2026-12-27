@@ -24,6 +24,10 @@ In Full Mode, the system Owner can open **Settings → Instance** from the top-l
 
 In Full Mode, an authenticated human system Owner can inspect the running instance through the read-only `GET /api/admin/instance/config` endpoint. The response is not cached. It contains an explicit allowlist of server runtime variables, parsed values where safe, environment presence, provenance and configuration states, plus effective service capabilities. Sensitive credentials, paths, internal addresses, unapproved strings and raw environment values are not returned. SQLite mode values are requested startup settings, not live PRAGMA verification. Service readiness is local configuration readiness, not a network connectivity test; direct TLS does not describe external reverse-proxy TLS. Environment provenance is limited to what the process received, not the originating deployment file. Build helpers and separate CLI environment variables are outside this runtime inventory.
 
+The Instance tab shows individual environment settings. Aggregate capabilities are available through the Owner API and are excluded from Settings search and filter counts.
+
+The inspector validates local OIDC issuer and callback URL syntax without contacting the provider. This reporting leaves existing sign-in and local-authentication policy in effect. Storage budgets that overflow the runtime byte conversion are marked invalid alongside the effective value. The existing runtime conversion still applies.
+
 ## Quick reference
 
 Defaults below are Scrumboy's built-in defaults unless otherwise noted. Docker/Compose or helper tooling may override some values for a particular environment. Details for each category follow later in this document.

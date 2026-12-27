@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -134,13 +135,17 @@ func (r *envReader) trustProxyFromEnv() bool {
 	return r.optInFeatureEnabledFromEnv("SCRUMBOY_TRUST_PROXY")
 }
 
-func (r *envReader) exactFlag(key, enabledValue string, fold bool) bool {
+func (r *envReader) exactFlag(key, enabledValue, disabledValue string, fold bool) bool {
 	v := r.text(key)
 	if fold {
 		v = strings.ToLower(v)
 	}
-	if v == "" {
+	switch v {
+	case "":
 		r.mark(key, "default", false)
+	case enabledValue, disabledValue:
+	default:
+		r.mark(key, "environment", true)
 	}
 	return v == enabledValue
 }
@@ -238,6 +243,10 @@ func (r *envReader) assetBudgetBytesFromEnv(key string, defaultMB int) int64 {
 	if mb < 0 {
 		r.mark(key, "fallback", true)
 		mb = defaultMB
+	}
+	if int64(mb) > math.MaxInt64>>20 {
+		// Flag overflow for the inspector while preserving the runtime conversion.
+		r.mark(key, "environment", true)
 	}
 	return int64(mb) << 20
 }

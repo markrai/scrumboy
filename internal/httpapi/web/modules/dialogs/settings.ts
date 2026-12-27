@@ -18,6 +18,7 @@ import { clearBoardPrefetchCache } from '../views/board-prefetch-cache.js';
 import { processWallpaperFileForUpload } from '../utils.js';
 import {
   getSlug,
+  getRoute,
   getTagsFromUrl,
   getSearch,
   getSprintIdFromUrl,
@@ -32,6 +33,7 @@ import {
   getTagColors,
   getUser,
   getAuthStatusAvailable,
+  getAuthStatusChecked,
   getOidcEnabled,
   getLocalAuthEnabled,
   getPushConfigured,
@@ -55,6 +57,7 @@ import { bindGitHubSettingsTab } from './settings-github.js';
 import { bindAutomationTab, renderAutomationTabShell } from './settings-automations.js';
 import { isPublicBoardAccess } from '../state/board-access.js';
 import {
+  onSettingsContextChange,
   setSettingsProjectId,
   setSettingsActiveTab,
   setTagColors,
@@ -1520,7 +1523,8 @@ export async function renderSettingsModal(options?: { skipProfileRefetch?: boole
   // A public read-only board grants no project settings surface: no board
   // tags, charts, project tabs, tag colors, or backup, and no member requests.
   const publicBoardView = isPublicBoardAccess(getBoardAccess());
-  const instanceTabAllowed = () => canShowInstanceTab(getAuthStatusAvailable(), getUser()?.systemRole, getSlug(), isPublicBoardAccess(getBoardAccess()));
+  const instanceTabAllowed = () => getAuthStatusChecked() !== false &&
+    canShowInstanceTab(getAuthStatusAvailable(), getUser()?.systemRole, getSlug(), isPublicBoardAccess(getBoardAccess()));
 
   if (publicBoardView) {
     setSettingsProjectId(null);
@@ -1629,13 +1633,14 @@ export async function renderSettingsModal(options?: { skipProfileRefetch?: boole
   }
 
   // Fetch full user profile (including avatar) when Profile tab is shown (skip when re-rendering after avatar change)
-  if (showProfileTab && getUser() && !options?.skipProfileRefetch) {
+  const profileUser = getUser();
+  if (showProfileTab && profileUser && !options?.skipProfileRefetch) {
     const profileRefetchVersion = ++settingsProfileRefetchVersion;
     settingsProfileRefetchController?.abort();
     settingsProfileRefetchController = new AbortController();
     try {
       const me = await apiFetch<User>("/api/me", { signal: settingsProfileRefetchController.signal });
-      if (me && profileRefetchVersion === settingsProfileRefetchVersion) {
+      if (me && profileRefetchVersion === settingsProfileRefetchVersion && getUser() === profileUser && getAuthStatusAvailable()) {
         setUser(me);
       }
     } catch {
@@ -2195,11 +2200,20 @@ export async function renderSettingsModal(options?: { skipProfileRefetch?: boole
   }
   setKeybindingsCaptureListening(false);
   settingsAbortController?.abort();
-  settingsAbortController = new AbortController();
-  const signal = settingsAbortController.signal;
+  const settingsBinding = new AbortController();
+  settingsAbortController = settingsBinding;
+  const signal = settingsBinding.signal;
   if (getSettingsActiveTab() === "instance" && showInstanceTab) {
     const ownerId = getUser()?.id;
-    bindInstanceTab({ signal, isAllowed: () => instanceTabAllowed() && getSettingsActiveTab() === "instance" && getUser()?.id === ownerId });
+    const route = getRoute();
+    const isAllowed = () => instanceTabAllowed() && getUser()?.id === ownerId &&
+      getRoute() === route && getSettingsActiveTab() === "instance";
+    onSettingsContextChange(() => {
+      if (isAllowed()) return;
+      settingsBinding.abort();
+      (settingsDialog as HTMLDialogElement).close();
+    }, signal);
+    bindInstanceTab({ signal, isAllowed });
   }
   if (getSettingsActiveTab() === 'integrations' && showUsersTab) {
     const target = document.getElementById('githubSettingsRoot');

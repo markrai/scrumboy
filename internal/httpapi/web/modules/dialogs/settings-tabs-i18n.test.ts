@@ -944,6 +944,71 @@ describe('settings tabs i18n (charts, sprints, workflow, tag colors)', () => {
     expect(apiFetchMock.mock.calls.filter(call => call[0] === endpoint)).toHaveLength(1);
   });
 
+  const instanceOwner = { id: 1, name: 'Owner', systemRole: 'owner' };
+  const instanceEndpoint = '/api/admin/instance/config';
+  const instanceResponse = {
+    settings: [{
+      key: 'SCRUMBOY_WALL_ENABLED', category: 'features', label: 'Wall', description: 'Enable the Wall.',
+      sensitivity: 'value', state: 'disabled', source: 'environment', present: true, value: 'false',
+    }],
+    capabilities: [],
+  };
+
+  it.each([
+    ['another Owner', (state: typeof import('../state/mutations.js')) => state.setUser({ ...instanceOwner, id: 2 })],
+    ['a regular user', (state: typeof import('../state/mutations.js')) => state.setUser({ ...instanceOwner, id: 2, systemRole: 'user' })],
+    ['role loss', (state: typeof import('../state/mutations.js')) => state.setUser({ ...instanceOwner, systemRole: 'admin' })],
+    ['logout', (state: typeof import('../state/mutations.js')) => state.setUser(null)],
+    ['auth unavailable', (state: typeof import('../state/mutations.js')) => state.setAuthStatusAvailable(false)],
+    ['auth recheck', (state: typeof import('../state/mutations.js')) => state.setAuthStatusChecked(false)],
+    ['navigation', (state: typeof import('../state/mutations.js')) => state.setRoute('boardBySlug')],
+  ] as const)('clears a rendered Instance view immediately on %s', async (_transition, apply) => {
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/me') return instanceOwner;
+      if (url === '/api/tags/mine') return [];
+      if (url === instanceEndpoint) return instanceResponse;
+      throw new Error('unexpected apiFetch url: ' + url);
+    });
+    const { i18n } = await setupSettingsView({ activeTab: 'instance', user: instanceOwner });
+    const state = await import('../state/mutations.js');
+    const body = document.querySelector('[data-instance-body]');
+    expect(document.querySelector('[data-instance-row]')).not.toBeNull();
+    state.setUser({ ...instanceOwner, name: 'Updated profile' });
+    expect(document.querySelector('[data-instance-row]')).not.toBeNull();
+
+    apply(state);
+    expect(document.querySelector('[data-instance-row]')).toBeNull();
+    expect(body?.textContent).toBe('');
+    expect(document.querySelector('#settingsDialog[open]')).toBeNull();
+    await i18n.setLocale('de');
+    expect(document.querySelector('[data-instance-row]')).toBeNull();
+    expect(apiFetchMock.mock.calls.filter(call => call[0] === instanceEndpoint)).toHaveLength(1);
+  });
+
+  it('aborts a pending Instance response on identity change and rejects a late result', async () => {
+    let complete: (value: typeof instanceResponse) => void = () => {};
+    const pending = new Promise<typeof instanceResponse>(resolve => { complete = resolve; });
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/me') return instanceOwner;
+      if (url === '/api/tags/mine') return [];
+      if (url === instanceEndpoint) return pending;
+      throw new Error('unexpected apiFetch url: ' + url);
+    });
+    const { i18n } = await setupSettingsView({ activeTab: 'instance', user: instanceOwner });
+    const state = await import('../state/mutations.js');
+    const request = apiFetchMock.mock.calls.find(call => call[0] === instanceEndpoint);
+    expect(request?.[1].signal.aborted).toBe(false);
+
+    state.setUser({ ...instanceOwner, id: 2 });
+    expect(request?.[1].signal.aborted).toBe(true);
+    state.setUser(instanceOwner);
+    complete(instanceResponse);
+    await flushPromises();
+    await i18n.setLocale('de');
+    expect(document.querySelector('[data-instance-row]')).toBeNull();
+    expect(apiFetchMock.mock.calls.filter(call => call[0] === instanceEndpoint)).toHaveLength(1);
+  });
+
   it.each([
     { role: 'admin', slug: null },
     { role: 'user', slug: null },

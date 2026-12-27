@@ -193,13 +193,13 @@ func FromEnv() Config {
 		OIDCClientID:            r.text("SCRUMBOY_OIDC_CLIENT_ID"),
 		OIDCClientSecret:        r.text("SCRUMBOY_OIDC_CLIENT_SECRET"),
 		OIDCRedirectURL:         r.text("SCRUMBOY_OIDC_REDIRECT_URL"),
-		OIDCLocalAuthDisabled:   r.exactFlag("SCRUMBOY_OIDC_LOCAL_AUTH_DISABLED", "true", true),
+		OIDCLocalAuthDisabled:   r.exactFlag("SCRUMBOY_OIDC_LOCAL_AUTH_DISABLED", "true", "false", true),
 		OIDCAllowedEmailDomains: r.oidcAllowedEmailDomainsFromEnv(),
 
 		VAPIDPublicKey:  r.text("SCRUMBOY_VAPID_PUBLIC_KEY"),
 		VAPIDPrivateKey: r.text("SCRUMBOY_VAPID_PRIVATE_KEY"),
 		VAPIDSubscriber: NormalizeVAPIDSubscriber(r.text("SCRUMBOY_VAPID_SUBSCRIBER")),
-		PushDebug:       r.exactFlag("SCRUMBOY_DEBUG_PUSH", "1", false),
+		PushDebug:       r.exactFlag("SCRUMBOY_DEBUG_PUSH", "1", "0", false),
 
 		WallEnabled:          r.wallEnabledFromEnv(),
 		MarkdownNotesEnabled: markdownNotesEnabled,
@@ -221,7 +221,7 @@ func FromEnv() Config {
 		SMTPPassword:     r.text("SCRUMBOY_SMTP_PASSWORD"),
 		SMTPFrom:         r.text("SCRUMBOY_SMTP_FROM"),
 		SMTPTLSMode:      r.smtpTLSMode(),
-		SMTPDebug:        r.exactFlag("SCRUMBOY_SMTP_DEBUG", "1", false),
+		SMTPDebug:        r.exactFlag("SCRUMBOY_SMTP_DEBUG", "1", "0", false),
 
 		PublicBaseURL:   r.publicURL(),
 		TrustProxy:      r.trustProxyFromEnv(),

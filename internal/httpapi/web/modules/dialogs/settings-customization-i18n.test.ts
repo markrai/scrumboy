@@ -190,6 +190,7 @@ const enCatalog = {
   'settings.language.selectLabel': 'Language',
   'settings.tabs.profile': 'Profile',
   'settings.tabs.users': 'Users',
+  'settings.tabs.instance': 'Instance',
   'settings.tabs.sprints': 'Sprints',
   'settings.tabs.workflow': 'Workflow',
   'settings.tabs.customization': 'Customization',

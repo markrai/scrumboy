@@ -1,8 +1,11 @@
 package config
 
 import (
+	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 type InstanceSetting struct {
@@ -26,6 +29,12 @@ func (c Config) InstanceInventory() []InstanceSetting {
 }
 
 func buildInstanceInventory(c Config, r *envReader, mermaidRequested, allowAllRequested bool) []InstanceSetting {
+	if c.OIDCIssuer != "" && !validOIDCInventoryURL(c.OIDCIssuerCanonical, true) {
+		r.mark("SCRUMBOY_OIDC_ISSUER", "environment", true)
+	}
+	if c.OIDCRedirectURL != "" && !validOIDCInventoryURL(c.OIDCRedirectURL, false) {
+		r.mark("SCRUMBOY_OIDC_REDIRECT_URL", "environment", true)
+	}
 	base := func(key, category, label, description, sensitivity string) InstanceSetting {
 		input := r.inputs[key]
 		return InstanceSetting{
@@ -70,6 +79,9 @@ func buildInstanceInventory(c Config, r *envReader, mermaidRequested, allowAllRe
 		}
 		if row.Value == "" {
 			row.Sensitivity = "restricted"
+			row.Default = ""
+			row.State = "invalid"
+			row.Reason = "invalid_input"
 		}
 		return finish(row)
 	}
@@ -110,9 +122,9 @@ func buildInstanceInventory(c Config, r *envReader, mermaidRequested, allowAllRe
 		hidden("SCRUMBOY_VAPID_SUBSCRIBER", "notifications", "VAPID subscriber", c.VAPIDSubscriber != "", "restricted", "Optional Web Push contact."),
 		flag("SCRUMBOY_ATTACHMENTS_ENABLED", "attachments_storage", "Project attachments", c.AttachmentsEnabled, true, "Enable interactive project attachments."),
 		flag("SCRUMBOY_ATTACHMENT_ALLOW_ALL_TYPES", "attachments_storage", "Unrestricted attachment types", allowAllRequested, false, "Requires attachments; permits arbitrary file types."),
-		number("SCRUMBOY_ATTACHMENT_MAX_MB", "attachments_storage", "Maximum attachment size", c.AttachmentMaxBytes >> 20, 10, "MiB", "Maximum interactive upload size per file."),
-		number("SCRUMBOY_ASSET_PROJECT_BUDGET_MB", "attachments_storage", "Project storage budget", c.AssetProjectBudgetBytes >> 20, 1024, "MiB", "Shared asset and attachment budget per project; zero disables the budget."),
-		number("SCRUMBOY_ASSET_INSTANCE_BUDGET_MB", "attachments_storage", "Instance storage budget", c.AssetInstanceBudgetBytes >> 20, 10240, "MiB", "Shared asset and attachment budget per instance; zero disables the budget."),
+		number("SCRUMBOY_ATTACHMENT_MAX_MB", "attachments_storage", "Maximum attachment size", c.AttachmentMaxBytes>>20, 10, "MiB", "Maximum interactive upload size per file."),
+		number("SCRUMBOY_ASSET_PROJECT_BUDGET_MB", "attachments_storage", "Project storage budget", c.AssetProjectBudgetBytes>>20, 1024, "MiB", "Shared asset and attachment budget per project; zero disables the budget."),
+		number("SCRUMBOY_ASSET_INSTANCE_BUDGET_MB", "attachments_storage", "Instance storage budget", c.AssetInstanceBudgetBytes>>20, 10240, "MiB", "Shared asset and attachment budget per instance; zero disables the budget."),
 		hidden("SCRUMBOY_GITHUB_APP_ID", "integrations", "GitHub App ID", c.GitHubAppID != "", "restricted", "Manual GitHub App identifier."),
 		hidden("SCRUMBOY_GITHUB_APP_PRIVATE_KEY_FILE", "integrations", "GitHub private key file", c.GitHubAppPrivateKeyFile != "", "secret", "Path to manual GitHub App credential."),
 		hidden("SCRUMBOY_GITHUB_APP_SLUG", "integrations", "GitHub App slug", c.GitHubAppSlug != "", "restricted", "Optional GitHub App slug."),
@@ -136,4 +148,28 @@ func buildInstanceInventory(c Config, r *envReader, mermaidRequested, allowAllRe
 		flag("SCRUMBOY_SMTP_DEBUG", "diagnostics", "SMTP debug logging", c.SMTPDebug, false, "Enable mail delivery debug logging."),
 		hidden("SCRUMBOY_ABUSE_POLICY_FILE", "diagnostics", "Abuse policy file", c.AbusePolicyFile != "", "restricted", "Optional abuse protection policy; unset uses built-in defaults."),
 	}
+}
+
+// validOIDCInventoryURL checks local URI syntax only. It also accepts HTTP,
+// which the authentication implementation supports for local deployments.
+func validOIDCInventoryURL(value string, issuer bool) bool {
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" ||
+		u.User != nil || strings.Contains(value, "#") || strings.IndexFunc(value, unicode.IsSpace) >= 0 ||
+		strings.HasSuffix(u.Host, ":") || (issuer && (u.ForceQuery || u.RawQuery != "")) {
+		return false
+	}
+	if strings.HasPrefix(u.Host, "[") {
+		addr, err := netip.ParseAddr(u.Hostname())
+		if err != nil || !addr.Is6() {
+			return false
+		}
+	} else if strings.Contains(u.Hostname(), ":") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		return err == nil && n >= 1 && n <= 65535
+	}
+	return true
 }

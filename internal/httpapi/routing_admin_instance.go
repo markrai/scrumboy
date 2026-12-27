@@ -17,7 +17,7 @@ type instanceCapability struct {
 
 type instanceConfigResponse struct {
 	Settings     []config.InstanceSetting `json:"settings"`
-	Capabilities []instanceCapability    `json:"capabilities"`
+	Capabilities []instanceCapability     `json:"capabilities"`
 }
 
 func (s *Server) handleAdminInstanceConfig(w http.ResponseWriter, r *http.Request) {
@@ -140,9 +140,21 @@ func (s *Server) instanceConfigView() instanceConfigResponse {
 		}
 		capabilities = append(capabilities, c)
 	}
-	oidcAttempted := configured("SCRUMBOY_OIDC_ISSUER") || configured("SCRUMBOY_OIDC_CLIENT_ID") ||
-		configured("SCRUMBOY_OIDC_CLIENT_SECRET") || configured("SCRUMBOY_OIDC_REDIRECT_URL")
-	capability("oidc", s.oidcService != nil, oidcAttempted, "requires_complete_oidc", "")
+	oidc := instanceCapability{Key: "oidc", State: "not_configured"}
+	for _, key := range []string{"SCRUMBOY_OIDC_ISSUER", "SCRUMBOY_OIDC_REDIRECT_URL", "SCRUMBOY_OIDC_CLIENT_ID", "SCRUMBOY_OIDC_CLIENT_SECRET"} {
+		row := byKey[key]
+		if row != nil && row.State == "invalid" {
+			oidc.State, oidc.Reason = "invalid", "invalid_input"
+			break
+		}
+		if configured(key) {
+			oidc.State, oidc.Reason = "blocked", "requires_complete_oidc"
+		}
+	}
+	if oidc.State != "invalid" && s.oidcService != nil {
+		oidc.State, oidc.Reason = "enabled", ""
+	}
+	capabilities = append(capabilities, oidc)
 	smtpAttempted := configured("SCRUMBOY_SMTP_HOST") || configured("SCRUMBOY_SMTP_FROM") || present("SCRUMBOY_SMTP_PORT")
 	capability("smtp", s.smtpConfigured, smtpAttempted, "requires_valid_smtp", "")
 	capability("email_notifications", s.smtpConfigured && s.publicBaseURL != "", smtpAttempted, "requires_smtp_and_public_url", "")

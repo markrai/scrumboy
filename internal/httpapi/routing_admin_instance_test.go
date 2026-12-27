@@ -3,10 +3,14 @@ package httpapi
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"scrumboy/internal/config"
+	"scrumboy/internal/oidc"
+	"scrumboy/internal/store"
 )
 
 func TestAdminInstanceConfig(t *testing.T) {
@@ -116,5 +120,93 @@ func TestAdminInstanceConfigAnonymous(t *testing.T) {
 	resp, _ := doJSON(t, newCookieClient(t), http.MethodGet, ts.URL+"/api/admin/instance/config", nil, nil)
 	if resp.StatusCode != http.StatusNotFound || resp.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("anonymous GET: status=%d", resp.StatusCode)
+	}
+}
+
+func TestAdminInstanceConfigOIDCReadiness(t *testing.T) {
+	var discoveryRequests atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		discoveryRequests.Add(1)
+		http.NotFound(w, r)
+	}))
+	defer provider.Close()
+	const identifier = "inst3r-oidc-client-id"
+	const secret = "inst3r-oidc-client-secret"
+	const validCallback = "http://127.0.0.1:8080/api/auth/oidc/callback?mode=fixture"
+	for _, tc := range []struct {
+		name, issuer, redirect, localAuthDisabled, state, invalidKey, localState string
+	}{
+		{"unset", "", "", "", "not_configured", "", "disabled"},
+		{"incomplete", provider.URL, "", "true", "blocked", "", "blocked"},
+		{"invalid issuer", "inst3r-issuer-is-not-a-url", validCallback, "", "invalid", "SCRUMBOY_OIDC_ISSUER", "disabled"},
+		{"invalid issuer with local auth disabled", provider.URL + "/realm?query=1", validCallback, "true", "invalid", "SCRUMBOY_OIDC_ISSUER", "enabled"},
+		{"invalid redirect", provider.URL, "/api/auth/oidc/callback", "true", "invalid", "SCRUMBOY_OIDC_REDIRECT_URL", "enabled"},
+		{"redirect fragment", provider.URL, validCallback + "#fragment", "", "invalid", "SCRUMBOY_OIDC_REDIRECT_URL", "disabled"},
+		{"valid loopback", provider.URL + "/realm/", validCallback, "", "enabled", "", "disabled"},
+		{"valid HTTPS and local auth disabled", "https://oidc-fixture.invalid/realm", "https://[::1]:8443/callback", "true", "enabled", "", "enabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DATA_DIR", t.TempDir())
+			t.Setenv("SQLITE_PATH", "")
+			t.Setenv("SCRUMBOY_OIDC_ISSUER", tc.issuer)
+			t.Setenv("SCRUMBOY_OIDC_REDIRECT_URL", tc.redirect)
+			t.Setenv("SCRUMBOY_OIDC_LOCAL_AUTH_DISABLED", tc.localAuthDisabled)
+			clientID, clientSecret := identifier, secret
+			if tc.state == "not_configured" {
+				clientID, clientSecret = "", ""
+			}
+			t.Setenv("SCRUMBOY_OIDC_CLIENT_ID", clientID)
+			t.Setenv("SCRUMBOY_OIDC_CLIENT_SECRET", clientSecret)
+			cfg := config.FromEnv()
+			opts := Options{ScrumboyMode: "full", InstanceConfig: cfg.InstanceInventory()}
+			if cfg.OIDCEnabled() {
+				opts.OIDCService = oidc.New(oidc.Config{
+					IssuerCanonical: cfg.OIDCIssuerCanonical, RedirectURL: cfg.OIDCRedirectURL,
+					ClientID: cfg.OIDCClientID, ClientSecret: cfg.OIDCClientSecret,
+					LocalAuthDisabled: cfg.OIDCLocalAuthDisabled,
+				})
+			}
+			ts, sqlDB, cleanup := newTestHTTPServerWithOptions(t, opts)
+			defer cleanup()
+			st := store.New(sqlDB, nil)
+			owner, err := st.BootstrapUser(t.Context(), "owner@fixture.test", "password123", "Owner")
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := newCookieClient(t)
+			replaceOIDCSessionCookie(t, client, ts, st, owner.ID)
+
+			var view instanceConfigResponse
+			resp, body := doJSON(t, client, http.MethodGet, ts.URL+"/api/admin/instance/config", nil, &view)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("inspector HTTP status = %d", resp.StatusCode)
+			}
+			if view.Capabilities[0].Key != "oidc" || view.Capabilities[0].State != tc.state {
+				t.Fatalf("OIDC capability = %+v, want %s", view.Capabilities[0], tc.state)
+			}
+			if tc.invalidKey != "" && view.Capabilities[0].Reason != "invalid_input" {
+				t.Fatalf("invalid OIDC must report a bounded reason: %+v", view.Capabilities[0])
+			}
+			for _, row := range view.Settings {
+				switch row.Key {
+				case tc.invalidKey:
+					if row.State != "invalid" || row.Reason != "invalid_input" {
+						t.Errorf("%s did not report an invalid URI", row.Key)
+					}
+				case "SCRUMBOY_OIDC_LOCAL_AUTH_DISABLED":
+					if row.State != tc.localState {
+						t.Errorf("local auth disabled row = %s, want %s", row.State, tc.localState)
+					}
+				}
+			}
+			for _, value := range []string{tc.issuer, tc.redirect, identifier, secret} {
+				if value != "" && strings.Contains(string(body), value) {
+					t.Fatal("OIDC data was serialized by the inspector")
+				}
+			}
+		})
+	}
+	if got := discoveryRequests.Load(); got != 0 {
+		t.Fatalf("inspector reached the local OIDC provider %d times", got)
 	}
 }
