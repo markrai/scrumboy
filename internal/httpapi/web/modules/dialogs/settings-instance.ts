@@ -182,15 +182,18 @@ export function bindInstanceTab({ signal, isAllowed }) {
         const list = root.querySelector('[data-instance-list]');
         if (!list)
             return;
-        const all = [...view.capabilities, ...view.settings];
-        const matches = (row, label, extra) => {
-            const matchesFilter = filter === 'all' || (filter === 'inactive' ? inactive(row) : !inactive(row));
+        root.querySelector('[data-instance-search]')?.toggleAttribute('data-instance-search-active', query !== '');
+        const matchesSearch = (row, label, extra) => {
             const haystack = [row.key, label, extra, localized('state.' + row.state), row.source ? localized('source.' + row.source) : ''].join(' ').toLocaleLowerCase();
-            return matchesFilter && haystack.includes(query);
+            return haystack.includes(query);
         };
+        const matchesFilter = row => filter === 'all' || (filter === 'inactive' ? inactive(row) : !inactive(row));
+        const matchingCapabilities = view.capabilities.filter(row => matchesSearch(row, capabilityLabel(row.key), reasonLabel(row.reason)));
+        const matchingSettings = view.settings.filter(row => matchesSearch(row, row.label, row.description + ' ' + localized('category.' + row.category) + ' ' + reasonLabel(row.reason)));
+        const all = [...matchingCapabilities, ...matchingSettings];
         const open = new Set(Array.from(list.querySelectorAll('details[open]'), element => element.getAttribute('data-instance-row')));
-        const capabilities = view.capabilities.filter(row => matches(row, capabilityLabel(row.key), reasonLabel(row.reason)));
-        const settings = view.settings.filter(row => matches(row, row.label, row.description + ' ' + localized('category.' + row.category) + ' ' + reasonLabel(row.reason)));
+        const capabilities = matchingCapabilities.filter(matchesFilter);
+        const settings = matchingSettings.filter(matchesFilter);
         const groups = [];
         if (capabilities.length)
             groups.push(groupHeading(localized('capabilities')) + capabilities.map(capabilityRow).join(''));

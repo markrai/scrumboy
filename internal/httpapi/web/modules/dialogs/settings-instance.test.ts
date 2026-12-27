@@ -140,6 +140,52 @@ describe('Settings Instance tab', () => {
     expect(apiFetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('updates all filter counts from the search independently of the selected filter', async () => {
+    apiFetchMock.mockResolvedValue(fixture);
+    mount();
+    await settle();
+    const counts = () => ['inactive', 'active', 'all'].map(key =>
+      root().querySelector('[data-instance-count="' + key + '"]')?.textContent);
+    expect(counts()).toEqual(['(3)', '(3)', '(6)']);
+    search('  SMTP  ');
+    expect(counts()).toEqual(['(1)', '(1)', '(2)']);
+    expect(root().querySelector('[data-instance-capability="smtp"]')).not.toBeNull();
+    expect(row('SCRUMBOY_SMTP_PASSWORD')).toBeNull();
+    clickFilter('active');
+    expect(counts()).toEqual(['(1)', '(1)', '(2)']);
+    expect(root().querySelector('[data-instance-capability="smtp"]')).toBeNull();
+    expect(row('SCRUMBOY_SMTP_PASSWORD')).not.toBeNull();
+    clickFilter('all');
+    expect(counts()).toEqual(['(1)', '(1)', '(2)']);
+    expect(root().querySelectorAll('[data-instance-row], [data-instance-capability]')).toHaveLength(2);
+    search('no such setting');
+    expect(counts()).toEqual(['(0)', '(0)', '(0)']);
+    search('');
+    expect(counts()).toEqual(['(3)', '(3)', '(6)']);
+    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks the search as active until its effective query is cleared, even after blur', async () => {
+    apiFetchMock.mockResolvedValue(fixture);
+    mount();
+    await settle();
+    const input = root().querySelector<HTMLInputElement>('[data-instance-search]')!;
+    expect(input.hasAttribute('data-instance-search-active')).toBe(false);
+    input.focus();
+    search('smtp');
+    expect(input.hasAttribute('data-instance-search-active')).toBe(true);
+    input.blur();
+    clickFilter('all');
+    expect(input.hasAttribute('data-instance-search-active')).toBe(true);
+    search('no such setting');
+    expect(input.hasAttribute('data-instance-search-active')).toBe(true);
+    search('   ');
+    expect(input.hasAttribute('data-instance-search-active')).toBe(false);
+    search('smtp');
+    search('');
+    expect(input.hasAttribute('data-instance-search-active')).toBe(false);
+  });
+
   it('shows dependency, requested value, provenance and environment presence in expandable details', async () => {
     apiFetchMock.mockResolvedValue(fixture);
     mount();
