@@ -9796,6 +9796,29 @@ button.omni-tag-pill:focus-visible {
     align-items: stretch;
   }
 
+  .settings-instance__filters {
+    display: grid;
+    align-items: stretch;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    flex: 1 1 100%;
+    min-width: 0;
+    gap: clamp(4px, 1.5vw, 8px);
+  }
+
+  .settings-instance__filter {
+    min-width: 0;
+    min-height: 44px;
+    padding: 6px clamp(3px, 1.5vw, 8px);
+    font-size: clamp(0.6875rem, 3.3vw, 0.8125rem);
+    line-height: 1.25;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .settings-instance__filter [data-instance-count] {
+    white-space: nowrap;
+  }
+
   .settings-instance__search {
     flex-basis: 100%;
   }
