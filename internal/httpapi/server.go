@@ -59,6 +59,8 @@ type MCPHandler interface {
 }
 
 type Options struct {
+	InstanceConfig []config.InstanceSetting
+	InstanceTLS    bool
 	Logger              *log.Logger
 	MaxRequestBody      int64
 	MaxTrelloImportBody int64
@@ -207,6 +209,8 @@ type Options struct {
 }
 
 type Server struct {
+	instanceConfig []config.InstanceSetting
+	instanceTLS    bool
 	store                         storeAPI
 	boardReads                    *boardapp.ReadService
 	projectCreations              *projectapp.RESTDurableCreationService
@@ -830,6 +834,8 @@ func NewServer(st storeAPI, opts Options) *Server {
 	}
 
 	server := &Server{
+		instanceConfig:                append([]config.InstanceSetting(nil), opts.InstanceConfig...),
+		instanceTLS:                   opts.InstanceTLS,
 		store:                         st,
 		creatorNotificationAuthorizer: creatorNotificationAuthorizer,
 		boardReads: boardapp.NewReadService(boardapp.ReadServiceDependencies{

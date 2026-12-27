@@ -13,6 +13,10 @@ import (
 )
 
 func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request, rest []string) {
+	if len(rest) == 2 && rest[0] == "instance" && rest[1] == "config" {
+		s.handleAdminInstanceConfig(w, r)
+		return
+	}
 	// Admin endpoints require authentication and admin/owner role
 	// Authorization matrix:
 	// | Action                | Owner | Admin | User |

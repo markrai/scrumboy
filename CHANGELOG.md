@@ -2,6 +2,12 @@
 
 > **Upgrades:** No breaking changes for **3.7.0 ≤ v ≤ 3.42.x** unless noted below. Notable upgrade impact: **3.22.0** (MCP/OAuth), **3.24.0** (MCP tool names), **3.26.0** (MCP project tags), **3.29.0** (MCP JSON-RPC error/`board_get` identity), **3.30.0** (reversible per-project sprint capability), **3.31.0** (per-project priority tiers), **3.33.0** (Agenda ICS feeds need `SCRUMBOY_ENCRYPTION_KEY`), **3.33.12** (webhook destinations must be publicly routable), **3.35.0** (backup format 1.2; Trello closed-card titles), **3.41.0** (`.sbz` archive format 1.4; older versions cannot import new archives) - see those releases.
 
+## [3.50.0] - 2026-12-27
+
+### Added
+
+- **Instance configuration inspector** - Full Mode system Owners can inspect 52 runtime environment settings in Settings → Instance, with search, active/inactive filters, effective values, defaults, configuration states and provenance. The read-only Owner API also reports aggregate service capabilities. Credentials, restricted strings and raw environment values are not exposed. Invalid settings and local readiness are reported without changing runtime configuration or contacting external providers.
+
 ## [3.49.4] - 2026-12-25
 
 ### Security

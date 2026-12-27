@@ -911,6 +911,125 @@ describe('settings tabs i18n (charts, sprints, workflow, tag colors)', () => {
     expect(showToastMock).not.toHaveBeenCalled();
   });
 
+  it('shows Instance as a top-level Owner tab and loads configuration only when selected', async () => {
+    const owner = { id: 1, name: 'Owner', systemRole: 'owner' };
+    const endpoint = '/api/admin/instance/config';
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/tags/mine') return [];
+      if (url === '/api/me') return owner;
+      if (url === endpoint) return {
+        settings: [{
+          key: 'SCRUMBOY_WALL_ENABLED', category: 'features', label: 'Wall', description: 'Enable the Wall.',
+          sensitivity: 'value', state: 'disabled', source: 'environment', present: true, value: 'false',
+        }],
+        capabilities: [],
+      };
+      throw new Error('unexpected apiFetch url: ' + url);
+    });
+
+    const { i18n } = await setupSettingsView({ activeTab: 'customization', user: owner });
+    const tabs = Array.from(document.querySelectorAll('.settings-tabs--personal [data-tab]')).map(el => el.getAttribute('data-tab'));
+    expect(tabs).toEqual(['profile', 'users', 'integrations', 'instance', 'customization', 'tag-colors', 'backup']);
+    expect(apiFetchMock.mock.calls.filter(call => call[0] === endpoint)).toHaveLength(0);
+    (document.querySelector('[data-tab="instance"]') as HTMLButtonElement).click();
+    await flushPromises(40);
+    expect(document.querySelector('.settings-tab--active[data-tab="instance"]')).not.toBeNull();
+    expect(document.querySelector('[data-instance-row="SCRUMBOY_WALL_ENABLED"]')).not.toBeNull();
+    expect(apiFetchMock.mock.calls.filter(call => call[0] === endpoint)).toHaveLength(1);
+
+    await i18n.setLocale('de');
+    await flushPromises();
+    expect(document.querySelector('[data-tab="instance"]')?.textContent).toBe(deCatalog['settings.tabs.instance']);
+    expect(document.querySelector('[data-instance-row="SCRUMBOY_WALL_ENABLED"] [data-state]')?.textContent).toBe(deCatalog['settings.instance.state.disabled']);
+    expect(apiFetchMock.mock.calls.filter(call => call[0] === endpoint)).toHaveLength(1);
+  });
+
+  const instanceOwner = { id: 1, name: 'Owner', systemRole: 'owner' };
+  const instanceEndpoint = '/api/admin/instance/config';
+  const instanceResponse = {
+    settings: [{
+      key: 'SCRUMBOY_WALL_ENABLED', category: 'features', label: 'Wall', description: 'Enable the Wall.',
+      sensitivity: 'value', state: 'disabled', source: 'environment', present: true, value: 'false',
+    }],
+    capabilities: [],
+  };
+
+  it.each([
+    ['another Owner', (state: typeof import('../state/mutations.js')) => state.setUser({ ...instanceOwner, id: 2 })],
+    ['a regular user', (state: typeof import('../state/mutations.js')) => state.setUser({ ...instanceOwner, id: 2, systemRole: 'user' })],
+    ['role loss', (state: typeof import('../state/mutations.js')) => state.setUser({ ...instanceOwner, systemRole: 'admin' })],
+    ['logout', (state: typeof import('../state/mutations.js')) => state.setUser(null)],
+    ['auth unavailable', (state: typeof import('../state/mutations.js')) => state.setAuthStatusAvailable(false)],
+    ['auth recheck', (state: typeof import('../state/mutations.js')) => state.setAuthStatusChecked(false)],
+    ['navigation', (state: typeof import('../state/mutations.js')) => state.setRoute('boardBySlug')],
+  ] as const)('clears a rendered Instance view immediately on %s', async (_transition, apply) => {
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/me') return instanceOwner;
+      if (url === '/api/tags/mine') return [];
+      if (url === instanceEndpoint) return instanceResponse;
+      throw new Error('unexpected apiFetch url: ' + url);
+    });
+    const { i18n } = await setupSettingsView({ activeTab: 'instance', user: instanceOwner });
+    const state = await import('../state/mutations.js');
+    const body = document.querySelector('[data-instance-body]');
+    expect(document.querySelector('[data-instance-row]')).not.toBeNull();
+    state.setUser({ ...instanceOwner, name: 'Updated profile' });
+    expect(document.querySelector('[data-instance-row]')).not.toBeNull();
+
+    apply(state);
+    expect(document.querySelector('[data-instance-row]')).toBeNull();
+    expect(body?.textContent).toBe('');
+    expect(document.querySelector('#settingsDialog[open]')).toBeNull();
+    await i18n.setLocale('de');
+    expect(document.querySelector('[data-instance-row]')).toBeNull();
+    expect(apiFetchMock.mock.calls.filter(call => call[0] === instanceEndpoint)).toHaveLength(1);
+  });
+
+  it('aborts a pending Instance response on identity change and rejects a late result', async () => {
+    let complete: (value: typeof instanceResponse) => void = () => {};
+    const pending = new Promise<typeof instanceResponse>(resolve => { complete = resolve; });
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/me') return instanceOwner;
+      if (url === '/api/tags/mine') return [];
+      if (url === instanceEndpoint) return pending;
+      throw new Error('unexpected apiFetch url: ' + url);
+    });
+    const { i18n } = await setupSettingsView({ activeTab: 'instance', user: instanceOwner });
+    const state = await import('../state/mutations.js');
+    const request = apiFetchMock.mock.calls.find(call => call[0] === instanceEndpoint);
+    expect(request?.[1].signal.aborted).toBe(false);
+
+    state.setUser({ ...instanceOwner, id: 2 });
+    expect(request?.[1].signal.aborted).toBe(true);
+    state.setUser(instanceOwner);
+    complete(instanceResponse);
+    await flushPromises();
+    await i18n.setLocale('de');
+    expect(document.querySelector('[data-instance-row]')).toBeNull();
+    expect(apiFetchMock.mock.calls.filter(call => call[0] === instanceEndpoint)).toHaveLength(1);
+  });
+
+  it.each([
+    { role: 'admin', slug: null },
+    { role: 'user', slug: null },
+    { role: 'owner', slug: 'alpha' },
+  ])('hides Instance when the system role or board scope is ineligible ($role, $slug)', async ({ role, slug }) => {
+    const user = { id: 1, name: 'Alex', systemRole: role };
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/me') return user;
+      if (url === '/api/tags/mine' || url === '/api/board/alpha/tags') return [];
+      throw new Error('unexpected apiFetch url: ' + url);
+    });
+    await setupSettingsView({
+      activeTab: 'customization', user, slug,
+      board: slug ? { project: { id: 7 } } : null,
+      projectId: slug ? 7 : null,
+      boardMembers: slug ? MAINTAINER : [],
+    });
+    expect(document.querySelector('[data-tab="instance"]')).toBeNull();
+    expect(apiFetchMock.mock.calls.filter(call => call[0] === '/api/admin/instance/config')).toHaveLength(0);
+  });
+
   it('hides the board tab row when no board-scoped tabs are visible', async () => {
     apiFetchMock.mockImplementation(async (url: string) => {
       if (url === '/api/tags/mine') return [];

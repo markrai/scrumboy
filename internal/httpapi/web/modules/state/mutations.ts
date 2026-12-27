@@ -11,12 +11,23 @@ let dashboardTodoSortUserTouched = false;
 
 const VALID_ROUTES = new Set<RouteName>(['projects', 'dashboard', 'boardBySlug', 'archiveBySlug', 'reset-password', 'login', 'notfound']);
 const VALID_PROJECT_VIEWS = new Set<ProjectView>(['list', 'grid']);
+const settingsContext = new EventTarget();
+
+export function onSettingsContextChange(listener: () => void, signal: AbortSignal): void {
+  settingsContext.addEventListener('change', listener, { signal });
+}
+
+function notifySettingsContextChange(): void {
+  settingsContext.dispatchEvent(new Event('change'));
+}
 
 export function setRoute(name: RouteName): void {
   if (!VALID_ROUTES.has(name)) {
     throw new Error(`Invalid route: ${name}`);
   }
+  if (current.route === name) return;
   current.route = name;
+  notifySettingsContextChange();
 }
 
 export function setProjectId(id: number | null): void {
@@ -24,7 +35,9 @@ export function setProjectId(id: number | null): void {
 }
 
 export function setSlug(slug: string | null): void {
+  if (current.slug === slug) return;
   current.slug = slug;
+  notifySettingsContextChange();
 }
 
 export function setBoard(board: Board | null): void {
@@ -33,6 +46,7 @@ export function setBoard(board: Board | null): void {
 
 export function setBoardAccess(access: BoardAccess | null): void {
   current.boardAccess = access;
+  notifySettingsContextChange();
 }
 
 export function setSearch(search: string): void {
@@ -75,7 +89,11 @@ export function setProjectView(view: ProjectView): void {
 }
 
 export function setUser(user: User | null): void {
+  const previous = current.user;
   current.user = user;
+  if (previous?.id !== user?.id || previous?.systemRole !== user?.systemRole) {
+    notifySettingsContextChange();
+  }
 }
 
 export function setProjects(projects: Project[] | null): void {
@@ -87,11 +105,14 @@ export function setSettingsProjectId(id: number | null): void {
 }
 
 export function setAuthStatusAvailable(available: boolean): void {
+  if (current.authStatusAvailable === available) return;
   current.authStatusAvailable = available;
+  notifySettingsContextChange();
 }
 
 export function setAuthStatusChecked(checked: boolean | undefined): void {
   current._authStatusChecked = checked;
+  if (checked === false) notifySettingsContextChange();
 }
 
 export function setBootstrapAvailable(available: boolean | undefined): void {

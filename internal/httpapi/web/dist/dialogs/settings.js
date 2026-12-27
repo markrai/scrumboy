@@ -9,12 +9,13 @@ import { getStoredWallpaperState, setWallpaperOff, setWallpaperColor, uploadWall
 import { CARDS_PER_LANE_ALLOWED, CARDS_PER_LANE_PREFERENCE_KEY, getDefaultCardsPerLane, setDefaultCardsPerLane, invalidateBoard, usePreferenceLimitOnNextBoardRequest, } from '../orchestration/board-refresh.js';
 import { clearBoardPrefetchCache } from '../views/board-prefetch-cache.js';
 import { processWallpaperFileForUpload } from '../utils.js';
-import { getSlug, getTagsFromUrl, getSearch, getSprintIdFromUrl, getAssigneeFromUrl, getSortFromUrl, getPriorityFromUrl, getBoard, getProjectId, getProjects, getSettingsProjectId, getSettingsActiveTab, getTagColors, getUser, getAuthStatusAvailable, getOidcEnabled, getLocalAuthEnabled, getPushConfigured, getEmailNotifyAvailable, getPushStatus, getBackupImportBtn, getBackupData, getBackupPreview, getTrelloImportBtn, getTrelloImportData, getTrelloImportPreview, getTrelloImportResult, getBoardMembers, getBoardAccess, getPublicProjectsEnabled, getInlineImagesEnabled } from '../state/selectors.js';
+import { getSlug, getRoute, getTagsFromUrl, getSearch, getSprintIdFromUrl, getAssigneeFromUrl, getSortFromUrl, getPriorityFromUrl, getBoard, getProjectId, getProjects, getSettingsProjectId, getSettingsActiveTab, getTagColors, getUser, getAuthStatusAvailable, getAuthStatusChecked, getOidcEnabled, getLocalAuthEnabled, getPushConfigured, getEmailNotifyAvailable, getPushStatus, getBackupImportBtn, getBackupData, getBackupPreview, getTrelloImportBtn, getTrelloImportData, getTrelloImportPreview, getTrelloImportResult, getBoardMembers, getBoardAccess, getPublicProjectsEnabled, getInlineImagesEnabled } from '../state/selectors.js';
 import { bindSharingTab, renderSharingTabShell } from './settings-sharing.js';
+import { bindInstanceTab, canShowInstanceTab, renderInstanceTabShell } from './settings-instance.js';
 import { bindGitHubSettingsTab } from './settings-github.js';
 import { bindAutomationTab, renderAutomationTabShell } from './settings-automations.js';
 import { isPublicBoardAccess } from '../state/board-access.js';
-import { setSettingsProjectId, setSettingsActiveTab, setBackupImportBtn, setBackupData, setBackupPreview, setTrelloImportBtn, setTrelloImportData, setTrelloImportPreview, setTrelloImportResult, setUser, setBoardMembers, } from '../state/mutations.js';
+import { onSettingsContextChange, setSettingsProjectId, setSettingsActiveTab, setBackupImportBtn, setBackupData, setBackupPreview, setTrelloImportBtn, setTrelloImportData, setTrelloImportPreview, setTrelloImportResult, setUser, setBoardMembers, } from '../state/mutations.js';
 import { renderRealBurndownChart, destroyBurndownChart, mountBurndownChart } from '../charts/burndown.js';
 import { emit } from '../events.js';
 import { normalizeSprints } from '../sprints.js';
@@ -367,7 +368,7 @@ function applySettingsLocaleToOpenDialog() {
         refreshSprintDateLabels(tabContentEl);
         return;
     }
-    if (activeTab === "calendar") {
+    if (activeTab === "calendar" || activeTab === "instance") {
         hydrateI18n(tabContentEl);
         return;
     }
@@ -1298,6 +1299,9 @@ export async function renderSettingsModal(options) {
         console.error("Settings dialog content element not found");
         return;
     }
+    if (contentEl.querySelector("#settingsInstanceRoot")) {
+        settingsAbortController?.abort();
+    }
     const dialogWasOpen = !!settingsDialog?.open;
     // Full mode only: show Profile tab (auth status endpoint exists only in full mode).
     const showProfileTab = !!getAuthStatusAvailable();
@@ -1316,6 +1320,8 @@ export async function renderSettingsModal(options) {
     // A public read-only board grants no project settings surface: no board
     // tags, charts, project tabs, tag colors, or backup, and no member requests.
     const publicBoardView = isPublicBoardAccess(getBoardAccess());
+    const instanceTabAllowed = () => getAuthStatusChecked() !== false &&
+        canShowInstanceTab(getAuthStatusAvailable(), getUser()?.systemRole, getSlug(), isPublicBoardAccess(getBoardAccess()));
     if (publicBoardView) {
         setSettingsProjectId(null);
     }
@@ -1430,13 +1436,14 @@ export async function renderSettingsModal(options) {
         setSettingsActiveTab(showProfileTab ? "profile" : "customization");
     }
     // Fetch full user profile (including avatar) when Profile tab is shown (skip when re-rendering after avatar change)
-    if (showProfileTab && getUser() && !options?.skipProfileRefetch) {
+    const profileUser = getUser();
+    if (showProfileTab && profileUser && !options?.skipProfileRefetch) {
         const profileRefetchVersion = ++settingsProfileRefetchVersion;
         settingsProfileRefetchController?.abort();
         settingsProfileRefetchController = new AbortController();
         try {
             const me = await apiFetch("/api/me", { signal: settingsProfileRefetchController.signal });
-            if (me && profileRefetchVersion === settingsProfileRefetchVersion) {
+            if (me && profileRefetchVersion === settingsProfileRefetchVersion && getUser() === profileUser && getAuthStatusAvailable()) {
                 setUser(me);
             }
         }
@@ -1530,6 +1537,10 @@ export async function renderSettingsModal(options) {
         cachedRealBurndownURL = null;
     }
     syncSettingsDialogVersionText();
+    const showInstanceTab = instanceTabAllowed();
+    if (!showInstanceTab && getSettingsActiveTab() === "instance") {
+        setSettingsActiveTab(showProfileTab && getUser() ? "profile" : "customization");
+    }
     const profileHTML = (() => {
         if (!showProfileTab || getSettingsActiveTab() !== "profile")
             return "";
@@ -1952,13 +1963,14 @@ export async function renderSettingsModal(options) {
         ${showProfileTab ? `<button class="settings-tab ${activeSettingsTab === "profile" ? "settings-tab--active" : ""}" data-tab="profile" data-i18n-text="settings.tabs.profile">Profile</button>` : ``}
         ${showUsersTab ? `<button class="settings-tab ${activeSettingsTab === "users" ? "settings-tab--active" : ""}" data-tab="users" data-i18n-text="settings.tabs.users">Users</button>` : ``}
         ${showUsersTab ? `<button class="settings-tab ${activeSettingsTab === "integrations" ? "settings-tab--active" : ""}" data-tab="integrations">GitHub</button>` : ``}
+        ${showInstanceTab ? `<button class="settings-tab ${activeSettingsTab === "instance" ? "settings-tab--active" : ""}" data-tab="instance" data-i18n-text="settings.tabs.instance">${escapeHTML(t("settings.tabs.instance"))}</button>` : ``}
         <button class="settings-tab ${activeSettingsTab === "customization" ? "settings-tab--active" : ""}" data-tab="customization" data-i18n-text="settings.tabs.customization">Customization</button>
         ${publicBoardView ? `` : `<button class="settings-tab ${activeSettingsTab === "tag-colors" ? "settings-tab--active" : ""}" data-tab="tag-colors" data-i18n-text="settings.tabs.tagColors">Tag Colors</button>
         <button class="settings-tab ${activeSettingsTab === "backup" ? "settings-tab--active" : ""}" data-tab="backup" data-i18n-text="settings.tabs.backup">Backup / Delete</button>`}
       </div>
     </div>
     <div class="settings-tab-content" id="settingsTabContent">
-      ${activeSettingsTab === "profile" ? profileHTML + apiTokensHTML : activeSettingsTab === "users" ? usersHTML : activeSettingsTab === "integrations" && showUsersTab ? `<div id="githubSettingsRoot"></div>` : activeSettingsTab === "sprints" ? sprintsHTML : activeSettingsTab === "workflow" ? workflowHTML : activeSettingsTab === "priorities" ? prioritiesHTML : activeSettingsTab === "customFields" && showCustomFieldsTab ? renderCustomFieldsTabShell() : activeSettingsTab === "calendar" ? calendarHTML : activeSettingsTab === "customization" ? customizationHTML : activeSettingsTab === "tag-colors" ? tagColorsContent : activeSettingsTab === "charts" ? chartsContent : activeSettingsTab === "backup" ? renderBackupTabHTML() : activeSettingsTab === "sharing" && showSharingTab ? renderSharingTabShell() : activeSettingsTab === "automations" && showAutomationsTab ? renderAutomationTabShell() : ""}
+      ${activeSettingsTab === "profile" ? profileHTML + apiTokensHTML : activeSettingsTab === "users" ? usersHTML : activeSettingsTab === "integrations" && showUsersTab ? `<div id="githubSettingsRoot"></div>` : activeSettingsTab === "instance" && showInstanceTab ? renderInstanceTabShell() : activeSettingsTab === "sprints" ? sprintsHTML : activeSettingsTab === "workflow" ? workflowHTML : activeSettingsTab === "priorities" ? prioritiesHTML : activeSettingsTab === "customFields" && showCustomFieldsTab ? renderCustomFieldsTabShell() : activeSettingsTab === "calendar" ? calendarHTML : activeSettingsTab === "customization" ? customizationHTML : activeSettingsTab === "tag-colors" ? tagColorsContent : activeSettingsTab === "charts" ? chartsContent : activeSettingsTab === "backup" ? renderBackupTabHTML() : activeSettingsTab === "sharing" && showSharingTab ? renderSharingTabShell() : activeSettingsTab === "automations" && showAutomationsTab ? renderAutomationTabShell() : ""}
     </div>
   `;
     if (!dialogWasOpen) {
@@ -1974,8 +1986,22 @@ export async function renderSettingsModal(options) {
     }
     setKeybindingsCaptureListening(false);
     settingsAbortController?.abort();
-    settingsAbortController = new AbortController();
-    const signal = settingsAbortController.signal;
+    const settingsBinding = new AbortController();
+    settingsAbortController = settingsBinding;
+    const signal = settingsBinding.signal;
+    if (getSettingsActiveTab() === "instance" && showInstanceTab) {
+        const ownerId = getUser()?.id;
+        const route = getRoute();
+        const isAllowed = () => instanceTabAllowed() && getUser()?.id === ownerId &&
+            getRoute() === route && getSettingsActiveTab() === "instance";
+        onSettingsContextChange(() => {
+            if (isAllowed())
+                return;
+            settingsBinding.abort();
+            settingsDialog.close();
+        }, signal);
+        bindInstanceTab({ signal, isAllowed });
+    }
     if (getSettingsActiveTab() === 'integrations' && showUsersTab) {
         const target = document.getElementById('githubSettingsRoot');
         if (target)

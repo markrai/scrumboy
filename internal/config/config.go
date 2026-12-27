@@ -1,10 +1,7 @@
 package config
 
 import (
-	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -133,99 +130,107 @@ type Config struct {
 
 	// Warnings lists configuration values FromEnv did not recognize and how it
 	// treated them, for the caller to log at startup.
-	Warnings []string
+	Warnings          []string
+	instanceInventory []InstanceSetting
 }
 
 func FromEnv() Config {
-	dataDir, dbPath, err := ResolveDataDir("")
+	r := newEnvReader()
+	dataDir, dbPath, err := r.resolveDataDir("")
 	if err != nil {
 		panic(err)
 	}
 
-	mode := getenv("SCRUMBOY_MODE", "full")
+	mode := r.getenv("SCRUMBOY_MODE", "full")
 	if mode != "full" && mode != "anonymous" {
+		r.mark("SCRUMBOY_MODE", "fallback", true)
 		mode = "full" // Default to full if invalid
 	}
 
 	var warnings []string
-	markdownNotesEnabled := defaultOnFeatureFromEnv("SCRUMBOY_MARKDOWN_NOTES_ENABLED", &warnings)
-	mermaidNotesEnabled := defaultOnFeatureFromEnv("SCRUMBOY_MERMAID_NOTES_ENABLED", &warnings) && markdownNotesEnabled
-	inlineImagesEnabled := defaultOnFeatureFromEnv("SCRUMBOY_INLINE_IMAGES_ENABLED", &warnings)
-	drawingEnabled := defaultOnFeatureFromEnv("SCRUMBOY_DRAWING_ENABLED", &warnings)
-	wallDrawingEnabled := defaultOnFeatureFromEnv("SCRUMBOY_WALL_DRAWING_ENABLED", &warnings)
-	attachmentsEnabled := defaultOnFeatureFromEnv("SCRUMBOY_ATTACHMENTS_ENABLED", &warnings)
-	attachmentMaxBytes := attachmentMaxBytesFromEnv(&warnings)
-	attachmentAllowAllTypes := optInFeatureFromEnv("SCRUMBOY_ATTACHMENT_ALLOW_ALL_TYPES", &warnings) && attachmentsEnabled
-	smtpPort, smtpPortExplicit := smtpPortFromEnv()
+	markdownNotesEnabled := r.defaultOnFeatureFromEnv("SCRUMBOY_MARKDOWN_NOTES_ENABLED", &warnings)
+	mermaidRequested := r.defaultOnFeatureFromEnv("SCRUMBOY_MERMAID_NOTES_ENABLED", &warnings)
+	mermaidNotesEnabled := mermaidRequested && markdownNotesEnabled
+	inlineImagesEnabled := r.defaultOnFeatureFromEnv("SCRUMBOY_INLINE_IMAGES_ENABLED", &warnings)
+	drawingEnabled := r.defaultOnFeatureFromEnv("SCRUMBOY_DRAWING_ENABLED", &warnings)
+	wallDrawingEnabled := r.defaultOnFeatureFromEnv("SCRUMBOY_WALL_DRAWING_ENABLED", &warnings)
+	attachmentsEnabled := r.defaultOnFeatureFromEnv("SCRUMBOY_ATTACHMENTS_ENABLED", &warnings)
+	attachmentMaxBytes := r.attachmentMaxBytesFromEnv(&warnings)
+	allowAllRequested := r.optInFeatureFromEnv("SCRUMBOY_ATTACHMENT_ALLOW_ALL_TYPES", &warnings)
+	attachmentAllowAllTypes := allowAllRequested && attachmentsEnabled
+	smtpPort, smtpPortExplicit := r.smtpPortFromEnv()
 
-	return Config{
-		BindAddr:             getenv("BIND_ADDR", ":8080"),
+	issuer := r.text("SCRUMBOY_OIDC_ISSUER")
+	c := Config{
+		BindAddr:             r.getenv("BIND_ADDR", ":8080"),
 		DataDir:              dataDir,
 		DBPath:               dbPath,
-		MaxRequestBodyBytes:  int64(getenvInt("MAX_REQUEST_BODY_BYTES", 1<<20)),   // 1 MiB
-		MaxTrelloImportBytes: int64(getenvInt("MAX_TRELLO_IMPORT_BYTES", 32<<20)), // 32 MiB
+		MaxRequestBodyBytes:  int64(r.getenvInt("MAX_REQUEST_BODY_BYTES", 1<<20)),   // 1 MiB
+		MaxTrelloImportBytes: int64(r.getenvInt("MAX_TRELLO_IMPORT_BYTES", 32<<20)), // 32 MiB
 
-		SQLiteBusyTimeout: getenvInt("SQLITE_BUSY_TIMEOUT_MS", 30000), // 30 seconds for write-heavy operations
-		SQLiteJournalMode: getenv("SQLITE_JOURNAL_MODE", "WAL"),
-		SQLiteSynchronous: getenv("SQLITE_SYNCHRONOUS", "FULL"),
+		SQLiteBusyTimeout: r.getenvInt("SQLITE_BUSY_TIMEOUT_MS", 30000), // 30 seconds for write-heavy operations
+		SQLiteJournalMode: r.getenv("SQLITE_JOURNAL_MODE", "WAL"),
+		SQLiteSynchronous: r.getenv("SQLITE_SYNCHRONOUS", "FULL"),
 
 		ScrumboyMode:          mode,
-		PublicProjectsEnabled: optInFeatureEnabledFromEnv("SCRUMBOY_PUBLIC_PROJECTS_ENABLED"),
-		LandingPageEnabled:    optInFeatureEnabledFromEnv("SCRUMBOY_LANDING_PAGE_ENABLED"),
-		InstanceAuditEnabled:  optInFeatureEnabledFromEnv("SCRUMBOY_INSTANCE_AUDIT_ENABLED"),
+		PublicProjectsEnabled: r.optInFeatureEnabledFromEnv("SCRUMBOY_PUBLIC_PROJECTS_ENABLED"),
+		LandingPageEnabled:    r.optInFeatureEnabledFromEnv("SCRUMBOY_LANDING_PAGE_ENABLED"),
+		InstanceAuditEnabled:  r.optInFeatureEnabledFromEnv("SCRUMBOY_INSTANCE_AUDIT_ENABLED"),
 		// Trim whitespace so keys from .env / copy-paste decode (base64 is sensitive to newlines).
-		TwoFactorEncryptionKey: strings.TrimSpace(os.Getenv("SCRUMBOY_ENCRYPTION_KEY")),
+		TwoFactorEncryptionKey: r.text("SCRUMBOY_ENCRYPTION_KEY"),
 
-		TLSCertFile: getenv("SCRUMBOY_TLS_CERT", "./cert.pem"),
-		TLSKeyFile:  getenv("SCRUMBOY_TLS_KEY", "./key.pem"),
-		IntranetIP:  getenv("SCRUMBOY_INTRANET_IP", ""),
+		TLSCertFile: r.getenv("SCRUMBOY_TLS_CERT", "./cert.pem"),
+		TLSKeyFile:  r.getenv("SCRUMBOY_TLS_KEY", "./key.pem"),
+		IntranetIP:  r.getenv("SCRUMBOY_INTRANET_IP", ""),
 
-		GitHubAppID:             strings.TrimSpace(os.Getenv("SCRUMBOY_GITHUB_APP_ID")),
-		GitHubAppPrivateKeyFile: strings.TrimSpace(os.Getenv("SCRUMBOY_GITHUB_APP_PRIVATE_KEY_FILE")),
-		GitHubAppSlug:           strings.TrimSpace(os.Getenv("SCRUMBOY_GITHUB_APP_SLUG")),
-		GitHubWebhookSecretFile: strings.TrimSpace(os.Getenv("SCRUMBOY_GITHUB_WEBHOOK_SECRET_FILE")),
-		GitHubWebhookSecret:     os.Getenv("SCRUMBOY_GITHUB_WEBHOOK_SECRET"),
-		OIDCIssuer:              strings.TrimSpace(os.Getenv("SCRUMBOY_OIDC_ISSUER")),
-		OIDCIssuerCanonical:     normalizeIssuer(os.Getenv("SCRUMBOY_OIDC_ISSUER")),
-		OIDCClientID:            strings.TrimSpace(os.Getenv("SCRUMBOY_OIDC_CLIENT_ID")),
-		OIDCClientSecret:        strings.TrimSpace(os.Getenv("SCRUMBOY_OIDC_CLIENT_SECRET")),
-		OIDCRedirectURL:         strings.TrimSpace(os.Getenv("SCRUMBOY_OIDC_REDIRECT_URL")),
-		OIDCLocalAuthDisabled:   strings.TrimSpace(strings.ToLower(os.Getenv("SCRUMBOY_OIDC_LOCAL_AUTH_DISABLED"))) == "true",
-		OIDCAllowedEmailDomains: oidcAllowedEmailDomainsFromEnv(),
+		GitHubAppID:             r.text("SCRUMBOY_GITHUB_APP_ID"),
+		GitHubAppPrivateKeyFile: r.text("SCRUMBOY_GITHUB_APP_PRIVATE_KEY_FILE"),
+		GitHubAppSlug:           r.text("SCRUMBOY_GITHUB_APP_SLUG"),
+		GitHubWebhookSecretFile: r.text("SCRUMBOY_GITHUB_WEBHOOK_SECRET_FILE"),
+		GitHubWebhookSecret:     r.raw("SCRUMBOY_GITHUB_WEBHOOK_SECRET"),
+		OIDCIssuer:              issuer,
+		OIDCIssuerCanonical:     normalizeIssuer(issuer),
+		OIDCClientID:            r.text("SCRUMBOY_OIDC_CLIENT_ID"),
+		OIDCClientSecret:        r.text("SCRUMBOY_OIDC_CLIENT_SECRET"),
+		OIDCRedirectURL:         r.text("SCRUMBOY_OIDC_REDIRECT_URL"),
+		OIDCLocalAuthDisabled:   r.exactFlag("SCRUMBOY_OIDC_LOCAL_AUTH_DISABLED", "true", "false", true),
+		OIDCAllowedEmailDomains: r.oidcAllowedEmailDomainsFromEnv(),
 
-		VAPIDPublicKey:  strings.TrimSpace(os.Getenv("SCRUMBOY_VAPID_PUBLIC_KEY")),
-		VAPIDPrivateKey: strings.TrimSpace(os.Getenv("SCRUMBOY_VAPID_PRIVATE_KEY")),
-		VAPIDSubscriber: NormalizeVAPIDSubscriber(os.Getenv("SCRUMBOY_VAPID_SUBSCRIBER")),
-		PushDebug:       strings.TrimSpace(os.Getenv("SCRUMBOY_DEBUG_PUSH")) == "1",
+		VAPIDPublicKey:  r.text("SCRUMBOY_VAPID_PUBLIC_KEY"),
+		VAPIDPrivateKey: r.text("SCRUMBOY_VAPID_PRIVATE_KEY"),
+		VAPIDSubscriber: NormalizeVAPIDSubscriber(r.text("SCRUMBOY_VAPID_SUBSCRIBER")),
+		PushDebug:       r.exactFlag("SCRUMBOY_DEBUG_PUSH", "1", "0", false),
 
-		WallEnabled:          wallEnabledFromEnv(),
+		WallEnabled:          r.wallEnabledFromEnv(),
 		MarkdownNotesEnabled: markdownNotesEnabled,
 		MermaidNotesEnabled:  mermaidNotesEnabled,
 
 		InlineImagesEnabled:      inlineImagesEnabled,
 		DrawingEnabled:           drawingEnabled,
 		WallDrawingEnabled:       wallDrawingEnabled,
-		AssetProjectBudgetBytes:  assetBudgetBytesFromEnv("SCRUMBOY_ASSET_PROJECT_BUDGET_MB", 1024),
-		AssetInstanceBudgetBytes: assetBudgetBytesFromEnv("SCRUMBOY_ASSET_INSTANCE_BUDGET_MB", 10240),
+		AssetProjectBudgetBytes:  r.assetBudgetBytesFromEnv("SCRUMBOY_ASSET_PROJECT_BUDGET_MB", 1024),
+		AssetInstanceBudgetBytes: r.assetBudgetBytesFromEnv("SCRUMBOY_ASSET_INSTANCE_BUDGET_MB", 10240),
 		AttachmentsEnabled:       attachmentsEnabled,
 		AttachmentMaxBytes:       attachmentMaxBytes,
 		AttachmentAllowAllTypes:  attachmentAllowAllTypes,
 
-		SMTPHost:         strings.TrimSpace(os.Getenv("SCRUMBOY_SMTP_HOST")),
+		SMTPHost:         r.text("SCRUMBOY_SMTP_HOST"),
 		SMTPPort:         smtpPort,
 		SMTPPortExplicit: smtpPortExplicit,
-		SMTPUsername:     strings.TrimSpace(os.Getenv("SCRUMBOY_SMTP_USERNAME")),
-		SMTPPassword:     strings.TrimSpace(os.Getenv("SCRUMBOY_SMTP_PASSWORD")),
-		SMTPFrom:         strings.TrimSpace(os.Getenv("SCRUMBOY_SMTP_FROM")),
-		SMTPTLSMode:      normalizeSMTPTLSMode(os.Getenv("SCRUMBOY_SMTP_TLS_MODE")),
-		SMTPDebug:        strings.TrimSpace(os.Getenv("SCRUMBOY_SMTP_DEBUG")) == "1",
+		SMTPUsername:     r.text("SCRUMBOY_SMTP_USERNAME"),
+		SMTPPassword:     r.text("SCRUMBOY_SMTP_PASSWORD"),
+		SMTPFrom:         r.text("SCRUMBOY_SMTP_FROM"),
+		SMTPTLSMode:      r.smtpTLSMode(),
+		SMTPDebug:        r.exactFlag("SCRUMBOY_SMTP_DEBUG", "1", "0", false),
 
-		PublicBaseURL:   NormalizeBaseURL(os.Getenv("SCRUMBOY_PUBLIC_BASE_URL")),
-		TrustProxy:      trustProxyFromEnv(),
-		AbusePolicyFile: strings.TrimSpace(os.Getenv("SCRUMBOY_ABUSE_POLICY_FILE")),
+		PublicBaseURL:   r.publicURL(),
+		TrustProxy:      r.trustProxyFromEnv(),
+		AbusePolicyFile: r.text("SCRUMBOY_ABUSE_POLICY_FILE"),
 
 		Warnings: warnings,
 	}
+	c.instanceInventory = buildInstanceInventory(c, r, mermaidRequested, allowAllRequested)
+	return c
 }
 
 // NormalizeBaseURL parses SCRUMBOY_PUBLIC_BASE_URL into a canonical public
@@ -295,13 +300,7 @@ func normalizeSMTPTLSMode(raw string) string {
 // feature without extra configuration. Explicit opt-out: SCRUMBOY_WALL_ENABLED=0
 // (also accepts false, off, no — trimmed, case-insensitive).
 func wallEnabledFromEnv() bool {
-	v := strings.TrimSpace(strings.ToLower(os.Getenv("SCRUMBOY_WALL_ENABLED")))
-	switch v {
-	case "0", "false", "off", "no":
-		return false
-	default:
-		return true
-	}
+	return newEnvReader().wallEnabledFromEnv()
 }
 
 // defaultOnFeatureFromEnv parses enabled-by-default feature flags (Markdown
@@ -310,49 +309,25 @@ func wallEnabledFromEnv() bool {
 // nonempty value disables the feature rather than guessing, and is reported in
 // warnings so the operator sees it at startup.
 func defaultOnFeatureFromEnv(key string, warnings *[]string) bool {
-	raw := os.Getenv(key)
-	switch strings.TrimSpace(strings.ToLower(raw)) {
-	case "", "1", "true", "on", "yes":
-		return true
-	case "0", "false", "off", "no":
-		return false
-	default:
-		*warnings = append(*warnings, fmt.Sprintf("%s=%q is not recognized (use 1 or 0); feature disabled", key, raw))
-		return false
-	}
+	return newEnvReader().defaultOnFeatureFromEnv(key, warnings)
 }
 
 // optInFeatureEnabledFromEnv parses disabled-by-default feature flags. Only
 // the repository's explicit truthy values enable a feature; every other value
 // fails closed.
 func optInFeatureEnabledFromEnv(key string) bool {
-	v := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
-	switch v {
-	case "1", "true", "on", "yes":
-		return true
-	default:
-		return false
-	}
+	return newEnvReader().optInFeatureEnabledFromEnv(key)
 }
 
 func optInFeatureFromEnv(key string, warnings *[]string) bool {
-	raw := os.Getenv(key)
-	switch strings.TrimSpace(strings.ToLower(raw)) {
-	case "", "0", "false", "off", "no":
-		return false
-	case "1", "true", "on", "yes":
-		return true
-	default:
-		*warnings = append(*warnings, fmt.Sprintf("%s=%q is not recognized (use 1 or 0); feature disabled", key, raw))
-		return false
-	}
+	return newEnvReader().optInFeatureFromEnv(key, warnings)
 }
 
 // trustProxyFromEnv returns whether rate-limit IP keys may honor
 // X-Forwarded-For. Default false unless explicitly opted in with
 // 1/true/on/yes (trimmed, case-insensitive).
 func trustProxyFromEnv() bool {
-	return optInFeatureEnabledFromEnv("SCRUMBOY_TRUST_PROXY")
+	return newEnvReader().trustProxyFromEnv()
 }
 
 // InlineImagesActive reports whether inline images are effective: enabled,
@@ -386,63 +361,17 @@ func normalizeIssuer(raw string) string {
 // "@" stripped. Empty entries are dropped. An unset/empty variable returns nil,
 // meaning no domain restriction.
 func oidcAllowedEmailDomainsFromEnv() []string {
-	raw := os.Getenv("SCRUMBOY_OIDC_ALLOWED_EMAIL_DOMAINS")
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	var domains []string
-	for _, part := range strings.Split(raw, ",") {
-		d := strings.ToLower(strings.TrimSpace(part))
-		d = strings.TrimPrefix(d, "@")
-		if d != "" {
-			domains = append(domains, d)
-		}
-	}
-	return domains
+	return newEnvReader().oidcAllowedEmailDomainsFromEnv()
 }
 
 // ResolveDataDir returns the resolved data directory and db path.
 // DATA_DIR overrides the default ./data for local development.
 func ResolveDataDir(dataDirOverride string) (string, string, error) {
-	dataDir := dataDirOverride
-	sqlitePath := os.Getenv("SQLITE_PATH")
-	if dataDir == "" {
-		if sqlitePath != "" {
-			dataDir = filepath.Dir(sqlitePath)
-		} else {
-			dataDir = getenv("DATA_DIR", "./data")
-		}
-	}
-
-	if dataDir == "" {
-		return "", "", fmt.Errorf("data dir is empty")
-	}
-
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		return "", "", fmt.Errorf("create data dir: %w", err)
-	}
-
-	// Fail fast if the directory is not writable.
-	f, err := os.CreateTemp(dataDir, ".writetest-*")
-	if err != nil {
-		return "", "", fmt.Errorf("data dir not writable: %w", err)
-	}
-	_ = f.Close()
-	_ = os.Remove(f.Name())
-
-	dbPath := sqlitePath
-	if dbPath == "" || dataDirOverride != "" {
-		dbPath = filepath.Join(dataDir, "app.db")
-	}
-
-	return dataDir, dbPath, nil
+	return newEnvReader().resolveDataDir(dataDirOverride)
 }
 
 func getenv(key, defaultValue string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return defaultValue
+	return newEnvReader().getenv(key, defaultValue)
 }
 
 const defaultSMTPPort = 587
@@ -451,54 +380,21 @@ const defaultSMTPPort = 587
 // port and explicit=false. When set, explicit=true; invalid or out-of-range
 // values fail closed to port 0.
 func smtpPortFromEnv() (port int, explicit bool) {
-	raw, ok := os.LookupEnv("SCRUMBOY_SMTP_PORT")
-	if !ok {
-		return defaultSMTPPort, false
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || n < 1 || n > 65535 {
-		return 0, true
-	}
-	return n, true
+	return newEnvReader().smtpPortFromEnv()
 }
 
 // assetBudgetBytesFromEnv reads a budget in MiB. 0 disables the budget; negative or invalid
 // values fall back to the default.
 func assetBudgetBytesFromEnv(key string, defaultMB int) int64 {
-	mb := getenvInt(key, defaultMB)
-	if mb < 0 {
-		mb = defaultMB
-	}
-	return int64(mb) << 20
+	return newEnvReader().assetBudgetBytesFromEnv(key, defaultMB)
 }
 
 // attachmentMaxBytesFromEnv deliberately exposes one operational file-size setting while keeping
 // parser-specific safety ceilings internal. Values outside 1..100 MiB fall back to 10 MiB.
 func attachmentMaxBytesFromEnv(warnings *[]string) int64 {
-	const (
-		defaultMB = 10
-		hardMB    = 100
-	)
-	raw, ok := os.LookupEnv("SCRUMBOY_ATTACHMENT_MAX_MB")
-	if !ok || strings.TrimSpace(raw) == "" {
-		return defaultMB << 20
-	}
-	mb, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || mb < 1 || mb > hardMB {
-		*warnings = append(*warnings, "SCRUMBOY_ATTACHMENT_MAX_MB must be an integer from 1 to 100; using 10")
-		return defaultMB << 20
-	}
-	return int64(mb) << 20
+	return newEnvReader().attachmentMaxBytesFromEnv(warnings)
 }
 
 func getenvInt(key string, defaultValue int) int {
-	v := os.Getenv(key)
-	if v == "" {
-		return defaultValue
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		return defaultValue
-	}
-	return n
+	return newEnvReader().getenvInt(key, defaultValue)
 }

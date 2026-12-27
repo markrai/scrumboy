@@ -16,6 +16,18 @@ Some variables are only required when the feature that uses them is enabled.
 
 ---
 
+## Instance configuration inspector
+
+In Full Mode, the system Owner can open **Settings → Instance** from the top-level Dashboard, Projects, or Temporary Boards listing. The tab is read-only and is not available in individual boards or to other system roles. The default filter shows disabled, unconfigured, invalid, and blocked environment settings. Switch to **Active** or **All settings** and search by label or variable name. Expand a setting to inspect its description, default, source, and any dependency or requested/effective-value difference. Sensitive values are never displayed. Changes still belong in the deployment environment and take effect after a restart.
+
+## Instance configuration API
+
+In Full Mode, an authenticated human system Owner can inspect the running instance through the read-only `GET /api/admin/instance/config` endpoint. The response is not cached. It contains an explicit allowlist of server runtime variables, parsed values where safe, environment presence, provenance and configuration states, plus effective service capabilities. Sensitive credentials, paths, internal addresses, unapproved strings and raw environment values are not returned. SQLite mode values are requested startup settings, not live PRAGMA verification. Service readiness is local configuration readiness, not a network connectivity test; direct TLS does not describe external reverse-proxy TLS. Environment provenance is limited to what the process received, not the originating deployment file. Build helpers and separate CLI environment variables are outside this runtime inventory.
+
+The Instance tab shows individual environment settings. Aggregate capabilities are available through the Owner API and are excluded from Settings search and filter counts.
+
+The inspector validates local OIDC issuer and callback URL syntax without contacting the provider. This reporting leaves existing sign-in and local-authentication policy in effect. Storage budgets that overflow the runtime byte conversion are marked invalid alongside the effective value. The existing runtime conversion still applies.
+
 ## Quick reference
 
 Defaults below are Scrumboy's built-in defaults unless otherwise noted. Docker/Compose or helper tooling may override some values for a particular environment. Details for each category follow later in this document.
@@ -74,6 +86,8 @@ Defaults below are Scrumboy's built-in defaults unless otherwise noted. Docker/C
 | `SCRUMBOY_MARKDOWN_NOTES_ENABLED` | on (unset/empty) | Optional  | Todo notes Markdown preview; opt out with `0`/`false`/`off`/`no` |
 | `SCRUMBOY_MERMAID_NOTES_ENABLED`  | on (unset/empty) | Optional  | Mermaid in notes preview; requires Markdown notes enabled      |
 | `SCRUMBOY_INLINE_IMAGES_ENABLED`  | on (unset/empty) | Optional  | Images in story notes (paste/drop/upload); requires Markdown notes and Full Mode |
+| `SCRUMBOY_DRAWING_ENABLED` | on (unset/empty) | Optional | Handwritten notes and drawing in Full Mode; opt out with `0`/`false`/`off`/`no` |
+| `SCRUMBOY_WALL_DRAWING_ENABLED` | on (unset/empty) | Optional | Drawing on the Wall in Full Mode; requires Wall enabled |
 | `SCRUMBOY_ASSET_PROJECT_BUDGET_MB` | 1024            | Optional  | Combined inline-image and attachment storage budget per project, MiB (`0` disables the operator storage budget; logical backup ceilings remain separate) |
 | `SCRUMBOY_ASSET_INSTANCE_BUDGET_MB` | 10240          | Optional  | Combined inline-image and attachment storage budget per instance, MiB (`0` disables) |
 | `SCRUMBOY_ATTACHMENTS_ENABLED` | on (unset/empty) | Optional | Interactive project attachment UI and HTTP routes; opt out with `0`/`false`/`off`/`no` without deleting retained data or disabling backup/recovery |

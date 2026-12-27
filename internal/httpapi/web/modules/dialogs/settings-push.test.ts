@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebPushStatus } from '../types.js';
+import enCatalog from '../i18n/locales/en.json';
 
 const {
   apiFetchMock,
@@ -174,7 +175,7 @@ async function renderPushSettings(options: {
 }
 
 describe('settings-push', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.resetModules();
     installBaseDOM();
     window.history.replaceState({}, '', '/');
@@ -186,6 +187,8 @@ describe('settings-push', () => {
     isPushSubscribedMock.mockReset();
     isPushSubscribedMock.mockResolvedValue(false);
     vi.stubGlobal('fetch', windowFetchMock);
+    const { initI18n } = await import('../i18n/index.js');
+    await initI18n({ locale: 'en', loadLocale: async () => enCatalog });
   });
 
   afterEach(() => {
