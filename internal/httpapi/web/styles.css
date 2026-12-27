@@ -9637,17 +9637,17 @@ button.omni-tag-pill:focus-visible {
 }
 
 .settings-instance__search[data-instance-search-active] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.22);
+  border-color: var(--input-focus-border, rgba(96, 165, 250, 0.65));
+  box-shadow: 0 0 0 4px var(--input-focus-shadow, rgba(96, 165, 250, 0.15));
   animation: settings-instance-search-pulse 3s ease-in-out infinite;
 }
 
 @keyframes settings-instance-search-pulse {
   0%, 100% {
-    box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.18), 0 0 5px rgba(96, 165, 250, 0.12);
+    box-shadow: 0 0 0 4px var(--input-focus-shadow, rgba(96, 165, 250, 0.15));
   }
   50% {
-    box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.30), 0 0 12px rgba(96, 165, 250, 0.32);
+    box-shadow: 0 0 8px 6px var(--input-focus-shadow, rgba(96, 165, 250, 0.15));
   }
 }
 
