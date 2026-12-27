@@ -114,6 +114,9 @@ function status(row) {
 function source(row) {
     return row.source ? message('source.' + row.source) : '';
 }
+function fallbackSource(row) {
+    return row.source === 'fallback' ? '<span class="settings-instance__fallback">' + source(row) + '</span>' : '';
+}
 function inactive(row) {
     return row.state !== 'enabled' && row.state !== 'configured';
 }
@@ -139,7 +142,7 @@ function settingRow(row, open) {
     const reason = reasonLabel(row.reason);
     return '<details class="settings-instance__row" data-instance-row="' + escapeHTML(row.key) + '"' + (open ? ' open' : '') + '>' +
         '<summary class="settings-instance__summary"><div class="settings-instance__identity"><strong>' + escapeHTML(row.label) + '</strong><code dir="ltr">' + escapeHTML(row.key) + '</code></div>' +
-        '<div class="settings-instance__result">' + status(row) + (value ? '<span>' + value + '</span>' : '') + '<span class="muted">' + source(row) + '</span></div></summary>' +
+        '<div class="settings-instance__result">' + status(row) + (value ? '<span>' + value + '</span>' : '') + fallbackSource(row) + '</div></summary>' +
         '<div class="settings-instance__detail"><p>' + escapeHTML(row.description) + '</p>' +
         (reason ? '<p class="settings-instance__reason">' + escapeHTML(reason) + '</p>' : '') +
         '<dl class="settings-instance__metadata">' +
@@ -148,10 +151,16 @@ function settingRow(row, open) {
         '<dt>' + message('sourceLabel') + '</dt><dd>' + source(row) + '</dd>' +
         '<dt>' + message('environmentEntry') + '</dt><dd>' + message(row.present ? 'present' : 'absent') + '</dd></dl></div></details>';
 }
-function capabilityRow(row) {
+function capabilityRow(row, open) {
     const reason = reasonLabel(row.reason);
-    return '<div class="settings-instance__capability" data-instance-capability="' + escapeHTML(row.key) + '"><div class="settings-instance__identity"><strong>' + escapeHTML(capabilityLabel(row.key)) + '</strong>' +
-        (reason ? '<span class="muted settings-instance__reason">' + escapeHTML(reason) + '</span>' : '') + '</div><div class="settings-instance__result">' + status(row) + '<span class="muted">' + source(row) + '</span></div></div>';
+    const identity = '<div class="settings-instance__identity"><strong>' + escapeHTML(capabilityLabel(row.key)) + '</strong>' +
+        (reason ? '<span class="muted settings-instance__reason">' + escapeHTML(reason) + '</span>' : '') + '</div>';
+    const result = '<div class="settings-instance__result">' + status(row) + fallbackSource(row) + '</div>';
+    const attrs = ' class="settings-instance__capability" data-instance-capability="' + escapeHTML(row.key) + '"';
+    if (!row.source)
+        return '<div' + attrs + '>' + identity + result + '</div>';
+    return '<details' + attrs + (open ? ' open' : '') + '><summary class="settings-instance__summary">' + identity + result + '</summary>' +
+        '<div class="settings-instance__detail"><dl class="settings-instance__metadata"><dt>' + message('sourceLabel') + '</dt><dd>' + source(row) + '</dd></dl></div></details>';
 }
 function groupHeading(label) {
     return '<h4 class="settings-instance__group">' + escapeHTML(label) + '</h4>';
@@ -191,12 +200,12 @@ export function bindInstanceTab({ signal, isAllowed }) {
         const matchingCapabilities = view.capabilities.filter(row => matchesSearch(row, capabilityLabel(row.key), reasonLabel(row.reason)));
         const matchingSettings = view.settings.filter(row => matchesSearch(row, row.label, row.description + ' ' + localized('category.' + row.category) + ' ' + reasonLabel(row.reason)));
         const all = [...matchingCapabilities, ...matchingSettings];
-        const open = new Set(Array.from(list.querySelectorAll('details[open]'), element => element.getAttribute('data-instance-row')));
+        const open = new Set(Array.from(list.querySelectorAll('details[open]'), element => element.getAttribute('data-instance-row') ?? element.getAttribute('data-instance-capability')));
         const capabilities = matchingCapabilities.filter(matchesFilter);
         const settings = matchingSettings.filter(matchesFilter);
         const groups = [];
         if (capabilities.length)
-            groups.push(groupHeading(localized('capabilities')) + capabilities.map(capabilityRow).join(''));
+            groups.push(groupHeading(localized('capabilities')) + capabilities.map(row => capabilityRow(row, open.has(row.key))).join(''));
         for (const category of CATEGORIES) {
             const rows = settings.filter(row => row.category === category);
             if (rows.length)

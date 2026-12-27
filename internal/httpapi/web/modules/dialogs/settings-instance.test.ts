@@ -186,6 +186,40 @@ describe('Settings Instance tab', () => {
     expect(input.hasAttribute('data-instance-search-active')).toBe(false);
   });
 
+  it('keeps ordinary provenance in expanded details and fallback visible in the summary', async () => {
+    apiFetchMock.mockResolvedValue(fixture);
+    mount();
+    await settle();
+    clickFilter('all');
+    const markdown = row('SCRUMBOY_MARKDOWN_NOTES_ENABLED')!;
+    const mermaid = row('SCRUMBOY_MERMAID_NOTES_ENABLED')!;
+    const attachment = row('SCRUMBOY_ATTACHMENT_MAX_MB')!;
+    expect(markdown.querySelector('summary')?.textContent).not.toContain('settings.instance.source.default');
+    expect(mermaid.querySelector('summary')?.textContent).not.toContain('settings.instance.source.environment');
+    expect(mermaid.querySelector('.settings-instance__detail')?.textContent).toContain('settings.instance.source.environment');
+    expect(markdown.querySelector('.settings-instance__detail')?.textContent).toContain('settings.instance.absent');
+    expect(attachment.querySelector('summary .settings-instance__fallback')?.textContent).toBe('settings.instance.source.fallback');
+    expect(attachment.querySelector('summary')?.textContent).toContain('10 MiB');
+    search('source.environment');
+    expect(row('SCRUMBOY_MERMAID_NOTES_ENABLED')).not.toBeNull();
+  });
+
+  it('shows capability provenance only on expansion and keeps the expansion on locale changes', async () => {
+    apiFetchMock.mockResolvedValue(fixture);
+    mount();
+    await settle();
+    clickFilter('all');
+    const github = root().querySelector<HTMLDetailsElement>('details[data-instance-capability="github_app"]')!;
+    expect(github.open).toBe(false);
+    expect(github.querySelector('summary')?.textContent).not.toContain('settings.instance.source.managed');
+    expect(github.querySelector('.settings-instance__detail')?.textContent).toContain('settings.instance.source.managed');
+    expect(root().querySelector('div[data-instance-capability="smtp"]')).not.toBeNull();
+    github.open = true;
+    document.dispatchEvent(new Event('scrumboy:i18n-locale-changed'));
+    expect(root().querySelector<HTMLDetailsElement>('details[data-instance-capability="github_app"]')?.open).toBe(true);
+    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('shows dependency, requested value, provenance and environment presence in expandable details', async () => {
     apiFetchMock.mockResolvedValue(fixture);
     mount();
