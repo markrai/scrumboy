@@ -16,6 +16,10 @@ Some variables are only required when the feature that uses them is enabled.
 
 ---
 
+## Instance configuration inspector
+
+In Full Mode, the system Owner can open **Settings → Instance** from the top-level Dashboard, Projects, or Temporary Boards listing. The tab is read-only and is not available in individual boards or to other system roles. The default filter shows disabled, unconfigured, invalid, and blocked settings or capabilities. Switch to **Active** or **All settings** and search by label or variable name. Expand a setting to inspect its description, default, source, and any dependency or requested/effective-value difference. Sensitive values are never displayed. Changes still belong in the deployment environment and take effect after a restart.
+
 ## Instance configuration API
 
 In Full Mode, an authenticated human system Owner can inspect the running instance through the read-only `GET /api/admin/instance/config` endpoint. The response is not cached. It contains an explicit allowlist of server runtime variables, parsed values where safe, environment presence, provenance and configuration states, plus effective service capabilities. Sensitive credentials, paths, internal addresses, unapproved strings and raw environment values are not returned. SQLite mode values are requested startup settings, not live PRAGMA verification. Service readiness is local configuration readiness, not a network connectivity test; direct TLS does not describe external reverse-proxy TLS. Environment provenance is limited to what the process received, not the originating deployment file. Build helpers and separate CLI environment variables are outside this runtime inventory.

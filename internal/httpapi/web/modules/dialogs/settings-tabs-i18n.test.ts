@@ -911,6 +911,60 @@ describe('settings tabs i18n (charts, sprints, workflow, tag colors)', () => {
     expect(showToastMock).not.toHaveBeenCalled();
   });
 
+  it('shows Instance as a top-level Owner tab and loads configuration only when selected', async () => {
+    const owner = { id: 1, name: 'Owner', systemRole: 'owner' };
+    const endpoint = '/api/admin/instance/config';
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/tags/mine') return [];
+      if (url === '/api/me') return owner;
+      if (url === endpoint) return {
+        settings: [{
+          key: 'SCRUMBOY_WALL_ENABLED', category: 'features', label: 'Wall', description: 'Enable the Wall.',
+          sensitivity: 'value', state: 'disabled', source: 'environment', present: true, value: 'false',
+        }],
+        capabilities: [],
+      };
+      throw new Error('unexpected apiFetch url: ' + url);
+    });
+
+    const { i18n } = await setupSettingsView({ activeTab: 'customization', user: owner });
+    const tabs = Array.from(document.querySelectorAll('.settings-tabs--personal [data-tab]')).map(el => el.getAttribute('data-tab'));
+    expect(tabs).toEqual(['profile', 'users', 'integrations', 'instance', 'customization', 'tag-colors', 'backup']);
+    expect(apiFetchMock.mock.calls.filter(call => call[0] === endpoint)).toHaveLength(0);
+    (document.querySelector('[data-tab="instance"]') as HTMLButtonElement).click();
+    await flushPromises(40);
+    expect(document.querySelector('.settings-tab--active[data-tab="instance"]')).not.toBeNull();
+    expect(document.querySelector('[data-instance-row="SCRUMBOY_WALL_ENABLED"]')).not.toBeNull();
+    expect(apiFetchMock.mock.calls.filter(call => call[0] === endpoint)).toHaveLength(1);
+
+    await i18n.setLocale('de');
+    await flushPromises();
+    expect(document.querySelector('[data-tab="instance"]')?.textContent).toBe(deCatalog['settings.tabs.instance']);
+    expect(document.querySelector('[data-instance-row="SCRUMBOY_WALL_ENABLED"] [data-state]')?.textContent).toBe(deCatalog['settings.instance.state.disabled']);
+    expect(apiFetchMock.mock.calls.filter(call => call[0] === endpoint)).toHaveLength(1);
+  });
+
+  it.each([
+    { role: 'admin', slug: null },
+    { role: 'user', slug: null },
+    { role: 'owner', slug: 'alpha' },
+  ])('hides Instance when the system role or board scope is ineligible ($role, $slug)', async ({ role, slug }) => {
+    const user = { id: 1, name: 'Alex', systemRole: role };
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/me') return user;
+      if (url === '/api/tags/mine' || url === '/api/board/alpha/tags') return [];
+      throw new Error('unexpected apiFetch url: ' + url);
+    });
+    await setupSettingsView({
+      activeTab: 'customization', user, slug,
+      board: slug ? { project: { id: 7 } } : null,
+      projectId: slug ? 7 : null,
+      boardMembers: slug ? MAINTAINER : [],
+    });
+    expect(document.querySelector('[data-tab="instance"]')).toBeNull();
+    expect(apiFetchMock.mock.calls.filter(call => call[0] === '/api/admin/instance/config')).toHaveLength(0);
+  });
+
   it('hides the board tab row when no board-scoped tabs are visible', async () => {
     apiFetchMock.mockImplementation(async (url: string) => {
       if (url === '/api/tags/mine') return [];
