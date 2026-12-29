@@ -205,8 +205,8 @@ func TestBoardLegacyAccess_RESTContract(t *testing.T) {
 	t.Run("authenticated non-member", func(t *testing.T) {
 		assertLegacyBoardAccessNotFound(t, outsiderClient, ts.URL, durableProject.ID, "")
 	})
-	t.Run("active expiring project is link-readable", func(t *testing.T) {
-		assertLegacyBoardAccessSuccess(t, signedOut, ts.URL, activeExpiringProject.ID, "")
+	t.Run("active expiring project requires its link", func(t *testing.T) {
+		assertLegacyBoardAccessNotFound(t, signedOut, ts.URL, activeExpiringProject.ID, "")
 	})
 	t.Run("expired expiring project", func(t *testing.T) {
 		assertLegacyBoardAccessNotFound(t, signedOut, ts.URL, expiredProject.ID, "")
@@ -276,8 +276,8 @@ func TestBoardLegacyAccess_RESTPrecedesQueryValidation(t *testing.T) {
 	t.Run("authorized durable project reaches validation", func(t *testing.T) {
 		assertLegacyBoardInvalidAssignee(t, ownerClient, ts.URL, durableProject.ID)
 	})
-	t.Run("active expiring project reaches validation", func(t *testing.T) {
-		assertLegacyBoardInvalidAssignee(t, signedOut, ts.URL, activeExpiringProject.ID)
+	t.Run("active expiring project hides before validation", func(t *testing.T) {
+		assertLegacyBoardAccessNotFound(t, signedOut, ts.URL, activeExpiringProject.ID, "?assignee=abc")
 	})
 	t.Run("signed-out durable project hides before validation", func(t *testing.T) {
 		assertLegacyBoardAccessNotFound(

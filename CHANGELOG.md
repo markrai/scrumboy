@@ -6,7 +6,7 @@
 
 ### Security
 
-- **Anonymous Mode board access** - Enforce link-based authorization across legacy routes while preserving established slug-based access and Full Mode compatibility. Special thanks to Tyler Graves (@NotACop38) for reporting this vulnerability.
+- **Shareable board access** - Enforce link-based authorization across legacy routes in both deployment modes. Preserve established slug access and authorized Full Mode numeric project access. Special thanks to Tyler Graves (@NotACop38) for reporting this vulnerability.
 
 ## [3.50.0] - 2026-12-27
 

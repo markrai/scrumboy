@@ -508,7 +508,7 @@ func TestPublishedProjectNumericAliasStillRequiresMembership(t *testing.T) {
 	}
 	temporaryTarget := fixture.ts.URL + "/p/" + strconv.FormatInt(temporary.ID, 10)
 	temporaryResp, _ := publicHTTP(t, client, http.MethodGet, temporaryTarget, nil)
-	if temporaryResp.StatusCode != http.StatusFound || temporaryResp.Header.Get("Location") != "/"+url.PathEscape(temporary.Slug) {
+	if temporaryResp.StatusCode != http.StatusNotFound || temporaryResp.Header.Get("Location") != "" {
 		t.Fatalf("temporary status=%d location=%q", temporaryResp.StatusCode, temporaryResp.Header.Get("Location"))
 	}
 }

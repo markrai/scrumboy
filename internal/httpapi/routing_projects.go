@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	boardapp "scrumboy/internal/application/board"
 	membershipapp "scrumboy/internal/application/membership"
@@ -37,6 +39,21 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request, rest []s
 		return
 	}
 
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		ctx := s.requestContext(r)
+		project, err := s.store.GetProject(ctx, projectID)
+		if err == nil {
+			err = s.authorizeNumericProjectRead(ctx, project)
+			if err != nil {
+				writeStoreErr(w, err, true)
+				return
+			}
+		} else if !errors.Is(err, store.ErrNotFound) {
+			writeStoreErr(w, err, true)
+			return
+		}
+	}
+
 	if s.handleProjectsProjectItem(w, r, rest, projectID) {
 		return
 	}
@@ -54,6 +71,30 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request, rest []s
 	}
 
 	writeError(w, http.StatusNotFound, "NOT_FOUND", "not found", nil)
+}
+
+func (s *Server) authorizeNumericProjectRead(ctx context.Context, project store.Project) error {
+	if project.ExpiresAt == nil {
+		return nil
+	}
+	if !project.ExpiresAt.After(time.Now()) || project.CreatorUserID == nil {
+		return store.ErrNotFound
+	}
+	userID, ok := store.UserIDFromContext(ctx)
+	if !ok {
+		return store.ErrNotFound
+	}
+	if userID == *project.CreatorUserID {
+		return nil
+	}
+	role, err := s.store.GetProjectRole(ctx, project.ID, userID)
+	if err != nil {
+		return err
+	}
+	if !role.HasMinimumRole(store.RoleViewer) {
+		return store.ErrNotFound
+	}
+	return nil
 }
 
 func (s *Server) handleProjectsRoot(w http.ResponseWriter, r *http.Request, rest []string) bool {

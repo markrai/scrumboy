@@ -991,7 +991,7 @@ Clients can obtain a project's numeric `id` and canonical `slug` together from `
 
 To reproduce the numeric endpoint's unpaged `columns` result, pass the same repeated `tag` list, `search`, `assignee`, `priority`, `sprintId`, and `sort` values to the initial slug request and every lane request. For each lane in `columnOrder`, append its initial items, then request lane pages with `afterCursor=columnsMeta[status].nextCursor` until `hasMore` is false. Preserve tag repeat order and page order, and do not parse cursor values. Clients may then discard the pagination metadata or adopt the paged contract directly.
 
-The numeric compatibility route is available only in Full Mode and remains hidden in Anonymous Mode. Slug board routes retain their existing Durable, active Temporary Board, and Anonymous Board access behavior.
+The numeric compatibility route is available only in Full Mode and remains hidden in Anonymous Mode. For expiring boards it is restricted to the authenticated creator or an existing authorized member of a creator-owned board; creator-less boards must be accessed by slug. The same restriction applies to legacy numeric project redirects and other numeric project reads. Slug board routes retain their existing Durable, active Temporary Board, and Anonymous Board access behavior.
 
 Modern slug and legacy numeric REST todo projections both expose the read-only
 `createdByUserId` field when attribution exists. They omit the field when the
