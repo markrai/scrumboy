@@ -191,7 +191,7 @@ describe("security dependency resolutions", () => {
     expect(await installedVersion(mobileDir, "cross-spawn")).toBe(manifest.overrides["cross-spawn"]);
     expect(await installedVersion(mobileDir, "glob")).toBe(manifest.overrides.glob);
     expect(await installedVersion(mobileDir, "minimatch")).toBe(manifest.overrides.minimatch);
-    expect(compareVersions(manifest.overrides.tar, "8.1.3")).toBeGreaterThanOrEqual(0);
+    expect(compareVersions(manifest.overrides.tar, "8.2.3")).toBeGreaterThanOrEqual(0);
     expect(compareVersions(manifest.overrides["cross-spawn"], "7.1.2")).toBeGreaterThanOrEqual(0);
     expect(compareVersions(manifest.overrides.glob, "14.0.7")).toBeGreaterThanOrEqual(0);
     expect(compareVersions(manifest.overrides.minimatch, "11.0.10")).toBeGreaterThanOrEqual(0);
@@ -208,10 +208,10 @@ describe("security dependency resolutions", () => {
     const cliRoot = path.dirname(requireFromCapacitor.resolve("@capacitor/cli/package.json"));
 
     expect(cliManifest.dependencies.tar).toBe("^7.5.3");
-    expect(manifest.overrides.tar).toBe("8.1.3");
-    expect(tarManifest.version).toBe("8.1.3");
+    expect(manifest.overrides.tar).toMatch(/^8\.\d+\.\d+$/);
+    expect(tarManifest.version).toBe(manifest.overrides.tar);
     expect(tarManifest.engines.node).toBe(">=22");
-    expectLockedVersionsMatch(lock, "tar", "8.1.3");
+    expectLockedVersionsMatch(lock, "tar", manifest.overrides.tar);
     expect(typeof tar.extract).toBe("function");
     expect(typeof extractTemplate).toBe("function");
 
