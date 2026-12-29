@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Server) handleTodos(w http.ResponseWriter, r *http.Request, rest []string) {
-	if len(rest) == 0 {
+	if s.mode == "anonymous" || len(rest) == 0 {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "not found", nil)
 		return
 	}

@@ -1,7 +1,7 @@
 <p align="center">
   <img width="372" src="internal/httpapi/web/githublogo.png" alt="scrumboy logo" />
   <br />
-  <img src="https://img.shields.io/badge/version-v3.50.0-blue" alt="version" />
+  <img src="https://img.shields.io/badge/version-v3.50.1-blue" alt="version" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--v3-orange" alt="license" /></a>
   <img src="https://img.shields.io/badge/i18n-23%20languages-yellow" alt="i18n" />
   <a href="https://github.com/markrai/scrumboy/actions/workflows/ci.yml"><img src="https://github.com/markrai/scrumboy/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
@@ -134,7 +134,7 @@ Scrumboy includes a native Android client, implemented with Capacitor, under `mo
 - Trello import: migrate an existing Trello board from its JSON export, with a preview before anything is imported (see [docs/backup-and-import.md](docs/backup-and-import.md)).
 - Mobile: Native Android app (Capacitor client; build from source — [docs/android.md](docs/android.md)) with native VoiceFlow on supported devices, or install the [PWA](docs/pwa.md) from the browser.
 - Multi-language Support: English, 简体中文, हिन्दी, Español (Latinoamérica), العربية, Français, বাংলা, Português (Brasil), Bahasa Indonesia, اردو, Русский, Deutsch, 日本語, Kiswahili, Tiếng Việt, Türkçe, 한국어, فارسی, ไทย, Italiano, Bahasa Melayu, Polski, and Українська.
-- **Anonymous shareable boards:** In Full Mode, `/anon` creates a throwaway editable board; Anonymous Mode serves a single no-auth board. These are separate from published read-only boards below.
+- **Anonymous shareable boards:** In both modes, `/anon` creates a new throwaway editable board. Anonymous Mode provides no accounts; each board is accessed using its unique shareable link. These are separate from published read-only boards below.
 - **Public Read-Only Boards:** Once the operator enables public projects, Maintainers can publish durable boards through Settings → Sharing; visitors then browse, search, and filter without an account. Unpublishing revokes access. See [docs/public-boards.md](docs/public-boards.md).
 - **Optional Public Landing Page:** Full Mode deployments can enable a separate English marketing landing page; the workspace moves to `/_app` while project URLs stay unchanged. Anonymous Mode ignores the flag.
 - VoiceFlow - deterministic voice commands in the browser; on supported Android devices, **AI VoiceFlow** adds on-device speech and Gemini Nano planning with confirmation before mutations (see [docs/voiceflow.md](docs/voiceflow.md), [docs/enhanced-voiceflow.md](docs/enhanced-voiceflow.md)).

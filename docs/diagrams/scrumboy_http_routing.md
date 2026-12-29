@@ -86,7 +86,7 @@ Normal state-changing `/api/*` browser requests require `X-Scrumboy: 1` except t
 - `/anon`: create temporary anonymous board and redirect
 - `/temp`: redirect to `/anon`
 - `/{locale}/`: localized Anonymous Mode marketing landing
-- `/p/{id}`: legacy project redirect
+- `/p/{id}`: legacy project redirect (Full Mode only; expiring boards require authenticated creator or member access)
 - `/auth/reset-password`: reset-password form
 - `sw.js`: version-injected service worker
 

@@ -85,6 +85,11 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 		idStr = strings.TrimSuffix(idStr, "/")
 		projectID, ok := parseInt64(idStr)
 		if ok {
+			w.Header().Set("Cache-Control", "no-store")
+			if s.mode == "anonymous" {
+				writeError(w, http.StatusNotFound, "NOT_FOUND", "not found", nil)
+				return
+			}
 			projectContext, err := s.store.GetProjectContextForRead(s.requestContext(r), projectID, s.storeMode())
 			if err != nil {
 				if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrUnauthorized) || errors.Is(err, store.ErrForbidden) {
@@ -94,7 +99,14 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "INTERNAL", "failed to load project", nil)
 				return
 			}
-			// Redirect to canonical slug URL
+			if err := s.authorizeNumericProjectRead(s.requestContext(r), projectContext.Project); err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					writeError(w, http.StatusNotFound, "NOT_FOUND", "project not found", nil)
+				} else {
+					writeInternal(w, err)
+				}
+				return
+			}
 			http.Redirect(w, r, "/"+projectContext.Project.Slug, http.StatusFound)
 			return
 		}
