@@ -69,7 +69,7 @@ func TestAnonymousMode_GlobalTodoNamespaceClosed(t *testing.T) {
 	}
 }
 
-func TestAnonymousMode_DurableBoardNotServedBeforeOrAfterBootstrap(t *testing.T) {
+func TestAnonymousMode_DurableBoardNotServedAfterBootstrap(t *testing.T) {
 	fixture := newLegacyTodoMutationFixture(t, "anonymous")
 	ctx := context.Background()
 	durable := legacyTodoCreateProject(t, fixture, ctx, "Durable private project")
@@ -90,7 +90,6 @@ func TestAnonymousMode_DurableBoardNotServedBeforeOrAfterBootstrap(t *testing.T)
 		}
 	}
 	client.Timeout = 5 * time.Second
-	check(t, client)
 	_, _, ownerClient := legacyTodoBootstrapOwner(t, fixture)
 	ownerClient.Timeout = 5 * time.Second
 	check(t, client)

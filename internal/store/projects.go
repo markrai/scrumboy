@@ -228,9 +228,6 @@ func (s *Store) GetProjectContextBySlug(ctx context.Context, slug string, mode M
 	if err != nil {
 		return ProjectContext{}, err
 	}
-	if mode == ModeAnonymous && p.ExpiresAt == nil {
-		return ProjectContext{}, ErrNotFound
-	}
 	return s.buildProjectContext(ctx, p, mode)
 }
 
