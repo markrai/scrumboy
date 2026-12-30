@@ -22,6 +22,13 @@ scrumboy*.tar
 scrumboy.env
 !/scrumboy.env.example
 
+# Local Compose overrides and environment (do not commit)
+/.env
+/docker-compose.override.yml
+/docker-compose.override.yaml
+/compose.override.yml
+/compose.override.yaml
+
 # TLS dev certs (mkcert; do not commit)
 cert.pem
 key.pem
