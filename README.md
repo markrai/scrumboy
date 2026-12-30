@@ -79,7 +79,7 @@ To build from a local clone instead of pulling the published image:
 docker compose up --build
 ```
 
-The repository's `docker-compose.yml` uses `build: .` and maps `./data` to `/data`.
+The repository's `docker-compose.yml` uses `build: .` and maps `./data` to `/data`. For deployment-specific customization, use local Compose override files as described in the [Configuration](docs/docker.md#configuration) section of the Docker docs.
 
 Open [http://localhost:8080](http://localhost:8080).  
 

@@ -70,6 +70,8 @@ JSON export/import is **not** a complete replacement for a `/data` backup. See [
 
 Supply Scrumboy environment variables through normal container or Compose `environment` configuration. See [environment-variables.md](environment-variables.md).
 
+When deploying from a Git checkout, keep deployment-specific customizations in `docker-compose.override.yml` rather than editing the tracked `docker-compose.yml`. Store environment values and secrets in a local `.env` file; Compose can interpolate those values, but they still must be forwarded through Compose `environment` configuration to reach the container. Keep these local files out of version control so customizations survive upstream upgrades.
+
 ## GitHub integration
 
 GitHub integration is optional and available in Full Mode. Scrumboy uses an **instance-owned GitHub App**; there is no required Scrumboy.com account, shared production App, or hosted relay.
